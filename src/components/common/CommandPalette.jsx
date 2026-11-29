@@ -49,6 +49,17 @@ export const CommandPalette = () => {
     const list = [
       // AI Tools
       {
+        id: 'cmd-ai-feasibility',
+        title: 'AI: Run Feasibility Analysis & Project Blueprint',
+        category: 'AI Intelligence',
+        icon: Sparkles,
+        accent: 'glacier',
+        action: () => {
+          setRole('student');
+          setActiveStudentView('blueprint');
+        }
+      },
+      {
         id: 'cmd-ai-roadmap',
         title: 'AI: Generate Capstone Sprint Roadmap',
         category: 'AI Intelligence',

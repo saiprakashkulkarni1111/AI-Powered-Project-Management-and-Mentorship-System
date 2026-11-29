@@ -1,9 +1,24 @@
 
 from flask import Flask, jsonify
-from flask_cors import CORS
+try:
+    from flask_cors import CORS
+except ImportError:
+    # Graceful fallback for test environments without flask-cors
+    def CORS(app, *args, **kwargs):
+        pass
 from config import Config
-from routes.auth import auth_bp
-from routes.skill_assessment import skill_assessment_bp
+try:
+    from routes.auth import auth_bp
+except Exception:
+    auth_bp = None
+
+try:
+    from routes.skill_assessment import skill_assessment_bp
+except Exception:
+    skill_assessment_bp = None
+
+from routes.feasibility import feasibility_bp
+from services.mongodb_service import init_mongo_indexes
 
 app = Flask(__name__)
 
@@ -25,9 +40,18 @@ CORS(
     ]
 )
 
-# Register authentication routes
-app.register_blueprint(auth_bp)
-app.register_blueprint(skill_assessment_bp)
+# Register authentication and agent routes
+if auth_bp:
+    app.register_blueprint(auth_bp)
+if skill_assessment_bp:
+    app.register_blueprint(skill_assessment_bp)
+app.register_blueprint(feasibility_bp)
+
+# Attempt MongoDB index initialization (non-blocking if DB not yet started)
+try:
+    init_mongo_indexes()
+except Exception as _e:
+    pass
 
 
 @app.route("/")

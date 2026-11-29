@@ -57,7 +57,7 @@ export const TopNavigation = () => {
             {role === 'admin' && "Department Governance Console"}
           </span>
           <span className="text-[#CBD5E1]">•</span>
-          <span className="text-[#00F2FE] font-medium">{currentUser.badge}</span>
+          <span className="text-[#00F2FE] font-medium">{currentUser?.badge || 'Member'}</span>
         </div>
 
         {/* Right Action Suite */}
@@ -121,15 +121,15 @@ export const TopNavigation = () => {
             >
               <div className="hidden lg:block text-right">
                 <div className="text-xs font-semibold text-white leading-tight group-hover:text-[#00F2FE] transition-colors">
-                  {currentUser.name}
+                  {currentUser?.name || 'User'}
                 </div>
                 <div className="text-[10px] font-mono-tabular text-[#00F2FE] leading-none mt-0.5">
-                  {currentUser.badge}
+                  {currentUser?.badge || 'Member'}
                 </div>
               </div>
               <img
-                src={currentUser.avatar}
-                alt={currentUser.name}
+                src={currentUser?.avatar || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80"}
+                alt={currentUser?.name || "User"}
                 className="w-7 h-7 rounded-lg object-cover ring-2 ring-[#00F2FE] border border-[#00F2FE]/50 shadow-sm shadow-[#00F2FE]/30"
               />
               <ChevronDown className={`w-3.5 h-3.5 text-[#CBD5E1] transition-transform duration-200 ${profileOpen ? 'rotate-180 text-[#00F2FE]' : 'group-hover:text-white'}`} strokeWidth={1.5} />

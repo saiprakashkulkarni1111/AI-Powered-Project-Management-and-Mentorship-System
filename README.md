@@ -20,6 +20,7 @@
 ## 📋 Table of Contents
 
 - [About The Project](#-about-the-project)
+- [Milestone 2: Feasibility Analysis Agent (MongoDB + Gemini)](#-milestone-2-feasibility-analysis-agent)
 - [Design System](#-design-system)
 - [Features](#-features)
 - [Tech Stack](#-tech-stack)
@@ -50,6 +51,23 @@ The platform integrates:
 The UI is inspired by tools like **Linear**, **Raycast**, and **Cron** — prioritising information density, micro-interactions, and authenticity over generic template aesthetics.
 
 > **Academic Context:** The bundled mock dataset models a real capstone project — *"Edge-AI Traffic Telemetry System"* — with realistic sprint milestones, document revisions, commit history, and risk flags.
+
+---
+
+## 🤖 Milestone 2: Feasibility Analysis Agent
+
+The **Feasibility Analysis Agent** converts previously static, hardcoded feasibility scores into a dynamic, input-driven Agentic AI evaluation engine.
+
+- **AI Engine:** Google Gemini API (`google-genai` SDK) with structured JSON generation and Pydantic v2 schemas.
+- **Persistence:** MongoDB Community Server / Atlas (`academic_mentor.feasibility_reports`) via PyMongo.
+- **Scoring Rubric:** Configurable 0-10 weighted evaluation:
+  - Technical Feasibility (30%)
+  - Skill Alignment (25%)
+  - Timeline Feasibility (25%)
+  - Resource Availability (20%)
+- **Fixed Verdicts:** `feasible`, `feasible_with_changes`, `not_feasible`, `too_vague`.
+- **Downstream Hand-off:** Prepares `refined_problem_statement` and contract context for the Milestone 2 **Scope Definition Agent**.
+- **Documentation:** For complete Windows PowerShell setup, MongoDB Compass connection steps, and REST endpoints, refer to the [Feasibility Agent Guide](docs/FEASIBILITY_AGENT_GUIDE.md).
 
 ---
 

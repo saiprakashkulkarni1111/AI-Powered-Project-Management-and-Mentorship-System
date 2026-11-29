@@ -1,14 +1,90 @@
 /**
  * AETHERIS REST API Adapter Service
- * Designed to seamlessly interface with a Python Flask REST API backend.
- * Uses realistic endpoints with simulated async latency.
+ * Interlaces React frontend with Python Flask REST API backend,
+ * Gemini API Feasibility Analysis Agent, and MongoDB persistence.
  */
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:5000/api/v1";
+const API_BASE_URL = import.meta.env.VITE_API_URL || "";
 
 const delay = (ms = 180) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * Robust fetch wrapper with JSON parsing, 45s AbortController timeout, and structured HTTP error propagation.
+ */
+async function request(endpoint, options = {}) {
+  const cleanBase = API_BASE_URL ? API_BASE_URL.replace(/\/+$/, '') : '';
+  const cleanPath = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  const url = `${cleanBase}${cleanPath}`;
+
+  const timeoutMs = options.timeout || 45000;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await fetch(url, {
+      headers: {
+        'Content-Type': 'application/json',
+        ...(options.headers || {})
+      },
+      credentials: 'include',
+      signal: controller.signal,
+      ...options
+    });
+    clearTimeout(timeoutId);
+
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      const errorMsg = data.error || data.message || `Backend returned status ${response.status}`;
+      const err = new Error(errorMsg);
+      err.status = response.status;
+      err.code = data.code || null;
+      err.details = data.details || null;
+      throw err;
+    }
+
+    return data;
+  } catch (err) {
+    clearTimeout(timeoutId);
+    if (err.name === 'AbortError') {
+      throw new Error('Request timed out after 45s. The Gemini AI model is experiencing high demand. Please try again.');
+    }
+    if (err.name === 'TypeError' && err.message.includes('fetch')) {
+      throw new Error(`Cannot reach Flask backend at ${API_BASE_URL || 'localhost:5000'}. Ensure Flask is running on port 5000.`);
+    }
+    throw err;
+  }
+}
+
 export const api = {
+  // ============================================================
+  // Authentication Endpoints (Real Session Auth)
+  // ============================================================
+
+  login: async ({ email, password }) => {
+    return await request('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password })
+    });
+  },
+
+  register: async ({ name, email, password }) => {
+    return await request('/api/v1/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ name, email, password })
+    });
+  },
+
+  getCurrentUser: async () => {
+    return await request('/api/v1/auth/me');
+  },
+
+  logout: async () => {
+    return await request('/api/v1/auth/logout', {
+      method: 'POST'
+    });
+  },
+
   // Project endpoints
   getProject: async (projectId = "proj_edge_ai_2026") => {
     await delay();
@@ -85,7 +161,7 @@ export const api = {
 
   // AI tools
   generateRoadmap: async (proposalText) => {
-    await delay(800); // realistic AI inference simulation
+    await delay(800);
     return {
       status: 200,
       success: true,
@@ -115,72 +191,212 @@ export const api = {
     };
   },
 
-  generateProjectBlueprint: async ({ idea, profile }) => {
-    await delay(900);
+  // ============================================================
+  // Feasibility Analysis Agent Endpoints (Milestone 2)
+  // ============================================================
+
+  /**
+   * Submits student project inputs to Flask backend for dynamic Gemini analysis
+   * and MongoDB storage.
+   */
+  analyzeFeasibility: async (payload) => {
+    return await request('/api/feasibility/analyze', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  /**
+   * Retrieves a previously stored feasibility report by unique report_id.
+   */
+  getFeasibilityReport: async (reportId) => {
+    return await request(`/api/feasibility/reports/${reportId}`);
+  },
+
+  /**
+   * Retrieves the latest feasibility report for a project from MongoDB.
+   */
+  getProjectFeasibility: async (projectId) => {
+    return await request(`/api/projects/${projectId}/feasibility`);
+  },
+
+  /**
+   * Retrieves chronological history of feasibility reports for revision comparison.
+   */
+  getProjectFeasibilityHistory: async (projectId, limit = 10) => {
+    return await request(`/api/projects/${projectId}/feasibility/history?limit=${limit}`);
+  },
+
+  /**
+   * Retrieves the latest feasibility report across all projects for the authenticated student.
+   * Primary method for state restoration across page reloads and re-logins.
+   */
+  getStudentLatestFeasibility: async () => {
+    return await request('/api/student/feasibility/latest');
+  },
+
+  /**
+   * Retrieves chronological history of feasibility reports for the authenticated student.
+   */
+  getStudentFeasibilityHistory: async (limit = 15) => {
+    return await request(`/api/student/feasibility/history?limit=${limit}`);
+  },
+
+  /**
+   * Checks health and connection status of MongoDB and Gemini configuration.
+   */
+  getFeasibilityHealth: async () => {
+    return await request('/api/feasibility/health');
+  },
+
+  // ============================================================
+  // Skill Assessment Endpoints (Integrated for teammate module)
+  // ============================================================
+
+  generateSkillQuestions: async (skills) => {
+    return await request('/api/v1/skill-assessment/generate', {
+      method: 'POST',
+      body: JSON.stringify({ skills })
+    });
+  },
+
+  submitSkillAssessment: async (assessmentId, answers) => {
+    return await request('/api/v1/skill-assessment/submit', {
+      method: 'POST',
+      body: JSON.stringify({ assessment_id: assessmentId, answers })
+    });
+  },
+
+  // ============================================================
+  // Project Blueprint Pipeline Integration
+  // ============================================================
+
+  /**
+   * Executes the multi-agent pipeline. Stage 1 (Feasibility Analysis Agent)
+   * is fully dynamic, driven by Flask backend, Gemini API, and MongoDB.
+   */
+  generateProjectBlueprint: async ({
+    idea,
+    profile,
+    projectId,
+    projectTitle = "Academic Capstone Project",
+    domain = "Applied AI / Software Engineering",
+    teamSize = 1,
+    durationWeeks = 12,
+    availableHoursPerWeek = 15,
+    preferredTechnologies = [],
+    availableResources = [],
+    constraints = [],
+    previousReportId = null,
+    isReanalysis = false,
+    clarificationAnswers = {},
+    revisedProblemStatement = null
+  }) => {
+    // 1. Call real dynamic Feasibility Analysis Agent backend
+    const effectiveProjectId = projectId || `proj_${Date.now()}`;
+    const feasibilityResult = await api.analyzeFeasibility({
+      student_id: profile?.id ? String(profile.id) : "student_unknown",
+      project_id: effectiveProjectId,
+      project_title: projectTitle,
+      problem_statement: idea,
+      domain,
+      student_skills: profile?.skills || [],
+      student_skill_assessment: profile?.skillAssessment || null,
+      team_size: teamSize,
+      duration_weeks: durationWeeks,
+      available_hours_per_week: availableHoursPerWeek,
+      preferred_technologies: preferredTechnologies,
+      available_resources: availableResources,
+      constraints,
+      previous_report_id: previousReportId || null,
+      is_reanalysis: Boolean(isReanalysis),
+      clarification_answers: clarificationAnswers || {},
+      revised_problem_statement: revisedProblemStatement || null
+    });
+
+    const report = feasibilityResult?.data?.report || feasibilityResult?.data || {};
+    const metadata = feasibilityResult?.data?.metadata || {};
+    const reportId = feasibilityResult?.data?.report_id || "";
+
+    // 2. Downstream Scope Context from Feasibility Agent
+    const downstream = feasibilityResult?.data?.downstream_scope_context || {};
+
+    const reportVersion = report.report_version || metadata.report_version || 1;
+    const isReanalysisFlag = Boolean(report.is_reanalysis ?? metadata.is_reanalysis);
+    const resolvedConcerns = report.resolved_concerns || [];
+    const remainingConcerns = report.remaining_concerns || [];
+    const newConcerns = report.new_concerns || [];
+
+    // 3. Assemble integrated Blueprint with actual Feasibility Agent outputs
     return {
       status: 200,
       success: true,
       data: {
         idea,
+        projectTitle,
+        projectId: effectiveProjectId,
+        reportId,
+        reportVersion,
+        isReanalysis: isReanalysisFlag,
+        metadata,
         generatedAt: new Date().toISOString(),
         feasibility: {
-          score: 86,
-          verdict: "Feasible with a focused MVP",
-          reasoning: `The idea is achievable within an academic timeline using ${profile?.skills?.slice(0, 2).join(' and ') || 'the selected skills'} as the foundation.`
+          score: report.feasibility_score,
+          verdict: report.verdict,
+          reportVersion,
+          previousReportId: report.previous_report_id || metadata.previous_report_id || null,
+          isReanalysis: isReanalysisFlag,
+          resolvedConcerns,
+          remainingConcerns,
+          newConcerns,
+          categoryScores: report.category_scores || {},
+          categoryExplanations: report.category_explanations || {},
+          reasoning: report.category_explanations?.technical_feasibility || "Evaluated by Feasibility Analysis Agent.",
+          refinedProblemStatement: report.refined_problem_statement || idea,
+          strengths: report.strengths || [],
+          concerns: report.concerns || [],
+          suggestedChanges: report.suggested_changes || [],
+          clarifyingQuestions: report.clarifying_questions || [],
+          skillGaps: report.skill_gaps || [],
+          learningRequirements: report.learning_requirements || [],
+          criticalBlockers: report.critical_blockers || [],
+          missingInformation: report.missing_information || [],
+          assumptions: report.assumptions || [],
+          schemaVersion: report.schema_version || "1.0",
+          downstreamScopeContext: downstream
         },
-        scope: {
-          objective: "Build and validate a measurable MVP with a clearly bounded research question.",
-          inScope: [
-            "Core workflow and measurable success criteria",
-            "A reproducible validation dataset or test plan",
-            "Technical documentation and progress evidence"
-          ],
-          outOfScope: [
-            "Production-scale infrastructure",
-            "Unvalidated features beyond the academic research question"
-          ]
-        },
-        technologyStack: [
-          { category: "Frontend", recommendation: "React + Tailwind CSS", reasoning: "Fast iteration for an interactive academic workspace." },
-          { category: "Backend", recommendation: "Flask REST API", reasoning: "Simple, testable service boundary for project and mentor workflows." },
-          { category: "AI", recommendation: "Agent orchestration with an external LLM API", reasoning: "Supports specialized feasibility, planning, risk, and report agents." },
-          { category: "Data", recommendation: "MySQL + document storage", reasoning: "Separates structured project data from generated artifacts." }
-        ],
-        weeklyPlan: [
-          { week: 1, title: "Profile and research framing", outcome: "Complete skill assessment and define the research question." },
-          { week: 2, title: "Feasibility and scope", outcome: "Validate constraints, acceptance criteria, and MVP boundaries." },
-          { week: 3, title: "Technology spike", outcome: "Prototype the riskiest technical dependency." },
-          { week: 4, title: "Core implementation", outcome: "Deliver the first measurable end-to-end workflow." },
-          { week: 5, title: "Validation and risk mitigation", outcome: "Run tests, resolve blockers, and update the plan." },
-          { week: 6, title: "Documentation and mentor review", outcome: "Generate reports and prepare the faculty review package." }
-        ],
+        scope: null,
+        technologyStack: null,
+        weeklyPlan: null,
         risks: [
-          { level: "High", risk: "Scope expansion", mitigation: "Freeze the MVP acceptance criteria before implementation." },
-          { level: "Medium", risk: "Insufficient validation data", mitigation: "Define a repeatable dataset and baseline in week 1." },
-          { level: "Medium", risk: "Unfamiliar technology", mitigation: "Time-box a technical spike before committing to the stack." }
-        ]
+          ...(report.critical_blockers || []).map((b) => ({ level: "High", risk: b, mitigation: "Address blocker before coding." })),
+          ...(report.concerns || []).map((c) => ({ level: "Medium", risk: c, mitigation: "Time-box and monitor in weekly sprint." }))
+        ].slice(0, 4)
       }
     };
   },
 
   askMentor: async ({ message, blueprint }) => {
-    await delay(500);
+    await delay(450);
     return {
       status: 200,
       success: true,
       data: {
-        message: `For "${blueprint?.idea || 'your project'}", start by turning your question into one measurable next step: ${message.trim()} Define the expected evidence, complete that step this week, and share the result with your faculty mentor.`
+        message: `For "${blueprint?.idea || 'your project'}", your Feasibility verdict was "${blueprint?.feasibility?.verdict || 'evaluated'}". Next action: ${message.trim()}. Maintain regular git commits and present your weekly milestone to your faculty director.`
       }
     };
   },
 
   generateProjectReport: async ({ type, blueprint, profile }) => {
-    await delay(700);
+    await delay(600);
     const reportTitles = {
       synopsis: "Project Synopsis",
       methodology: "Project Methodology",
       progress: "Project Progress Report"
     };
+
+    const feas = blueprint?.feasibility || {};
+
     return {
       status: 201,
       success: true,
@@ -191,16 +407,52 @@ export const api = {
         title: reportTitles[type] || "Project Report",
         generatedAt: new Date().toISOString(),
         content: [
-          reportTitles[type] || "Project Report",
+          "============================================================",
+          `AETHERIS ACADEMIC OS — ${reportTitles[type] || "Project Report"}`,
+          "============================================================",
+          `Project Title: ${blueprint?.projectTitle || "Student Capstone Project"}`,
+          `Student Lead: ${profile?.name || "Student Researcher"}`,
+          `Submission ID: ${blueprint?.reportId || "N/A"}`,
+          `Generated: ${new Date().toLocaleString()}`,
           "",
-          `Project idea: ${blueprint?.idea || "Not submitted"}`,
-          `Student: ${profile?.name || "Student researcher"}`,
+          "--- FEASIBILITY AGENT EVALUATION ---",
+          `Verdict: ${feas.verdict || "N/A"}`,
+          `Overall Score: ${feas.score !== null && feas.score !== undefined ? `${feas.score} / 10` : "Under Review / Too Vague"}`,
           "",
-          type === "synopsis"
-            ? blueprint?.feasibility?.reasoning
-            : type === "methodology"
-              ? `Recommended stack: ${blueprint?.technologyStack?.map((item) => item.recommendation).join(", ") || "To be defined"}`
-              : `Current plan: ${blueprint?.weeklyPlan?.[0]?.title || "Complete the project blueprint first."}`
+          "Refined Problem Statement:",
+          feas.refinedProblemStatement || blueprint?.idea || "N/A",
+          "",
+          "Category Breakdown:",
+          feas.categoryScores
+            ? Object.entries(feas.categoryScores)
+                .map(([cat, sc]) => `  • ${cat.replace(/_/g, ' ').toUpperCase()}: ${sc !== null ? `${sc}/10` : 'N/A'}`)
+                .join("\n")
+            : "  • No category breakdown available",
+          "",
+          "Category Reasoning:",
+          feas.categoryExplanations
+            ? Object.entries(feas.categoryExplanations)
+                .map(([cat, exp]) => `  • ${cat.replace(/_/g, ' ').toUpperCase()}: ${exp}`)
+                .join("\n")
+            : "  • N/A",
+          "",
+          "Identified Strengths:",
+          (feas.strengths || []).map((s) => `  [+] ${s}`).join("\n") || "  None noted",
+          "",
+          "Concerns & Risks:",
+          (feas.concerns || []).map((c) => `  [-] ${c}`).join("\n") || "  None noted",
+          "",
+          "Recommended Changes:",
+          (feas.suggestedChanges || []).map((c) => `  [*] ${c}`).join("\n") || "  None noted",
+          "",
+          "Skill Gaps & Learning Requirements:",
+          (feas.skillGaps || []).map((g) => `  [!] Gap: ${g}`).join("\n") || "  None noted",
+          (feas.learningRequirements || []).map((l) => `  [>] Study: ${l}`).join("\n") || "",
+          "",
+          "Critical Blockers:",
+          (feas.criticalBlockers || []).map((b) => `  [X] BLOCKER: ${b}`).join("\n") || "  No critical blockers",
+          "",
+          "============================================================"
         ].join("\n")
       }
     };

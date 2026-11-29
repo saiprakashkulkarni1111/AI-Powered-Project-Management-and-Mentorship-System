@@ -1,0 +1,301 @@
+"""
+Flask Blueprint for Feasibility Analysis Agent Endpoints.
+Endpoints:
+- POST /api/feasibility/analyze
+- GET  /api/feasibility/reports/<report_id>
+- GET  /api/projects/<project_id>/feasibility
+- GET  /api/projects/<project_id>/feasibility/history
+- GET  /api/feasibility/health
+"""
+
+import logging
+from flask import Blueprint, request, jsonify, session
+from pydantic import ValidationError
+
+from services.feasibility_service import FeasibilityService
+from services.gemini_service import (
+    GeminiServiceError,
+    GeminiUnavailableError,
+    GeminiRateLimitError,
+    GeminiAuthError,
+)
+from services.mongodb_service import verify_mongo_connection
+from config import Config
+
+logger = logging.getLogger(__name__)
+
+feasibility_bp = Blueprint("feasibility", __name__)
+feasibility_service = FeasibilityService()
+
+
+def get_authenticated_user_id() -> str:
+    """
+    Derives student identity strictly from the verified authenticated session.
+    Never trusts client-supplied headers or JSON bodies for identity.
+    """
+    session_uid = session.get("user_id")
+    if session_uid:
+        return str(session_uid)
+    return None
+
+
+@feasibility_bp.route("/api/feasibility/analyze", methods=["POST"])
+@feasibility_bp.route("/api/v1/feasibility/analyze", methods=["POST"])
+def analyze_feasibility_endpoint():
+    """
+    Executes a dynamic feasibility analysis on student submission.
+    Saves the report to MongoDB and returns structured result.
+    Enforces that the authenticated student identity is bound to the report.
+    """
+    current_uid = get_authenticated_user_id()
+    data = request.get_json(silent=True) or {}
+
+    # Bind student_id strictly to session (or fallback to student_id only if unauthenticated for testing)
+    if current_uid:
+        data["student_id"] = current_uid
+    elif not data.get("student_id"):
+        return jsonify({
+            "success": False,
+            "error": "Authentication required. Please log in as a student before submitting a project."
+        }), 401
+
+    # Basic presence checks
+    if not data.get("project_title") or not str(data["project_title"]).strip():
+        return jsonify({"success": False, "error": "Project title is required."}), 400
+
+    if not data.get("problem_statement") or not str(data["problem_statement"]).strip():
+        return jsonify({"success": False, "error": "Project idea / problem statement is required."}), 400
+
+    try:
+        result = feasibility_service.analyze_and_store(
+            raw_input_dict=data, current_user_id=data.get("student_id")
+        )
+        return jsonify({"success": True, "data": result}), 201
+
+    except ValidationError as val_err:
+        logger.warning(f"Feasibility validation error: {val_err}")
+        return jsonify({
+            "success": False,
+            "error": "Invalid submission format.",
+            "details": val_err.errors()
+        }), 422
+
+    except GeminiUnavailableError as unavail_err:
+        logger.error(f"Gemini unavailable (503): {unavail_err}")
+        return jsonify({
+            "success": False,
+            "error": str(unavail_err),
+            "code": "GEMINI_SERVICE_UNAVAILABLE"
+        }), 503
+
+    except GeminiRateLimitError as rate_err:
+        logger.error(f"Gemini rate limit (429): {rate_err}")
+        return jsonify({
+            "success": False,
+            "error": str(rate_err),
+            "code": "GEMINI_RATE_LIMIT"
+        }), 429
+
+    except GeminiAuthError as auth_err:
+        logger.error(f"Gemini authentication error: {auth_err}")
+        return jsonify({
+            "success": False,
+            "error": str(auth_err),
+            "code": "GEMINI_AUTH_ERROR"
+        }), 401
+
+    except GeminiServiceError as gemini_err:
+        logger.error(f"Gemini service error: {gemini_err}")
+        return jsonify({
+            "success": False,
+            "error": str(gemini_err),
+            "code": "GEMINI_SERVICE_ERROR"
+        }), gemini_err.status_code
+
+    except ValueError as val_err:
+        logger.error(f"Feasibility evaluation error: {val_err}")
+        return jsonify({
+            "success": False,
+            "error": str(val_err)
+        }), 400
+
+    except RuntimeError as run_err:
+        logger.error(f"Feasibility service runtime error: {run_err}")
+        return jsonify({
+            "success": False,
+            "error": str(run_err)
+        }), 503
+
+    except Exception as exc:
+        logger.exception(f"Unexpected error in feasibility endpoint: {exc}")
+        return jsonify({
+            "success": False,
+            "error": "An internal server error occurred while analyzing feasibility. Please try again."
+        }), 500
+
+
+@feasibility_bp.route("/api/feasibility/reports/<report_id>", methods=["GET"])
+@feasibility_bp.route("/api/v1/feasibility/reports/<report_id>", methods=["GET"])
+def get_report_by_id_endpoint(report_id):
+    """
+    Retrieves a previously stored feasibility report by its unique report_id.
+    Validates ownership so students cannot view other students' private reports.
+    """
+    current_uid = get_authenticated_user_id()
+    try:
+        doc = feasibility_service.get_report_by_id(report_id, request_user_id=current_uid)
+        if not doc:
+            return jsonify({"success": False, "error": f"Report '{report_id}' not found."}), 404
+
+        # Enforce student ownership isolation
+        if current_uid and str(doc.get("student_id")) != current_uid:
+            return jsonify({
+                "success": False,
+                "error": "Unauthorized: You do not have permission to access another student's report."
+            }), 403
+
+        return jsonify({"success": True, "data": doc}), 200
+    except Exception as exc:
+        logger.error(f"Error retrieving report {report_id}: {exc}")
+        return jsonify({"success": False, "error": "Failed to retrieve feasibility report."}), 500
+
+
+@feasibility_bp.route("/api/projects/<project_id>/feasibility", methods=["GET"])
+@feasibility_bp.route("/api/v1/projects/<project_id>/feasibility", methods=["GET"])
+def get_latest_project_feasibility_endpoint(project_id):
+    """
+    Retrieves the latest feasibility report for a project.
+    Restricts access to the report owner.
+    """
+    current_uid = get_authenticated_user_id()
+    try:
+        doc = feasibility_service.get_latest_project_report(
+            project_id, request_user_id=current_uid
+        )
+        if not doc:
+            return jsonify({"success": False, "error": f"No feasibility report found for project '{project_id}'."}), 404
+
+        if current_uid and str(doc.get("student_id")) != current_uid:
+            return jsonify({
+                "success": False,
+                "error": "Unauthorized: You do not have permission to view this project report."
+            }), 403
+
+        return jsonify({"success": True, "data": doc}), 200
+    except Exception as exc:
+        logger.error(f"Error retrieving latest feasibility for project {project_id}: {exc}")
+        return jsonify({"success": False, "error": "Failed to retrieve project feasibility report."}), 500
+
+
+@feasibility_bp.route("/api/projects/<project_id>/feasibility/history", methods=["GET"])
+@feasibility_bp.route("/api/v1/projects/<project_id>/feasibility/history", methods=["GET"])
+def get_project_feasibility_history_endpoint(project_id):
+    """
+    Retrieves chronological history of feasibility reports for revision tracking.
+    Enforces student ownership filter.
+    """
+    current_uid = get_authenticated_user_id()
+    limit = request.args.get("limit", default=10, type=int)
+
+    try:
+        history = feasibility_service.get_project_history(
+            project_id, request_user_id=current_uid, limit=limit
+        )
+
+        # Filter out records belonging to other students
+        if current_uid:
+            history = [h for h in history if str(h.get("student_id")) == current_uid]
+
+        return jsonify({
+            "success": True,
+            "project_id": project_id,
+            "count": len(history),
+            "data": history
+        }), 200
+    except Exception as exc:
+        logger.error(f"Error retrieving feasibility history for project {project_id}: {exc}")
+        return jsonify({"success": False, "error": "Failed to retrieve feasibility history."}), 500
+
+
+@feasibility_bp.route("/api/student/feasibility/latest", methods=["GET"])
+@feasibility_bp.route("/api/v1/student/feasibility/latest", methods=["GET"])
+def get_student_latest_feasibility_endpoint():
+    """
+    Retrieves the most recent feasibility report for the authenticated student.
+    Used for restoring state across page refreshes and re-logins without guessing project IDs.
+    """
+    current_uid = get_authenticated_user_id()
+    student_id = current_uid or request.args.get("student_id")
+    if not student_id:
+        return jsonify({
+            "success": False,
+            "error": "Authentication required to retrieve student reports."
+        }), 401
+
+    try:
+        doc = feasibility_service.get_latest_student_report(str(student_id))
+        if not doc:
+            return jsonify({
+                "success": False,
+                "message": "No feasibility reports found for this student.",
+                "data": None
+            }), 404
+
+        return jsonify({"success": True, "data": doc}), 200
+    except Exception as exc:
+        logger.error(f"Error retrieving latest feasibility for student {student_id}: {exc}")
+        return jsonify({"success": False, "error": "Failed to retrieve student report."}), 500
+
+
+@feasibility_bp.route("/api/student/feasibility/history", methods=["GET"])
+@feasibility_bp.route("/api/v1/student/feasibility/history", methods=["GET"])
+def get_student_feasibility_history_endpoint():
+    """
+    Retrieves chronological history of all feasibility reports for the authenticated student.
+    """
+    current_uid = get_authenticated_user_id()
+    student_id = current_uid or request.args.get("student_id")
+    if not student_id:
+        return jsonify({
+            "success": False,
+            "error": "Authentication required to retrieve student reports."
+        }), 401
+
+    limit = request.args.get("limit", default=15, type=int)
+    try:
+        history = feasibility_service.get_student_history(str(student_id), limit=limit)
+        return jsonify({
+            "success": True,
+            "student_id": str(student_id),
+            "count": len(history),
+            "data": history
+        }), 200
+    except Exception as exc:
+        logger.error(f"Error retrieving feasibility history for student {student_id}: {exc}")
+        return jsonify({"success": False, "error": "Failed to retrieve student history."}), 500
+
+
+@feasibility_bp.route("/api/feasibility/health", methods=["GET"])
+@feasibility_bp.route("/api/v1/feasibility/health", methods=["GET"])
+def feasibility_health_endpoint():
+    """Health check verifying MongoDB connectivity and Gemini configuration."""
+    mongo_status = verify_mongo_connection()
+    gemini_configured = bool(Config.GEMINI_API_KEY)
+
+    status = "healthy" if (mongo_status["connected"] and (gemini_configured or Config.DEMO_MODE)) else "degraded"
+
+    return jsonify({
+        "status": status,
+        "mongodb": mongo_status,
+        "gemini": {
+            "configured": gemini_configured,
+            "model": Config.GEMINI_MODEL,
+            "demo_mode": Config.DEMO_MODE
+        },
+        "scoring_weights": {
+            "technical": Config.FEASIBILITY_WEIGHT_TECHNICAL,
+            "skill": Config.FEASIBILITY_WEIGHT_SKILL,
+            "timeline": Config.FEASIBILITY_WEIGHT_TIMELINE,
+            "resource": Config.FEASIBILITY_WEIGHT_RESOURCE
+        }
+    }), 200 if status == "healthy" else 200

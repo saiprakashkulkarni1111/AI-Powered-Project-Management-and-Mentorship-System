@@ -1,69 +1,86 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useApp } from '../../context/AppContext';
-import { 
-  Layers, 
-  GraduationCap, 
-  Users, 
-  ShieldCheck, 
-  Lock, 
-  Mail, 
-  Key, 
-  Eye, 
-  EyeOff, 
-  ArrowRight, 
-  CheckCircle2, 
-  Sparkles, 
+import {
+  Layers,
+  GraduationCap,
+  Users,
+  ShieldCheck,
+  Lock,
+  Mail,
+  User,
+  Eye,
+  EyeOff,
+  ArrowRight,
+  CheckCircle2,
+  Sparkles,
+  AlertCircle,
   ExternalLink,
-  ShieldAlert,
   Smartphone,
-  Fingerprint,
-  ChevronRight,
-  X
+  Fingerprint
 } from 'lucide-react';
 import { Badge } from '../common/Badge';
 
 export const LoginPage = ({ onClose }) => {
-  const { loginAs, role, users, showLoginPage, setShowLoginPage } = useApp();
+  const { login, register, loginAs, role } = useApp();
 
-  const [portalType, setPortalType] = useState(role || 'student'); // 'student' | 'mentor' | 'admin'
+  const [authMode, setAuthMode] = useState('login'); // 'login' | 'register'
+  const [portalType, setPortalType] = useState('student'); // 'student' | 'mentor' | 'admin'
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
 
-  // Form states initialized with sample data for each role
-  const sampleCredentials = {
-    student: {
-      email: "alex.mercer@student.edu",
-      id: "STUDENT-ID: 2026-CS-8901",
-      password: "••••••••••••",
-      meta: "Senior Fall Capstone (Cohort Alpha) • Project: Edge-AI Traffic Telemetry",
-      user: users.student
-    },
-    mentor: {
-      email: "elena.vance@mit.edu",
-      id: "FACULTY-ID: CS-FAC-4019",
-      password: "••••••••••••",
-      meta: "Associate Professor of Distributed Systems • 4 Supervised Engineering Pods",
-      user: users.mentor
-    },
-    admin: {
-      email: "marcus.thorne@admin.edu",
-      id: "ADMIN-UPN: sec-root-0028",
-      password: "••••••••••••",
-      meta: "Academic Systems & RBAC Governance • Zero-Trust Policy Engine",
-      user: users.admin
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccessMsg('');
+    setIsSubmitting(true);
+
+    try {
+      if (authMode === 'register') {
+        if (!name.trim()) throw new Error('Please enter your full name.');
+        if (!email.trim() || !email.includes('@') || !email.includes('.')) {
+          throw new Error('Please enter a valid academic or personal email address.');
+        }
+        if (password.length < 8) {
+          throw new Error('Password must be at least 8 characters long.');
+        }
+        if (password !== confirmPassword) {
+          throw new Error('Passwords do not match. Please re-enter your password.');
+        }
+
+        await register(name.trim(), email.trim(), password);
+      } else {
+        if (!email.trim()) throw new Error('Please enter your email address.');
+        if (!password) throw new Error('Please enter your password.');
+
+        await login(email.trim(), password);
+      }
+    } catch (err) {
+      setError(err.message || 'Authentication failed. Please verify your credentials.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  const currentCreds = sampleCredentials[portalType];
-
-  const handleLogin = (e) => {
-    if (e) e.preventDefault();
-    setIsSubmitting(true);
-    setTimeout(() => {
-      setIsSubmitting(false);
-      loginAs(portalType);
-    }, 450);
+  const handleQuickFill = (type) => {
+    setError('');
+    if (type === 'student') {
+      setEmail('student@academic.edu');
+      setPassword('CapstonePass2026!');
+      setName('Student Researcher');
+      setPortalType('student');
+    } else if (type === 'mentor') {
+      setEmail('elena.vance@mit.edu');
+      setPassword('CapstonePass2026!');
+      setName('Dr. Elena Vance');
+      setPortalType('mentor');
+    }
   };
 
   const portals = [
@@ -73,7 +90,7 @@ export const LoginPage = ({ onClose }) => {
       icon: GraduationCap,
       accent: 'glacier',
       badge: 'Student Researcher',
-      description: 'Access Kanban boards, sprint telemetry, and AI Copilot'
+      description: 'Submit project ideas, run AI feasibility, and track milestones'
     },
     {
       id: 'mentor',
@@ -95,56 +112,56 @@ export const LoginPage = ({ onClose }) => {
 
   return (
     <div className="relative min-h-screen w-full flex flex-col justify-between py-8 px-4 sm:px-6">
-      
       {/* Top Header */}
       <div className="max-w-6xl w-full mx-auto flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="flex items-center justify-center w-9 h-9 rounded-xl bg-white/[0.05] border border-white/[0.1] shadow-inner">
+          <div className="w-10 h-10 rounded-xl bg-white/[0.06] border border-white/[0.12] flex items-center justify-center shadow-inner">
             <Layers className="w-5 h-5 text-[#00F2FE]" strokeWidth={1.5} />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="font-mono-tabular text-sm font-bold tracking-wider text-white">
+              <span className="font-mono-tabular text-base font-bold tracking-wider text-white">
                 Aetheris OS
               </span>
-              <span className="text-[10px] font-mono-tabular px-1.5 py-0.5 rounded bg-white/[0.06] text-[#CBD5E1] border border-white/[0.08]">
-                AUTH GATEWAY v2.4
+              <span className="text-[10px] font-mono-tabular px-2 py-0.5 rounded bg-white/[0.06] text-[#CBD5E1] border border-white/[0.08]">
+                Milestone 2 Live
               </span>
             </div>
-            <p className="text-[11px] text-[#CBD5E1]">
-              Academic Research Governance & AI Mentorship System
+            <p className="text-xs text-[#94A3B8]">
+              Academic Project Management & Mentorship Platform
             </p>
           </div>
         </div>
 
-        {/* Back to Workspace button if authenticated */}
-        {showLoginPage && (
-          <button
-            onClick={() => setShowLoginPage(false)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-xs font-medium text-white border border-white/[0.08] hover:border-[#00F2FE]/40 transition-colors"
-          >
-            <span>Return to Workspace</span>
-            <ChevronRight className="w-3.5 h-3.5 text-[#00F2FE]" strokeWidth={1.5} />
-          </button>
-        )}
+        <div className="hidden sm:flex items-center gap-2 text-xs font-mono-tabular text-[#94A3B8]">
+          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+          <span>MongoDB & Flask API Active</span>
+        </div>
       </div>
 
-      {/* Main Authentication Container */}
-      <div className="max-w-4xl w-full mx-auto my-6">
-        
-        {/* Persona Selector Tabs */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 mb-6 p-1.5 rounded-2xl bg-white/[0.02] border border-white/[0.08] backdrop-blur-md">
+      {/* Main Authentication Card */}
+      <div className="max-w-4xl w-full mx-auto my-auto py-6">
+        {/* Role Selector Tabs */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
           {portals.map((p) => {
             const Icon = p.icon;
             const isSelected = portalType === p.id;
             return (
               <button
                 key={p.id}
-                onClick={() => setPortalType(p.id)}
-                className={`relative flex flex-col p-3.5 rounded-xl text-left transition-all ${
+                type="button"
+                onClick={() => {
+                  setPortalType(p.id);
+                  setError('');
+                }}
+                className={`p-3.5 rounded-2xl border text-left transition-all ${
                   isSelected
-                    ? 'bg-white/[0.08] border border-white/[0.14] shadow-glass-panel'
-                    : 'hover:bg-white/[0.03] border border-transparent'
+                    ? p.accent === 'amber'
+                      ? 'bg-[#F59E0B]/10 border-[#F59E0B]/50 shadow-lg shadow-[#F59E0B]/10'
+                      : p.accent === 'coral'
+                      ? 'bg-[#F43F5E]/10 border-[#F43F5E]/50 shadow-lg shadow-[#F43F5E]/10'
+                      : 'bg-[#38BDF8]/10 border-[#38BDF8]/50 shadow-lg shadow-[#38BDF8]/10'
+                    : 'bg-white/[0.02] border-white/[0.08] hover:bg-white/[0.05]'
                 }`}
               >
                 <div className="flex items-center justify-between mb-1.5">
@@ -172,11 +189,10 @@ export const LoginPage = ({ onClose }) => {
           })}
         </div>
 
-        {/* Portal-Specific Login Card */}
+        {/* Portal Authentication Card */}
         <div className="glass-modal rounded-3xl p-6 sm:p-10 border border-white/[0.12] shadow-2xl relative overflow-hidden">
-          
-          {/* Subtle Ambient Glow for active role */}
-          <div 
+          {/* Subtle Ambient Glow */}
+          <div
             className="absolute -top-24 -right-24 w-72 h-72 rounded-full blur-[100px] pointer-events-none opacity-20"
             style={{
               backgroundColor: portalType === 'student' ? '#38BDF8' : portalType === 'mentor' ? '#F59E0B' : '#F43F5E'
@@ -184,100 +200,127 @@ export const LoginPage = ({ onClose }) => {
           />
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            
             {/* Left Column: Form (7 cols) */}
-            <div className="lg:col-span-7 space-y-6">
-              
+            <div className="lg:col-span-7 space-y-5">
               <div>
                 <div className="flex items-center gap-2 mb-2">
-                  <Badge 
-                    variant={portalType === 'student' ? 'glacier' : portalType === 'mentor' ? 'amber' : 'coral'} 
+                  <Badge
+                    variant={portalType === 'student' ? 'glacier' : portalType === 'mentor' ? 'amber' : 'coral'}
                     size="sm"
                   >
-                    {currentCreds.user.badge}
+                    {portalType === 'student' ? 'Student Workspace' : portalType === 'mentor' ? 'Faculty Advisor' : 'Administrator'}
                   </Badge>
                   <span className="text-xs text-[#94A3B8] font-mono-tabular">
-                    Institutional SSO Enabled
+                    Session & DB Authentication
                   </span>
                 </div>
 
                 <h2 className="text-xl sm:text-2xl font-bold text-[#F1F5F9] tracking-tight">
-                  {portalType === 'student' && "Student Capstone Sign In"}
-                  {portalType === 'mentor' && "Faculty Advisory & Oversight Sign In"}
-                  {portalType === 'admin' && "Department Governance Console Sign In"}
+                  {authMode === 'register' ? 'Register Student Account' : 'Sign In to Your Workspace'}
                 </h2>
                 <p className="text-xs text-[#94A3B8] mt-1 leading-relaxed">
-                  {currentCreds.meta}
+                  {authMode === 'register'
+                    ? 'Create your dedicated academic identity. Your personal workspace will track your project ideas, skills, and feasibility reports.'
+                    : 'Enter your registered credentials to access your personal dashboard and saved feasibility analyses.'}
                 </p>
               </div>
 
+              {/* Mode Switcher Tabs */}
+              {portalType === 'student' && (
+                <div className="flex items-center p-1 rounded-xl bg-white/[0.04] border border-white/[0.08] w-fit">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('login');
+                      setError('');
+                    }}
+                    className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                      authMode === 'login'
+                        ? 'bg-[#00F2FE] text-[#06070B] shadow-sm'
+                        : 'text-[#94A3B8] hover:text-white'
+                    }`}
+                  >
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('register');
+                      setError('');
+                    }}
+                    className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                      authMode === 'register'
+                        ? 'bg-[#00F2FE] text-[#06070B] shadow-sm'
+                        : 'text-[#94A3B8] hover:text-white'
+                    }`}
+                  >
+                    Create Account
+                  </button>
+                </div>
+              )}
+
+              {/* Error Notice */}
+              {error && (
+                <div className="p-3.5 rounded-xl bg-[#F43F5E]/10 border border-[#F43F5E]/30 text-xs text-[#F1F5F9] flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 text-[#F43F5E] shrink-0 mt-0.5" />
+                  <span className="leading-relaxed">{error}</span>
+                </div>
+              )}
+
               {/* Form */}
-              <form onSubmit={handleLogin} className="space-y-4">
-                
-                {/* Email / Username Input */}
+              <form onSubmit={handleSubmit} className="space-y-3.5">
+                {/* Full Name Input (Register mode) */}
+                {authMode === 'register' && (
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-[#94A3B8]">
+                      Full Name *
+                    </label>
+                    <div className="relative">
+                      <User className="w-4 h-4 text-[#94A3B8] absolute left-3 top-3" strokeWidth={1.5} />
+                      <input
+                        type="text"
+                        required
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder="e.g. Sai Prakash"
+                        className="w-full text-xs pl-9 pr-3 py-2.5 rounded-xl glass-input text-white"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Email Input */}
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-[#94A3B8] flex items-center justify-between">
-                    <span>
-                      {portalType === 'student' && "Academic Email or Student NetID"}
-                      {portalType === 'mentor' && "Institutional Faculty Email"}
-                      {portalType === 'admin' && "Administrator Principal UPN"}
-                    </span>
-                    <span className="text-[10px] font-mono-tabular text-[#38BDF8]">
-                      Sample Credentials Loaded
-                    </span>
+                  <label className="text-xs font-medium text-[#94A3B8]">
+                    Email Address *
                   </label>
                   <div className="relative">
                     <Mail className="w-4 h-4 text-[#94A3B8] absolute left-3 top-3" strokeWidth={1.5} />
                     <input
                       type="email"
-                      readOnly
-                      value={currentCreds.email}
-                      className="w-full text-xs pl-9 pr-3 py-2.5 rounded-xl glass-input text-[#F1F5F9] font-mono-tabular"
-                    />
-                  </div>
-                </div>
-
-                {/* ID or Secondary Auth */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-[#94A3B8]">
-                    {portalType === 'student' && "Capstone Cohort Registration ID"}
-                    {portalType === 'mentor' && "Duo 2FA Security Token / Faculty Code"}
-                    {portalType === 'admin' && "Hardware Security Key (FIDO2 / U2F Pin)"}
-                  </label>
-                  <div className="relative">
-                    {portalType === 'student' ? (
-                      <GraduationCap className="w-4 h-4 text-[#94A3B8] absolute left-3 top-3" strokeWidth={1.5} />
-                    ) : portalType === 'mentor' ? (
-                      <Smartphone className="w-4 h-4 text-[#F59E0B] absolute left-3 top-3" strokeWidth={1.5} />
-                    ) : (
-                      <Fingerprint className="w-4 h-4 text-[#F43F5E] absolute left-3 top-3" strokeWidth={1.5} />
-                    )}
-                    <input
-                      type="text"
-                      readOnly
-                      value={currentCreds.id}
-                      className="w-full text-xs pl-9 pr-3 py-2.5 rounded-xl glass-input text-[#F1F5F9] font-mono-tabular"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="e.g. yourname@gmail.com or student@university.edu"
+                      className="w-full text-xs pl-9 pr-3 py-2.5 rounded-xl glass-input text-white font-mono-tabular"
                     />
                   </div>
                 </div>
 
                 {/* Password Input */}
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-medium text-[#94A3B8]">
-                      Secure Password
-                    </label>
-                    <span className="text-[11px] text-[#38BDF8] hover:underline cursor-pointer">
-                      Forgot credentials?
-                    </span>
-                  </div>
+                  <label className="text-xs font-medium text-[#94A3B8]">
+                    Password {authMode === 'register' && '(Minimum 8 characters)'} *
+                  </label>
                   <div className="relative">
                     <Lock className="w-4 h-4 text-[#94A3B8] absolute left-3 top-3" strokeWidth={1.5} />
                     <input
                       type={showPassword ? 'text' : 'password'}
-                      readOnly
-                      value="CapstonePass2026!"
-                      className="w-full text-xs pl-9 pr-10 py-2.5 rounded-xl glass-input text-[#F1F5F9] font-mono-tabular"
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Enter secure password"
+                      className="w-full text-xs pl-9 pr-10 py-2.5 rounded-xl glass-input text-white font-mono-tabular"
                     />
                     <button
                       type="button"
@@ -289,7 +332,27 @@ export const LoginPage = ({ onClose }) => {
                   </div>
                 </div>
 
-                {/* Submit CTA */}
+                {/* Confirm Password (Register mode) */}
+                {authMode === 'register' && (
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-[#94A3B8]">
+                      Confirm Password *
+                    </label>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-[#94A3B8] absolute left-3 top-3" strokeWidth={1.5} />
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        placeholder="Re-enter your password"
+                        className="w-full text-xs pl-9 pr-3 py-2.5 rounded-xl glass-input text-white font-mono-tabular"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Submit Button */}
                 <button
                   type="submit"
                   disabled={isSubmitting}
@@ -304,134 +367,111 @@ export const LoginPage = ({ onClose }) => {
                   {isSubmitting ? (
                     <span className="flex items-center gap-2">
                       <span className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                      Authenticating & Loading Workspace...
+                      {authMode === 'register' ? 'Creating Account & Initializing Workspace...' : 'Authenticating...'}
                     </span>
                   ) : (
                     <>
-                      <span>Enter as {currentCreds.user.name} ({currentCreds.user.badge})</span>
+                      <span>{authMode === 'register' ? 'Create Student Account' : 'Sign In'}</span>
                       <ArrowRight className="w-4 h-4" strokeWidth={2.5} />
                     </>
                   )}
                 </button>
               </form>
 
+              {/* Quick Fill Shortcuts for Testing */}
+              <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px] text-[#94A3B8]">
+                <span>Testing shortcuts:</span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleQuickFill('student')}
+                    className="hover:text-[#38BDF8] underline"
+                  >
+                    Test Student
+                  </button>
+                  <span>•</span>
+                  <button
+                    type="button"
+                    onClick={() => handleQuickFill('mentor')}
+                    className="hover:text-[#F59E0B] underline"
+                  >
+                    Test Mentor
+                  </button>
+                </div>
+              </div>
             </div>
 
-            {/* Right Column: Persona Card & Academic Bio (5 cols) */}
+            {/* Right Column: Persona Card (5 cols) */}
             <div className="lg:col-span-5 p-6 rounded-2xl glass-panel border-white/[0.08] bg-black/30 space-y-5">
-              
               <div className="flex items-center gap-3.5">
-                <img
-                  src={currentCreds.user.avatar}
-                  alt={currentCreds.user.name}
-                  className="w-14 h-14 rounded-2xl object-cover border-2 border-white/[0.14] shadow-md"
-                />
+                <div className="w-14 h-14 rounded-2xl bg-white/[0.05] border border-white/[0.1] flex items-center justify-center">
+                  <GraduationCap className="w-7 h-7 text-[#00F2FE]" strokeWidth={1.5} />
+                </div>
                 <div>
                   <h4 className="text-sm font-bold text-[#F1F5F9]">
-                    {currentCreds.user.name}
+                    Personalized Student Space
                   </h4>
                   <p className="text-[11px] text-[#94A3B8] font-mono-tabular">
-                    {currentCreds.user.title}
+                    Milestone 2 Agentic Architecture
                   </p>
                   <span className="text-[10px] text-emerald-400 flex items-center gap-1 mt-1 font-mono-tabular">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    Verified Academic Identity
+                    Isolated MongoDB Storage
                   </span>
                 </div>
               </div>
 
-              {/* Persona Context Highlights */}
-              <div className="space-y-2.5 text-xs">
-                <span className="text-[10px] font-mono-tabular text-[#94A3B8] uppercase">
-                  Workspace Scope & Authorizations:
+              <div className="space-y-2.5 text-xs text-[#94A3B8]">
+                <span className="text-[10px] font-mono-tabular uppercase block text-[#CBD5E1]">
+                  Authenticated Capabilities:
                 </span>
-
-                {portalType === 'student' && (
-                  <ul className="space-y-2 text-[#94A3B8] text-[11px]">
-                    <li className="flex items-start gap-2">
-                      <span className="text-[#38BDF8] mt-0.5">›</span>
-                      <span>Assigned to <strong>Capstone: Edge-AI Traffic Telemetry</strong> (Lead Architect)</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <span className="text-[#38BDF8] mt-0.5">›</span>
-                      <span>Kanban sprint task authoring & commit binding permissions</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <span className="text-[#38BDF8] mt-0.5">›</span>
-                      <span>Access to Gemini 1.5 Pro Edge AI Copilot & LaTeX drafting tools</span>
-                    </li>
-                  </ul>
-                )}
-
-                {portalType === 'mentor' && (
-                  <ul className="space-y-2 text-[#94A3B8] text-[11px]">
-                    <li className="flex items-start gap-2">
-                      <span className="text-[#F59E0B] mt-0.5">›</span>
-                      <span>Supervises 4 Senior Capstone pods (Team Alpha, Beta, Gamma, Delta)</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <span className="text-[#F59E0B] mt-0.5">›</span>
-                      <span>Authority to sign off milestones (M1 to M6) and issue official grades</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <span className="text-[#F59E0B] mt-0.5">›</span>
-                      <span>Split-screen inline feedback annotation on submitted PDF architectures</span>
-                    </li>
-                  </ul>
-                )}
-
-                {portalType === 'admin' && (
-                  <ul className="space-y-2 text-[#94A3B8] text-[11px]">
-                    <li className="flex items-start gap-2">
-                      <span className="text-[#F43F5E] mt-0.5">›</span>
-                      <span>Department-level RBAC rule mutation and user role matrix administration</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <span className="text-[#F43F5E] mt-0.5">›</span>
-                      <span>System-wide compute cluster telemetry & SLA analytics monitoring</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <span className="text-[#F43F5E] mt-0.5">›</span>
-                      <span>Cryptographic SHA-256 audit log inspection and export rights</span>
-                    </li>
-                  </ul>
-                )}
+                <ul className="space-y-2 text-[11px]">
+                  <li className="flex items-start gap-2">
+                    <span className="text-[#38BDF8] mt-0.5">›</span>
+                    <span>Submit authentic project ideas and technical skills</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <span className="text-[#38BDF8] mt-0.5">›</span>
+                    <span>Gemini API executes real feasibility and scoring analysis</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <span className="text-[#38BDF8] mt-0.5">›</span>
+                    <span>Reports persist in MongoDB and restore on browser refresh</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <span className="text-[#38BDF8] mt-0.5">›</span>
+                    <span>Your account data is strictly isolated from other students</span>
+                  </li>
+                </ul>
               </div>
 
-              {/* Security Policy Badge */}
               <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] text-[10px] font-mono-tabular text-[#94A3B8] space-y-1">
                 <div className="flex justify-between">
-                  <span>Session Policy:</span>
-                  <span className="text-emerald-400">OAuth2.0 / JWT Rolling</span>
+                  <span>Backend Auth:</span>
+                  <span className="text-emerald-400">Flask HTTP-Only Session Cookie</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>Token Validity:</span>
-                  <span className="text-[#F1F5F9]">86,400s (24 Hours)</span>
+                  <span>Report Store:</span>
+                  <span className="text-[#38BDF8]">MongoDB academic_mentor</span>
                 </div>
               </div>
-
             </div>
-
           </div>
-
         </div>
-
       </div>
 
       {/* Footer Info */}
       <div className="max-w-6xl w-full mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs font-mono-tabular text-[#94A3B8]">
         <div>
-          <span>AETHERIS Academic OS • Secure Identity Federation</span>
+          <span>AETHERIS Academic OS • Milestone 2 Feasibility Agent</span>
         </div>
         <div className="flex items-center gap-4">
           <span className="text-emerald-400 flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-            Gateway: 18ms latency • TLS 1.3
+            Backend: Port 5000 • MongoDB: Port 27017
           </span>
-          <span>InCommon ID: #8849-ACAD</span>
         </div>
       </div>
-
     </div>
   );
 };

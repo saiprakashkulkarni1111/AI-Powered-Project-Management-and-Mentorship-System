@@ -45,7 +45,7 @@ export const ProfilePopover = ({ isOpen, onClose }) => {
       user: users.student,
       icon: GraduationCap,
       accent: 'glacier',
-      desc: 'Alex Mercer • Capstone Lead'
+      desc: role === 'student' ? `${currentUser.name} • ${currentUser.title || 'Student'}` : 'Alex Mercer • Demo Student'
     },
     {
       id: 'mentor',
@@ -90,21 +90,21 @@ export const ProfilePopover = ({ isOpen, onClose }) => {
           <div className="p-4 border-b border-white/[0.08] bg-white/[0.02]">
             <div className="flex items-center gap-3">
               <img
-                src={currentUser.avatar}
-                alt={currentUser.name}
+                src={currentUser?.avatar || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80"}
+                alt={currentUser?.name || "User"}
                 className="w-10 h-10 rounded-xl object-cover ring-2 ring-[#00F2FE] border border-[#00F2FE]/50 shadow-sm shadow-[#00F2FE]/30"
               />
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5">
                   <h4 className="text-xs font-bold text-white truncate">
-                    {currentUser.name}
+                    {currentUser?.name || 'User'}
                   </h4>
                   <Badge variant="cyan" size="xs">
-                    {currentUser.badge}
+                    {currentUser?.badge || 'Member'}
                   </Badge>
                 </div>
                 <p className="text-[11px] text-[#CBD5E1] font-mono-tabular truncate mt-0.5">
-                  {currentUser.email}
+                  {currentUser?.email || ''}
                 </p>
               </div>
             </div>
