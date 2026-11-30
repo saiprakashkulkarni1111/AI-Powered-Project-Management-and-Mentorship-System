@@ -47,7 +47,8 @@ async function request(endpoint, options = {}) {
   } catch (err) {
     clearTimeout(timeoutId);
     if (err.name === 'AbortError') {
-      throw new Error('Request timed out after 45s. The Gemini AI model is experiencing high demand. Please try again.');
+      const seconds = Math.round(timeoutMs / 1000);
+      throw new Error(`Request timed out after ${seconds}s. The analysis took longer than the allocated deadline. Please try again or refine the project description.`);
     }
     if (err.name === 'TypeError' && err.message.includes('fetch')) {
       throw new Error(`Cannot reach Flask backend at ${API_BASE_URL || 'localhost:5000'}. Ensure Flask is running on port 5000.`);
@@ -85,10 +86,29 @@ export const api = {
     });
   },
 
-  // Project endpoints
-  getProject: async (projectId = "proj_edge_ai_2026") => {
-    await delay();
-    return { status: 200, success: true, data: { id: projectId } };
+  // ============================================================
+  // Project Endpoints (MongoDB Atlas Persistent Projects)
+  // ============================================================
+
+  getStudentProjects: async () => {
+    return await request('/api/projects');
+  },
+
+  getProject: async (projectId) => {
+    return await request(`/api/projects/${projectId}`);
+  },
+
+  saveProject: async (projectPayload) => {
+    return await request('/api/projects', {
+      method: 'POST',
+      body: JSON.stringify(projectPayload)
+    });
+  },
+
+  deleteProject: async (projectId) => {
+    return await request(`/api/projects/${projectId}`, {
+      method: 'DELETE'
+    });
   },
 
   // Task endpoints
@@ -202,7 +222,8 @@ export const api = {
   analyzeFeasibility: async (payload) => {
     return await request('/api/feasibility/analyze', {
       method: 'POST',
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
+      timeout: 240000 // 240 seconds (4 minutes) for deep Gemini feasibility analysis
     });
   },
 
@@ -287,6 +308,8 @@ export const api = {
     preferredTechnologies = [],
     availableResources = [],
     constraints = [],
+    academicLevel = "Undergraduate",
+    budget = "Zero Budget / Free Tier Only",
     previousReportId = null,
     isReanalysis = false,
     clarificationAnswers = {},
@@ -300,6 +323,8 @@ export const api = {
       project_title: projectTitle,
       problem_statement: idea,
       domain,
+      academic_level: academicLevel || profile?.academicLevel || "Undergraduate",
+      budget: budget || "Zero Budget / Free Tier Only",
       student_skills: profile?.skills || [],
       student_skill_assessment: profile?.skillAssessment || null,
       team_size: teamSize,
@@ -456,5 +481,67 @@ export const api = {
         ].join("\n")
       }
     };
+  },
+
+  // Document Library API (MongoDB Atlas: academic_mentor.documents)
+  getDocuments: async (projectId = "", studentId = "") => {
+    const params = new URLSearchParams();
+    if (projectId) params.append("project_id", projectId);
+    if (studentId) params.append("student_id", studentId);
+    return request(`/api/documents?${params.toString()}`);
+  },
+
+  uploadDocument: async (docData) => {
+    return request("/api/documents", {
+      method: "POST",
+      body: JSON.stringify(docData)
+    });
+  },
+
+  deleteDocument: async (docId) => {
+    return request(`/api/documents/${docId}`, {
+      method: "DELETE"
+    });
+  },
+
+  addDocumentAnnotation: async (docId, annotationData) => {
+    return request(`/api/documents/${docId}/annotations`, {
+      method: "POST",
+      body: JSON.stringify(annotationData)
+    });
+  },
+
+  resolveDocumentAnnotation: async (docId, annotationId) => {
+    return request(`/api/documents/${docId}/annotations/${annotationId}/resolve`, {
+      method: "PATCH"
+    });
+  },
+
+  // Kanban Tasks API (MongoDB Atlas: academic_mentor.tasks)
+  getTasks: async (projectId = "", studentId = "") => {
+    const params = new URLSearchParams();
+    if (projectId) params.append("project_id", projectId);
+    if (studentId) params.append("student_id", studentId);
+    return request(`/api/tasks?${params.toString()}`);
+  },
+
+  createTask: async (taskData) => {
+    return request("/api/tasks", {
+      method: "POST",
+      body: JSON.stringify(taskData)
+    });
+  },
+
+  updateTask: async (taskId, updates) => {
+    return request(`/api/tasks/${taskId}`, {
+      method: "PATCH",
+      body: JSON.stringify(updates)
+    });
+  },
+
+  deleteTask: async (taskId) => {
+    return request(`/api/tasks/${taskId}`, {
+      method: "DELETE"
+    });
   }
 };

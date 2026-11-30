@@ -3,10 +3,20 @@ import sqlite3
 import logging
 from flask import Blueprint, request, jsonify, session
 from config import Config
+from repositories.user_repository import UserRepository
 
 logger = logging.getLogger(__name__)
 
 auth_bp = Blueprint("auth", __name__)
+user_repo = UserRepository()
+
+# Auto-migrate any legacy users from SQLite to MongoDB Atlas on module import
+try:
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sqlite_db_path = os.path.join(base_dir, "data", "auth.db")
+    user_repo.migrate_from_sqlite(sqlite_db_path)
+except Exception as _mig_err:
+    logger.debug(f"SQLite migration check skipped or deferred: {_mig_err}")
 
 # Password hashing helper with fallback between bcrypt and werkzeug.security
 try:
@@ -86,25 +96,36 @@ def get_mysql_conn():
 
 
 def db_find_user_by_email(email: str):
-    email = email.strip().lower()
+    clean_email = email.strip().lower()
+
+    # 1. Primary: MongoDB Atlas
+    try:
+        user = user_repo.find_by_email(clean_email)
+        if user:
+            return user
+    except Exception as exc:
+        logger.debug(f"Atlas user lookup note: {exc}")
+
+    # 2. MySQL fallback (teammate support)
     mysql_conn = get_mysql_conn()
     if mysql_conn:
         try:
             cursor = mysql_conn.cursor(dictionary=True)
-            cursor.execute("SELECT id, name, email, password_hash, role FROM users WHERE email = %s", (email,))
+            cursor.execute("SELECT id, name, email, password_hash, role FROM users WHERE email = %s", (clean_email,))
             user = cursor.fetchone()
             cursor.close()
             mysql_conn.close()
-            return user
+            if user:
+                return user
         except Exception as e:
             logger.warning(f"MySQL query error: {e}")
             if mysql_conn.is_connected():
                 mysql_conn.close()
 
-    # SQLite fallback
+    # 3. SQLite fallback (local dev)
     conn = get_sqlite_conn()
     cursor = conn.cursor()
-    cursor.execute("SELECT id, name, email, password_hash, role FROM users WHERE email = ?", (email,))
+    cursor.execute("SELECT id, name, email, password_hash, role FROM users WHERE email = ?", (clean_email,))
     row = cursor.fetchone()
     conn.close()
     if row:
@@ -113,6 +134,15 @@ def db_find_user_by_email(email: str):
 
 
 def db_find_user_by_id(user_id):
+    # 1. Primary: MongoDB Atlas
+    try:
+        user = user_repo.find_by_id(user_id)
+        if user:
+            return user
+    except Exception as exc:
+        logger.debug(f"Atlas user lookup note: {exc}")
+
+    # 2. MySQL fallback
     mysql_conn = get_mysql_conn()
     if mysql_conn:
         try:
@@ -121,13 +151,14 @@ def db_find_user_by_id(user_id):
             user = cursor.fetchone()
             cursor.close()
             mysql_conn.close()
-            return user
+            if user:
+                return user
         except Exception as e:
             logger.warning(f"MySQL query error: {e}")
             if mysql_conn.is_connected():
                 mysql_conn.close()
 
-    # SQLite fallback
+    # 3. SQLite fallback
     conn = get_sqlite_conn()
     cursor = conn.cursor()
     cursor.execute("SELECT id, name, email, password_hash, role FROM users WHERE id = ?", (user_id,))
@@ -139,35 +170,63 @@ def db_find_user_by_id(user_id):
 
 
 def db_create_user(name: str, email: str, password_hash: str, role: str = "student"):
-    email = email.strip().lower()
-    name = name.strip()
+    clean_email = email.strip().lower()
+    clean_name = name.strip()
+
+    # 1. Primary: MongoDB Atlas
+    try:
+        user_doc = user_repo.create_user(
+            name=clean_name,
+            email=clean_email,
+            password_hash=password_hash,
+            role=role
+        )
+        # Also sync to local SQLite for offline redundancy
+        try:
+            conn = get_sqlite_conn()
+            conn.execute(
+                "INSERT OR IGNORE INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)",
+                (clean_name, clean_email, password_hash, role)
+            )
+            conn.commit()
+            conn.close()
+        except Exception:
+            pass
+
+        return str(user_doc["id"])
+    except Exception as exc:
+        logger.warning(f"Atlas user creation note: {exc}")
+
+    # 2. MySQL fallback
     mysql_conn = get_mysql_conn()
     if mysql_conn:
         try:
             cursor = mysql_conn.cursor()
             cursor.execute(
                 "INSERT INTO users (name, email, password_hash, role) VALUES (%s, %s, %s, %s)",
-                (name, email, password_hash, role)
+                (clean_name, clean_email, password_hash, role)
             )
             mysql_conn.commit()
             new_id = cursor.lastrowid
             cursor.close()
             mysql_conn.close()
-            return new_id
+            return str(new_id)
         except Exception as e:
             logger.warning(f"MySQL insert error: {e}")
             if mysql_conn.is_connected():
                 mysql_conn.close()
 
-    # SQLite fallback
+    # 3. SQLite fallback
     conn = get_sqlite_conn()
     cursor = conn.cursor()
     cursor.execute(
         "INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)",
-        (name, email, password_hash, role)
+        (clean_name, clean_email, password_hash, role)
     )
     conn.commit()
     new_id = cursor.lastrowid
+    conn.close()
+    return str(new_id)
     conn.close()
     return new_id
 

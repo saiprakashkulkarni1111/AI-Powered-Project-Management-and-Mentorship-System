@@ -21,9 +21,20 @@ import {
   ArrowRight,
   Database,
   Clock,
-  Check
+  Check,
+  FolderGit2
 } from 'lucide-react';
 import { Badge } from '../common/Badge';
+import {
+  ACADEMIC_LEVELS,
+  DOMAINS,
+  TEAM_SIZE_OPTIONS,
+  DURATION_OPTIONS,
+  AVAILABILITY_OPTIONS,
+  BUDGET_OPTIONS,
+  RESOURCE_OPTIONS,
+  CONSTRAINT_OPTIONS
+} from '../../data/projectOptions';
 
 const agentStages = [
   'Feasibility Analysis Agent',
@@ -36,6 +47,8 @@ const agentStages = [
 export const ProjectBlueprint = () => {
   const {
     project,
+    studentProjects = [],
+    switchProject,
     studentProfile,
     saveStudentProfile,
     projectBlueprint,
@@ -52,18 +65,28 @@ export const ProjectBlueprint = () => {
   // Primary Input States
   const [projectTitle, setProjectTitle] = useState(projectBlueprint?.projectTitle || project?.title || '');
   const [idea, setIdea] = useState(projectBlueprint?.idea || '');
-  const [domain, setDomain] = useState('Cybersecurity / AI');
+  const [domain, setDomain] = useState('Cybersecurity & Information Assurance');
+  const [customDomain, setCustomDomain] = useState('');
   const [skillsText, setSkillsText] = useState((studentProfile?.skills || []).join(', '));
-  const [academicLevel, setAcademicLevel] = useState(studentProfile?.academicLevel || 'Senior undergraduate');
+  const [academicLevel, setAcademicLevel] = useState(studentProfile?.academicLevel || 'Undergraduate');
+  const [customAcademicLevel, setCustomAcademicLevel] = useState('');
 
   // Advanced / Optional Parameters
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [teamSize, setTeamSize] = useState(project?.team?.length || 1);
   const [durationWeeks, setDurationWeeks] = useState(12);
   const [availableHours, setAvailableHours] = useState(15);
+  const [budget, setBudget] = useState('Zero Budget / Free Tier Only');
   const [preferredTech, setPreferredTech] = useState('');
-  const [availableResources, setAvailableResources] = useState('');
-  const [constraints, setConstraints] = useState('');
+  const [selectedResources, setSelectedResources] = useState([
+    'Free Cloud Tiers (AWS/GCP/Vercel)',
+    'Open-Source Datasets (Kaggle/HuggingFace)'
+  ]);
+  const [customResource, setCustomResource] = useState('');
+  const [selectedConstraints, setSelectedConstraints] = useState([
+    'Strict Semester Deadlines'
+  ]);
+  const [customConstraint, setCustomConstraint] = useState('');
 
   // UI States
   const [activeStage, setActiveStage] = useState(null);
@@ -71,6 +94,30 @@ export const ProjectBlueprint = () => {
   const [latestAnalysisFailed, setLatestAnalysisFailed] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [selectedHistoryReport, setSelectedHistoryReport] = useState(null);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+  // Live Timer during analysis
+  useEffect(() => {
+    let timer;
+    if (blueprintGenerating) {
+      setElapsedSeconds(0);
+      timer = setInterval(() => {
+        setElapsedSeconds((prev) => prev + 1);
+      }, 1000);
+    } else {
+      setElapsedSeconds(0);
+    }
+    return () => {
+      if (timer) clearInterval(timer);
+    };
+  }, [blueprintGenerating]);
+
+  const getPhaseDescription = (seconds) => {
+    if (seconds < 6) return 'Connecting to Gemini 3.1 Flash-Lite & validating inputs...';
+    if (seconds < 16) return 'Synthesizing technical viability, constraints & skill gaps...';
+    if (seconds < 30) return 'Evaluating academic timeline, budget & resource dependencies...';
+    return 'Finalizing structured verdict and recording to MongoDB Atlas...';
+  };
 
   // Context-Aware Re-analysis & Clarification States
   const [clarificationAnswers, setClarificationAnswers] = useState({});
@@ -127,9 +174,22 @@ export const ProjectBlueprint = () => {
       .map((s) => s.trim())
       .filter(Boolean);
 
+    const effectiveDomain = (domain === 'Other' && customDomain.trim()) ? customDomain.trim() : domain.trim();
+    const effectiveAcademicLevel = (academicLevel === 'Other' && customAcademicLevel.trim()) ? customAcademicLevel.trim() : academicLevel;
+
+    const allResources = [
+      ...selectedResources.filter((r) => r !== 'Other'),
+      ...(customResource.trim() ? customResource.split(',').map((s) => s.trim()).filter(Boolean) : [])
+    ];
+
+    const allConstraints = [
+      ...selectedConstraints.filter((c) => c !== 'Other'),
+      ...(customConstraint.trim() ? customConstraint.split(',').map((s) => s.trim()).filter(Boolean) : [])
+    ];
+
     const updatedProfile = {
       ...studentProfile,
-      academicLevel,
+      academicLevel: effectiveAcademicLevel,
       skills: parsedSkills
     };
     saveStudentProfile(updatedProfile);
@@ -138,13 +198,15 @@ export const ProjectBlueprint = () => {
 
     const extraOptions = {
       projectTitle: projectTitle.trim(),
-      domain: domain.trim(),
+      domain: effectiveDomain,
+      academicLevel: effectiveAcademicLevel,
+      budget,
       teamSize: Number(teamSize) || 1,
       durationWeeks: Number(durationWeeks) || 12,
       availableHoursPerWeek: Number(availableHours) || 15,
       preferredTechnologies: preferredTech.split(',').map((s) => s.trim()).filter(Boolean),
-      availableResources: availableResources.split(',').map((s) => s.trim()).filter(Boolean),
-      constraints: constraints.split(',').map((s) => s.trim()).filter(Boolean),
+      availableResources: allResources,
+      constraints: allConstraints,
       previousReportId: previousReportId || activeReport?.reportId || projectBlueprint?.reportId || null,
       isReanalysis: isReanalysis || Boolean(activeReport?.reportId || projectBlueprint?.reportId),
       clarificationAnswers: clarificationAnswers,
@@ -351,6 +413,40 @@ export const ProjectBlueprint = () => {
           </div>
         )}
 
+        {/* Project Switcher Bar */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-xl bg-white/[0.02] border border-white/[0.06]">
+          <div className="flex items-center gap-2">
+            <FolderGit2 className="w-4 h-4 text-[#38BDF8]" />
+            <span className="text-xs font-medium text-[#CBD5E1]">Active Project:</span>
+            <select
+              value={project?.id || ''}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val === '__new__') {
+                  setProjectTitle('');
+                  setIdea('');
+                  setIsReanalysis(false);
+                  setPreviousReportId(null);
+                  setSelectedHistoryReport(null);
+                } else {
+                  switchProject(val);
+                }
+              }}
+              className="text-xs px-2.5 py-1.5 rounded-lg bg-[#0B0D12] text-white border border-white/[0.12] focus:outline-none focus:border-[#38BDF8]"
+            >
+              {studentProjects.map((p) => (
+                <option key={p.project_id} value={p.project_id}>
+                  {p.project_title} ({p.project_id})
+                </option>
+              ))}
+              <option value="__new__">+ Create New Capstone Project</option>
+            </select>
+          </div>
+          <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
+            <span>MongoDB Atlas Projects: <strong className="text-white">{studentProjects.length}</strong></span>
+          </div>
+        </div>
+
         {/* Input Form */}
         <form onSubmit={handleGenerate} className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -365,21 +461,64 @@ export const ProjectBlueprint = () => {
               />
             </label>
             <label className="space-y-1.5">
-              <span className="text-xs font-medium text-[#94A3B8]">Domain / Specialization</span>
-              <input
-                value={domain}
-                onChange={(e) => setDomain(e.target.value)}
-                placeholder="e.g. Cybersecurity, Healthcare AI, Distributed Systems"
-                className="w-full text-xs px-3 py-2 rounded-lg glass-input text-white"
-              />
+              <span className="text-xs font-medium text-[#94A3B8]">Domain / Specialization *</span>
+              <select
+                value={DOMAINS.includes(domain) ? domain : 'Other'}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setDomain(val);
+                  if (val !== 'Other') setCustomDomain('');
+                }}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-[#0B0D12] text-white border border-white/[0.12] focus:outline-none focus:border-[#38BDF8]"
+              >
+                {DOMAINS.map((d) => (
+                  <option key={d} value={d} className="bg-[#0B0D12] text-white">
+                    {d}
+                  </option>
+                ))}
+              </select>
+              {(domain === 'Other' || (!DOMAINS.includes(domain) && domain)) && (
+                <input
+                  type="text"
+                  value={customDomain || (DOMAINS.includes(domain) ? '' : domain)}
+                  onChange={(e) => {
+                    setCustomDomain(e.target.value);
+                    setDomain(e.target.value);
+                  }}
+                  placeholder="Specify custom project domain..."
+                  className="w-full text-xs px-3 py-1.5 rounded-lg glass-input text-white mt-1 border-[#38BDF8]/40"
+                />
+              )}
             </label>
             <label className="space-y-1.5">
-              <span className="text-xs font-medium text-[#94A3B8]">Academic Level</span>
-              <input
-                value={academicLevel}
-                onChange={(e) => setAcademicLevel(e.target.value)}
-                className="w-full text-xs px-3 py-2 rounded-lg glass-input text-white"
-              />
+              <span className="text-xs font-medium text-[#94A3B8]">Academic Level *</span>
+              <select
+                value={ACADEMIC_LEVELS.includes(academicLevel) ? academicLevel : 'Other'}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setAcademicLevel(val);
+                  if (val !== 'Other') setCustomAcademicLevel('');
+                }}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-[#0B0D12] text-white border border-white/[0.12] focus:outline-none focus:border-[#38BDF8]"
+              >
+                {ACADEMIC_LEVELS.map((lvl) => (
+                  <option key={lvl} value={lvl} className="bg-[#0B0D12] text-white">
+                    {lvl}
+                  </option>
+                ))}
+              </select>
+              {(academicLevel === 'Other' || (!ACADEMIC_LEVELS.includes(academicLevel) && academicLevel)) && (
+                <input
+                  type="text"
+                  value={customAcademicLevel || (ACADEMIC_LEVELS.includes(academicLevel) ? '' : academicLevel)}
+                  onChange={(e) => {
+                    setCustomAcademicLevel(e.target.value);
+                    setAcademicLevel(e.target.value);
+                  }}
+                  placeholder="Specify custom academic level..."
+                  className="w-full text-xs px-3 py-1.5 rounded-lg glass-input text-white mt-1 border-[#38BDF8]/40"
+                />
+              )}
             </label>
           </div>
 
@@ -426,72 +565,162 @@ export const ProjectBlueprint = () => {
           </button>
 
           {showAdvanced && (
-            <div className="p-4 rounded-xl bg-white/[0.02] border border-white/[0.06] space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="p-4 rounded-xl bg-white/[0.02] border border-white/[0.06] space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <label className="space-y-1">
-                  <span className="text-[11px] text-[#94A3B8]">Team Size (Members)</span>
-                  <input
-                    type="number"
-                    min="1"
-                    max="10"
+                  <span className="text-[11px] text-[#94A3B8]">Team Size</span>
+                  <select
                     value={teamSize}
-                    onChange={(e) => setTeamSize(e.target.value)}
-                    className="w-full text-xs px-3 py-1.5 rounded-lg glass-input"
-                  />
+                    onChange={(e) => setTeamSize(Number(e.target.value))}
+                    className="w-full text-xs px-3 py-1.5 rounded-lg bg-[#0B0D12] text-white border border-white/[0.12] focus:outline-none focus:border-[#38BDF8]"
+                  >
+                    {TEAM_SIZE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
                 </label>
                 <label className="space-y-1">
-                  <span className="text-[11px] text-[#94A3B8]">Duration (Weeks)</span>
-                  <input
-                    type="number"
-                    min="1"
-                    max="52"
+                  <span className="text-[11px] text-[#94A3B8]">Duration</span>
+                  <select
                     value={durationWeeks}
-                    onChange={(e) => setDurationWeeks(e.target.value)}
-                    className="w-full text-xs px-3 py-1.5 rounded-lg glass-input"
-                  />
+                    onChange={(e) => setDurationWeeks(Number(e.target.value))}
+                    className="w-full text-xs px-3 py-1.5 rounded-lg bg-[#0B0D12] text-white border border-white/[0.12] focus:outline-none focus:border-[#38BDF8]"
+                  >
+                    {DURATION_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
                 </label>
                 <label className="space-y-1">
-                  <span className="text-[11px] text-[#94A3B8]">Available Hours / Week</span>
-                  <input
-                    type="number"
-                    min="1"
-                    max="80"
+                  <span className="text-[11px] text-[#94A3B8]">Availability</span>
+                  <select
                     value={availableHours}
-                    onChange={(e) => setAvailableHours(e.target.value)}
-                    className="w-full text-xs px-3 py-1.5 rounded-lg glass-input"
+                    onChange={(e) => setAvailableHours(Number(e.target.value))}
+                    className="w-full text-xs px-3 py-1.5 rounded-lg bg-[#0B0D12] text-white border border-white/[0.12] focus:outline-none focus:border-[#38BDF8]"
+                  >
+                    {AVAILABILITY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[11px] text-[#94A3B8]">Budget</span>
+                  <select
+                    value={budget}
+                    onChange={(e) => setBudget(e.target.value)}
+                    className="w-full text-xs px-3 py-1.5 rounded-lg bg-[#0B0D12] text-white border border-white/[0.12] focus:outline-none focus:border-[#38BDF8]"
+                  >
+                    {BUDGET_OPTIONS.map((b) => (
+                      <option key={b} value={b}>{b}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="space-y-1">
+                <label className="space-y-1">
+                  <span className="text-[11px] text-[#94A3B8]">Preferred Tech Stack (Optional)</span>
+                  <input
+                    value={preferredTech}
+                    onChange={(e) => setPreferredTech(e.target.value)}
+                    placeholder="e.g. PyTorch, FastAPI, MongoDB, React"
+                    className="w-full text-xs px-3 py-1.5 rounded-lg glass-input text-white"
                   />
                 </label>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <label className="space-y-1">
-                  <span className="text-[11px] text-[#94A3B8]">Preferred Tech (Optional)</span>
+              {/* Multi-select Available Resources */}
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-medium text-[#94A3B8]">Available Resources / Infrastructure:</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {RESOURCE_OPTIONS.map((res) => {
+                    const isSelected = selectedResources.includes(res);
+                    return (
+                      <button
+                        key={res}
+                        type="button"
+                        onClick={() => {
+                          if (isSelected) {
+                            setSelectedResources(selectedResources.filter((r) => r !== res));
+                          } else {
+                            setSelectedResources([...selectedResources, res]);
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all border ${
+                          isSelected
+                            ? 'bg-[#38BDF8]/20 border-[#38BDF8] text-[#38BDF8]'
+                            : 'bg-white/[0.02] border-white/[0.08] text-[#94A3B8] hover:text-white'
+                        }`}
+                      >
+                        {isSelected ? '✓ ' : '+ '}{res}
+                      </button>
+                    );
+                  })}
+                </div>
+                {selectedResources.includes('Other') && (
                   <input
-                    value={preferredTech}
-                    onChange={(e) => setPreferredTech(e.target.value)}
-                    placeholder="e.g. PyTorch, FastAPI"
-                    className="w-full text-xs px-3 py-1.5 rounded-lg glass-input"
+                    type="text"
+                    value={customResource}
+                    onChange={(e) => setCustomResource(e.target.value)}
+                    placeholder="Specify custom resources (e.g. Raspberry Pi 4, Custom Sensor Kit)..."
+                    className="w-full text-xs px-3 py-1.5 rounded-lg glass-input text-white mt-1 border-[#38BDF8]/40"
                   />
-                </label>
-                <label className="space-y-1">
-                  <span className="text-[11px] text-[#94A3B8]">Available Datasets / APIs</span>
-                  <input
-                    value={availableResources}
-                    onChange={(e) => setAvailableResources(e.target.value)}
-                    placeholder="e.g. Kaggle Phishing Dataset"
-                    className="w-full text-xs px-3 py-1.5 rounded-lg glass-input"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="text-[11px] text-[#94A3B8]">Constraints / Limitations</span>
-                  <input
-                    value={constraints}
-                    onChange={(e) => setConstraints(e.target.value)}
-                    placeholder="e.g. No paid GPU instances"
-                    className="w-full text-xs px-3 py-1.5 rounded-lg glass-input"
-                  />
-                </label>
+                )}
               </div>
+
+              {/* Multi-select Constraints */}
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-medium text-[#94A3B8]">Identified Constraints / Limitations:</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {CONSTRAINT_OPTIONS.map((con) => {
+                    const isSelected = selectedConstraints.includes(con);
+                    return (
+                      <button
+                        key={con}
+                        type="button"
+                        onClick={() => {
+                          if (isSelected) {
+                            setSelectedConstraints(selectedConstraints.filter((c) => c !== con));
+                          } else {
+                            setSelectedConstraints([...selectedConstraints, con]);
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all border ${
+                          isSelected
+                            ? 'bg-[#F43F5E]/20 border-[#F43F5E] text-[#FDA4AF]'
+                            : 'bg-white/[0.02] border-white/[0.08] text-[#94A3B8] hover:text-white'
+                        }`}
+                      >
+                        {isSelected ? '✓ ' : '+ '}{con}
+                      </button>
+                    );
+                  })}
+                </div>
+                {selectedConstraints.includes('Other') && (
+                  <input
+                    type="text"
+                    value={customConstraint}
+                    onChange={(e) => setCustomConstraint(e.target.value)}
+                    placeholder="Specify custom constraints (e.g. No external internet access in exam hall)..."
+                    className="w-full text-xs px-3 py-1.5 rounded-lg glass-input text-white mt-1 border-[#F43F5E]/40"
+                  />
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Live Elapsed Progress Indicator */}
+          {blueprintGenerating && (
+            <div className="p-3.5 rounded-xl bg-[#F59E0B]/10 border border-[#F59E0B]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-pulse">
+              <div className="flex items-center gap-2.5">
+                <Clock className="w-4 h-4 text-[#F59E0B] animate-spin" />
+                <span className="text-xs font-semibold text-white">
+                  {getPhaseDescription(elapsedSeconds)}
+                </span>
+              </div>
+              <span className="text-xs font-mono-tabular font-bold text-[#F59E0B] px-2.5 py-1 rounded bg-[#0B0D12] border border-[#F59E0B]/30 self-start sm:self-auto">
+                Elapsed: {elapsedSeconds}s
+              </span>
             </div>
           )}
 

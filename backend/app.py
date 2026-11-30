@@ -18,6 +18,9 @@ except Exception:
     skill_assessment_bp = None
 
 from routes.feasibility import feasibility_bp
+from routes.projects import projects_bp
+from routes.documents import documents_bp
+from routes.tasks import tasks_bp
 from services.mongodb_service import init_mongo_indexes
 
 app = Flask(__name__)
@@ -46,6 +49,9 @@ if auth_bp:
 if skill_assessment_bp:
     app.register_blueprint(skill_assessment_bp)
 app.register_blueprint(feasibility_bp)
+app.register_blueprint(projects_bp)
+app.register_blueprint(documents_bp)
+app.register_blueprint(tasks_bp)
 
 # Attempt MongoDB index initialization (non-blocking if DB not yet started)
 try:

@@ -6,6 +6,7 @@ Atlas URI compatibility, and safe BSON/ObjectId serialization.
 
 import logging
 from typing import Optional, Dict, Any
+from datetime import datetime, timezone
 from config import Config
 
 logger = logging.getLogger(__name__)
@@ -18,7 +19,8 @@ _mongo_db = None
 def get_mongo_client(uri: Optional[str] = None):
     """
     Returns a cached PyMongo client instance.
-    Uses Config.MONGODB_URI by default.
+    Reuses persistent client across backend requests.
+    Uses Config.MONGODB_URI and Config.MONGODB_TIMEOUT_MS (15000ms default for Atlas).
     """
     global _mongo_client
     if _mongo_client is not None:
@@ -27,11 +29,12 @@ def get_mongo_client(uri: Optional[str] = None):
     try:
         from pymongo import MongoClient
         connection_uri = uri or Config.MONGODB_URI
-        # serverSelectionTimeoutMS=2000 prevents long hangs when MongoDB is unreachable locally
+        timeout_ms = getattr(Config, "MONGODB_TIMEOUT_MS", 15000)
         _mongo_client = MongoClient(
             connection_uri,
-            serverSelectionTimeoutMS=2000,
-            connectTimeoutMS=2000,
+            serverSelectionTimeoutMS=timeout_ms,
+            connectTimeoutMS=timeout_ms,
+            socketTimeoutMS=timeout_ms,
             appname="AetherisAcademicMentor"
         )
         return _mongo_client
@@ -63,8 +66,8 @@ def get_mongo_db(db_name: Optional[str] = None):
 
 def verify_mongo_connection() -> Dict[str, Any]:
     """
-    Pings the MongoDB server to verify live connectivity.
-    Returns status dict: {'connected': bool, 'database': str, 'error': Optional[str]}
+    Pings MongoDB Atlas and verifies both read and write permissions.
+    Masks credentials to avoid credential leakage in API responses.
     """
     try:
         client = get_mongo_client()
@@ -75,28 +78,51 @@ def verify_mongo_connection() -> Dict[str, Any]:
                 "error": "PyMongo client could not be initialized or library is missing."
             }
 
-        # The ping command is cheap and does not require auth on admin in most setups
+        # 1. Ping server
         client.admin.command("ping")
+
+        # 2. Verify database read & write access
+        db = client[Config.MONGODB_DATABASE]
+        test_col = db["_conn_test"]
+        now_iso = datetime.now(timezone.utc).isoformat()
+        test_col.update_one(
+            {"_id": "healthcheck"},
+            {"$set": {"last_verified": now_iso}},
+            upsert=True
+        )
+
+        # Mask URI strictly to avoid credential disclosure
+        cluster_info = Config.MONGODB_URI.split("@")[-1] if "@" in Config.MONGODB_URI else "configured"
+        # Strip query parameters if any
+        cluster_host = cluster_info.split("/")[0]
+
         return {
             "connected": True,
             "database": Config.MONGODB_DATABASE,
-            "uri_configured": Config.MONGODB_URI.split("@")[-1] if "@" in Config.MONGODB_URI else Config.MONGODB_URI,
+            "cluster": cluster_host,
+            "read_write_verified": True,
             "error": None
         }
     except Exception as exc:
         error_msg = str(exc)
-        logger.warning(f"MongoDB ping failed: {error_msg}")
+        logger.warning(f"MongoDB connection verification failed: {error_msg}")
         return {
             "connected": False,
             "database": Config.MONGODB_DATABASE,
-            "error": f"MongoDB unreachable at {Config.MONGODB_URI}: {error_msg}"
+            "read_write_verified": False,
+            "error": "MongoDB Atlas connection failed or timed out."
         }
 
 
 def init_mongo_indexes():
     """
-    Creates recommended indexes for the feasibility collection.
-    Executed on backend startup or repository initialization.
+    Creates recommended indexes for collections in academic_mentor:
+    - feasibility_reports
+    - users
+    - projects
+    - documents
+    - tasks
+    Executed on backend startup or service initialization.
     """
     db = get_mongo_db()
     if db is None:
@@ -104,15 +130,35 @@ def init_mongo_indexes():
         return False
 
     try:
-        collection = db[Config.MONGODB_COLLECTION_FEASIBILITY]
-        # Unique index on report_id
-        collection.create_index("report_id", unique=True, background=True)
-        # Compound query indexes for fast history lookups
-        collection.create_index([("project_id", 1), ("created_at", -1)], background=True)
-        collection.create_index([("student_id", 1), ("created_at", -1)], background=True)
-        # Content hash index for duplicate request detection
-        collection.create_index([("project_id", 1), ("input_hash", 1)], background=True)
-        logger.info(f"MongoDB indexes initialized on collection '{Config.MONGODB_COLLECTION_FEASIBILITY}'.")
+        # 1. Feasibility Reports Collection
+        feas_col = db[Config.MONGODB_COLLECTION_FEASIBILITY]
+        feas_col.create_index("report_id", unique=True, background=True)
+        feas_col.create_index([("project_id", 1), ("created_at", -1)], background=True)
+        feas_col.create_index([("student_id", 1), ("created_at", -1)], background=True)
+        feas_col.create_index([("project_id", 1), ("input_hash", 1)], background=True)
+
+        # 2. Users Collection
+        users_col = db[Config.MONGODB_COLLECTION_USERS]
+        users_col.create_index("email", unique=True, background=True)
+        users_col.create_index("id", unique=True, background=True)
+
+        # 3. Projects Collection
+        proj_col = db[Config.MONGODB_COLLECTION_PROJECTS]
+        proj_col.create_index("project_id", unique=True, background=True)
+        proj_col.create_index([("student_id", 1), ("updated_at", -1)], background=True)
+
+        # 4. Documents Collection
+        doc_col = db[Config.MONGODB_COLLECTION_DOCUMENTS]
+        doc_col.create_index("document_id", unique=True, background=True)
+        doc_col.create_index([("project_id", 1), ("student_id", 1)], background=True)
+
+        # 5. Tasks Collection
+        task_col = db[Config.MONGODB_COLLECTION_TASKS]
+        task_col.create_index("task_id", unique=True, background=True)
+        task_col.create_index([("project_id", 1), ("status", 1)], background=True)
+        task_col.create_index([("student_id", 1), ("updated_at", -1)], background=True)
+
+        logger.info("MongoDB Atlas indexes initialized successfully on academic_mentor collections.")
         return True
     except Exception as exc:
         logger.warning(f"Failed to create MongoDB indexes: {exc}")

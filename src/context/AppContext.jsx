@@ -52,6 +52,7 @@ export const AppProvider = ({ children }) => {
 
   // Core Data States (Empty by default for new real student accounts)
   const [project, setProject] = useState(null);
+  const [studentProjects, setStudentProjects] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [milestones, setMilestones] = useState([]);
   const [documents, setDocuments] = useState([]);
@@ -114,88 +115,7 @@ export const AppProvider = ({ children }) => {
             interests: ''
           });
 
-          // If the authenticated student previously generated a report, check and restore project
-          try {
-            const feasRes = await api.getStudentLatestFeasibility();
-            if (isMounted && feasRes.success && feasRes.data) {
-              const doc = feasRes.data;
-              const savedProjectId = doc.project_id || `proj_student_${userObj.id}`;
-              const savedProjectTitle = doc.project_title || "My Capstone Project";
-              const savedProblem = doc.original_input?.problem_statement || "";
-
-              setProject({
-                id: savedProjectId,
-                code: `CAPSTONE-2026-S${userObj.id}`,
-                title: savedProjectTitle,
-                description: savedProblem,
-                department: "Computer Science & Engineering",
-                academicYear: "2026 - 2027",
-                progress: 0,
-                isNewProject: false,
-                team: [{ id: `u_${userObj.id}`, name: userObj.name, email: userObj.email, role: "Student Researcher" }],
-                sprint: { current: 1, total: 6, name: "Sprint 1: Problem Definition", daysRemaining: 14, targetDate: "Dec 15, 2026" },
-                mentor: { name: "Assigned Faculty Advisor", title: "Faculty Director", email: "advisor@university.edu" },
-                repository: { url: "github.com/my-student-capstone", branch: "main", lastCommit: "initial", totalCommits: 0, openIssues: 0 }
-              });
-
-              const feas = doc.feasibility_report || {};
-              setProjectBlueprint({
-                idea: savedProblem || savedProjectTitle,
-                projectTitle: savedProjectTitle,
-                projectId: savedProjectId,
-                reportId: doc.report_id,
-                reportVersion: doc.report_version || 1,
-                isReanalysis: Boolean(doc.is_reanalysis),
-                generatedAt: doc.created_at,
-                isRestoredFromDb: true,
-                metadata: {
-                  execution_mode: doc.execution_mode,
-                  gemini_model: doc.gemini_model_name,
-                  created_at: doc.created_at,
-                  report_version: doc.report_version || 1
-                },
-                feasibility: {
-                  score: doc.feasibility_score,
-                  verdict: doc.verdict,
-                  reportVersion: doc.report_version || 1,
-                  previousReportId: doc.previous_report_id || null,
-                  isReanalysis: Boolean(doc.is_reanalysis),
-                  resolvedConcerns: feas.resolved_concerns || [],
-                  remainingConcerns: feas.remaining_concerns || [],
-                  newConcerns: feas.new_concerns || [],
-                  categoryScores: feas.category_scores || {},
-                  categoryExplanations: feas.category_explanations || {},
-                  reasoning: feas.category_explanations?.technical_feasibility || "Restored from MongoDB",
-                  refinedProblemStatement: feas.refined_problem_statement || savedProblem,
-                  strengths: feas.strengths || [],
-                  concerns: feas.concerns || [],
-                  suggestedChanges: feas.suggested_changes || [],
-                  clarifyingQuestions: feas.clarifying_questions || [],
-                  skillGaps: feas.skill_gaps || [],
-                  learningRequirements: feas.learning_requirements || [],
-                  criticalBlockers: feas.critical_blockers || [],
-                  missingInformation: feas.missing_information || [],
-                  assumptions: feas.assumptions || [],
-                  schemaVersion: feas.schema_version || "1.0",
-                  downstreamScopeContext: doc.downstream_scope_context || null
-                },
-                scope: null,
-                technologyStack: null,
-                weeklyPlan: null,
-                risks: (feas.critical_blockers || []).map((b) => ({ level: "High", risk: b, mitigation: "Review feasibility report" }))
-              });
-
-              api.getStudentFeasibilityHistory(15).then((hRes) => {
-                if (hRes.success && isMounted) {
-                  setFeasibilityHistory(hRes.data || []);
-                }
-              }).catch(() => {});
-            } else if (isMounted) {
-              setProject(null);
-            }
-          } catch (_) {
-            if (isMounted) setProject(null);
-          }
+          await restoreStudentSession(userObj, isMounted);
         } else if (isMounted) {
           setShowLoginPage(true);
         }
@@ -209,6 +129,133 @@ export const AppProvider = ({ children }) => {
     verifySession();
     return () => { isMounted = false; };
   }, []);
+
+  const restoreStudentSession = async (userObj, isMounted = true) => {
+    try {
+      // 1. Fetch persistent projects for this student from MongoDB Atlas
+      let userProjects = [];
+      try {
+        const projRes = await api.getStudentProjects();
+        if (projRes.success && Array.isArray(projRes.data)) {
+          userProjects = projRes.data;
+          if (isMounted) setStudentProjects(userProjects);
+        }
+      } catch (_) {}
+
+      // 2. Fetch student's latest feasibility report
+      const feasRes = await api.getStudentLatestFeasibility();
+      if (feasRes.success && feasRes.data) {
+        const doc = feasRes.data;
+        const savedProjectId = doc.project_id || (userProjects[0]?.project_id ?? `proj_student_${userObj.id}`);
+        const savedProjectTitle = doc.project_title || userProjects[0]?.project_title || "My Capstone Project";
+        const savedProblem = doc.original_input?.problem_statement || userProjects[0]?.problem_statement || "";
+
+        if (isMounted) {
+          setProject({
+            id: savedProjectId,
+            code: `CAPSTONE-2026-S${userObj.id}`,
+            title: savedProjectTitle,
+            description: savedProblem,
+            department: "Computer Science & Engineering",
+            academicYear: "2026 - 2027",
+            progress: 0,
+            isNewProject: false,
+            team: [{ id: `u_${userObj.id}`, name: userObj.name, email: userObj.email, role: "Student Researcher" }],
+            sprint: { current: 1, total: 6, name: "Sprint 1: Problem Definition", daysRemaining: 14, targetDate: "Dec 15, 2026" },
+            mentor: { name: "Assigned Faculty Advisor", title: "Faculty Director", email: "advisor@university.edu" },
+            repository: { url: "github.com/my-student-capstone", branch: "main", lastCommit: "initial", totalCommits: 0, openIssues: 0 }
+          });
+
+          const feas = doc.feasibility_report || {};
+          setProjectBlueprint({
+            idea: savedProblem || savedProjectTitle,
+            projectTitle: savedProjectTitle,
+            projectId: savedProjectId,
+            reportId: doc.report_id,
+            reportVersion: doc.report_version || 1,
+            isReanalysis: Boolean(doc.is_reanalysis),
+            generatedAt: doc.created_at,
+            isRestoredFromDb: true,
+            metadata: {
+              execution_mode: doc.execution_mode,
+              gemini_model: doc.gemini_model_name,
+              created_at: doc.created_at,
+              report_version: doc.report_version || 1
+            },
+            feasibility: {
+              score: doc.feasibility_score,
+              verdict: doc.verdict,
+              reportVersion: doc.report_version || 1,
+              previousReportId: doc.previous_report_id || null,
+              isReanalysis: Boolean(doc.is_reanalysis),
+              resolvedConcerns: feas.resolved_concerns || [],
+              remainingConcerns: feas.remaining_concerns || [],
+              newConcerns: feas.new_concerns || [],
+              categoryScores: feas.category_scores || {},
+              categoryExplanations: feas.category_explanations || {},
+              reasoning: feas.category_explanations?.technical_feasibility || "Restored from MongoDB Atlas",
+              refinedProblemStatement: feas.refined_problem_statement || savedProblem,
+              strengths: feas.strengths || [],
+              concerns: feas.concerns || [],
+              suggestedChanges: feas.suggested_changes || [],
+              clarifyingQuestions: feas.clarifying_questions || [],
+              skillGaps: feas.skill_gaps || [],
+              learningRequirements: feas.learning_requirements || [],
+              criticalBlockers: feas.critical_blockers || [],
+              missingInformation: feas.missing_information || [],
+              assumptions: feas.assumptions || [],
+              schemaVersion: feas.schema_version || "1.0",
+              downstreamScopeContext: doc.downstream_scope_context || null
+            },
+            scope: null,
+            technologyStack: null,
+            weeklyPlan: null,
+            risks: (feas.critical_blockers || []).map((b) => ({ level: "High", risk: b, mitigation: "Review feasibility report" }))
+          });
+        }
+
+        api.getStudentFeasibilityHistory(15).then((hRes) => {
+          if (hRes.success && isMounted) {
+            setFeasibilityHistory(hRes.data || []);
+          }
+        }).catch(() => {});
+      } else if (userProjects.length > 0) {
+        // Project exists, but no feasibility analysis yet
+        const p = userProjects[0];
+        if (isMounted) {
+          setProject({
+            id: p.project_id,
+            code: `CAPSTONE-2026-S${userObj.id}`,
+            title: p.project_title || "My Capstone Project",
+            description: p.problem_statement || "",
+            department: "Computer Science & Engineering",
+            academicYear: "2026 - 2027",
+            progress: 0,
+            isNewProject: false,
+            team: [{ id: `u_${userObj.id}`, name: userObj.name, email: userObj.email, role: "Student Researcher" }],
+            sprint: { current: 1, total: 6, name: "Sprint 1: Problem Definition", daysRemaining: 14, targetDate: "Pending" },
+            mentor: { name: "Assigned Faculty Advisor", title: "Faculty Director", email: "advisor@university.edu" },
+            repository: { url: "github.com/my-student-capstone", branch: "main", lastCommit: "initial", totalCommits: 0, openIssues: 0 }
+          });
+          setProjectBlueprint(null);
+          setFeasibilityHistory([]);
+        }
+      } else {
+        // Clean new account
+        if (isMounted) {
+          setProject(null);
+          setProjectBlueprint(null);
+          setFeasibilityHistory([]);
+        }
+      }
+    } catch (_) {
+      if (isMounted) {
+        setProject(null);
+        setProjectBlueprint(null);
+        setFeasibilityHistory([]);
+      }
+    }
+  };
 
   // Global Keyboard listener for Cmd+K / Ctrl+K
   useEffect(() => {
@@ -246,36 +293,8 @@ export const AppProvider = ({ children }) => {
         interests: ''
       });
 
-      // Check if student has an existing project or starts fresh
-      const personalProjectId = `proj_student_${userObj.id}`;
-      try {
-        const feasRes = await api.getProjectFeasibility(personalProjectId);
-        if (feasRes.success && feasRes.data) {
-          setProject({
-            id: personalProjectId,
-            code: `CAPSTONE-2026-S${userObj.id}`,
-            title: feasRes.data.project_title || "My Capstone Project",
-            description: feasRes.data.original_input?.problem_statement || "",
-            department: "Computer Science & Engineering",
-            academicYear: "2026 - 2027",
-            progress: 0,
-            isNewProject: false,
-            team: [{ id: `u_${userObj.id}`, name: userObj.name, email: userObj.email, role: "Student Researcher" }],
-            sprint: { current: 1, total: 6, name: "Sprint 1: Problem Definition", daysRemaining: 14, targetDate: "Dec 15, 2026" },
-            mentor: { name: "Assigned Faculty Advisor", title: "Faculty Director", email: "advisor@university.edu" },
-            repository: { url: "github.com/my-student-capstone", branch: "main", lastCommit: "initial", totalCommits: 0, openIssues: 0 }
-          });
-        } else {
-          setProject(null);
-        }
-      } catch (_) {
-        setProject(null);
-      }
-      setTasks([]);
-      setMilestones([]);
-      setDocuments([]);
-      setProjectBlueprint(null);
-      setFeasibilityHistory([]);
+      // Restore existing projects and feasibility data from MongoDB Atlas
+      await restoreStudentSession(userObj, true);
       return userObj;
     }
     throw new Error(res.message || 'Login failed');
@@ -358,19 +377,29 @@ export const AppProvider = ({ children }) => {
     setAuditLogs((prev) => [newLog, ...prev]);
   };
 
-  // Task Actions
+  // Task Actions backed by MongoDB Atlas
   const addTask = async (newTaskData) => {
-    const response = await api.createTask(newTaskData);
-    if (response.success) {
-      const created = {
-        ...response.data,
-        assignee: newTaskData.assignee || currentUser,
-        subtasks: newTaskData.subtasks || [],
-        tags: newTaskData.tags || ["Edge-AI"]
-      };
+    const payload = {
+      project_id: project?.id || "",
+      student_id: currentUser?.id ? String(currentUser.id) : "",
+      title: newTaskData.title,
+      description: newTaskData.description || "",
+      status: newTaskData.status || "todo",
+      priority: newTaskData.priority || "P1",
+      assignee: newTaskData.assignee || { name: currentUser?.name || "Student Researcher" },
+      milestone: newTaskData.milestone || "Sprint 1",
+      dueDate: newTaskData.dueDate || "End of Sprint",
+      subtasks: newTaskData.subtasks || [],
+      tags: newTaskData.tags || ["Capstone"]
+    };
+    try {
+      const response = await api.createTask(payload);
+      const created = response.data || payload;
       setTasks((prev) => [created, ...prev]);
       logAudit('TASK_CREATED', created.title, 'INFO', `Task created under milestone ${created.milestone}`);
       return created;
+    } catch (e) {
+      console.warn("Could not create task in Atlas:", e);
     }
   };
 
@@ -380,21 +409,26 @@ export const AppProvider = ({ children }) => {
     );
     const task = tasks.find((t) => t.id === taskId);
     logAudit('TASK_STATE_TRANSITION', task ? task.title : taskId, 'INFO', `Moved to ${newStatus}`);
-    await api.updateTaskStatus(taskId, newStatus);
+    try {
+      await api.updateTask(taskId, { status: newStatus });
+    } catch (_) {}
   };
 
   const deleteTask = async (taskId) => {
     const task = tasks.find((t) => t.id === taskId);
     setTasks((prev) => prev.filter((t) => t.id !== taskId));
     logAudit('TASK_DELETED', task ? task.title : taskId, 'WARN', 'Task permanently purged');
-    await api.deleteTask(taskId);
+    try {
+      await api.deleteTask(taskId);
+    } catch (_) {}
   };
 
-  const toggleSubtask = (taskId, subtaskId) => {
+  const toggleSubtask = async (taskId, subtaskId) => {
+    let updatedSubtasks = [];
     setTasks((prev) =>
       prev.map((task) => {
         if (task.id === taskId) {
-          const updatedSubtasks = (task.subtasks || []).map((st) =>
+          updatedSubtasks = (task.subtasks || []).map((st) =>
             st.id === subtaskId ? { ...st, done: !st.done } : st
           );
           return { ...task, subtasks: updatedSubtasks };
@@ -402,6 +436,9 @@ export const AppProvider = ({ children }) => {
         return task;
       })
     );
+    try {
+      await api.updateTask(taskId, { subtasks: updatedSubtasks });
+    } catch (_) {}
   };
 
   // Milestone Actions
@@ -461,17 +498,21 @@ export const AppProvider = ({ children }) => {
     }
   };
 
-  // Document Annotation Actions
+  // Document Annotation Actions backed by MongoDB Atlas
   const addDocumentAnnotation = async (docId, annotationData) => {
     const newAnn = {
       id: `ann-${Date.now()}`,
-      author: currentUser.name,
-      role: currentUser.badge,
+      author: currentUser?.name || "Student Researcher",
+      role: currentUser?.badge || "Student",
       timestamp: new Date().toISOString(),
       highlightedText: annotationData.highlightedText,
       comment: annotationData.comment,
       resolved: false
     };
+
+    try {
+      await api.addDocumentAnnotation(docId, newAnn);
+    } catch (_) {}
 
     setDocuments((prev) =>
       prev.map((doc) => {
@@ -496,7 +537,11 @@ export const AppProvider = ({ children }) => {
     logAudit('ANNOTATION_PINNED', `${docId}`, 'INFO', `Comment added: "${annotationData.comment.slice(0, 45)}..."`);
   };
 
-  const resolveAnnotation = (docId, annotationId) => {
+  const resolveAnnotation = async (docId, annotationId) => {
+    try {
+      await api.resolveDocumentAnnotation(docId, annotationId);
+    } catch (_) {}
+
     setDocuments((prev) =>
       prev.map((doc) => {
         if (doc.id === docId) {
@@ -521,22 +566,38 @@ export const AppProvider = ({ children }) => {
     }
   };
 
-  const uploadDocument = (docMetadata) => {
+  const uploadDocument = async (docMetadata) => {
     const newDoc = {
       id: `doc-${Date.now()}`,
+      project_id: project?.id || "",
+      student_id: currentUser?.id ? String(currentUser.id) : "",
       name: docMetadata.name,
       category: docMetadata.category || "Research Deliverable",
-      size: docMetadata.size || "3.4 MB",
+      size: docMetadata.size || "1.4 MB",
       version: docMetadata.version || "v1.0",
       updatedAt: new Date().toISOString(),
-      author: currentUser.name,
+      author: currentUser?.name || "Student Researcher",
       status: "Pending Review",
       summary: docMetadata.summary || "Newly submitted technical deliverable for capstone evaluation.",
       contentPreview: docMetadata.contentPreview || "Uploaded document preview content.",
       annotations: []
     };
+
+    try {
+      await api.uploadDocument(newDoc);
+    } catch (_) {}
+
     setDocuments((prev) => [newDoc, ...prev]);
     logAudit('DOCUMENT_UPLOADED', newDoc.name, 'INFO', `Uploaded version ${newDoc.version}`);
+  };
+
+  const deleteDocument = async (docId) => {
+    setDocuments((prev) => prev.filter((d) => d.id !== docId));
+    if (selectedDocument?.id === docId) setSelectedDocument(null);
+    try {
+      await api.deleteDocument(docId);
+    } catch (_) {}
+    logAudit('DOCUMENT_DELETED', docId, 'WARN', 'Document removed from Atlas');
   };
 
   const saveStudentProfile = (profile) => {
@@ -544,27 +605,145 @@ export const AppProvider = ({ children }) => {
     logAudit('STUDENT_PROFILE_UPDATED', profile.name, 'INFO', 'Skill assessment and academic interests updated');
   };
 
-  // Create or register project explicitly
-  const createProject = (projectData = {}) => {
-    const newId = projectData.id || `proj_${Date.now()}`;
-    const newProject = {
-      id: newId,
-      code: projectData.code || `CAPSTONE-${new Date().getFullYear()}-${newId.slice(-6).toUpperCase()}`,
-      title: projectData.title || 'New Capstone Project',
-      description: projectData.description || '',
+  // Create or register project explicitly in MongoDB Atlas
+  const createProject = async (projectData = {}) => {
+    const newId = projectData.id || projectData.project_id || `proj_${Date.now()}`;
+    const payload = {
+      project_id: newId,
+      project_title: projectData.title || projectData.project_title || 'New Capstone Project',
+      problem_statement: projectData.description || projectData.problem_statement || '',
       department: projectData.department || 'Computer Science & Engineering',
-      academicYear: projectData.academicYear || `${new Date().getFullYear()} - ${new Date().getFullYear() + 1}`,
+      domain: projectData.domain || 'Computer Science / AI',
+      academic_level: projectData.academic_level || 'Undergraduate',
+      student_skills: projectData.student_skills || (studentProfile?.skills || []),
+      ...projectData
+    };
+
+    try {
+      const res = await api.saveProject(payload);
+      const savedDoc = res.data || payload;
+      const formatted = {
+        id: savedDoc.project_id || newId,
+        code: `CAPSTONE-${new Date().getFullYear()}-${newId.slice(-6).toUpperCase()}`,
+        title: savedDoc.project_title,
+        description: savedDoc.problem_statement,
+        department: savedDoc.department || 'Computer Science & Engineering',
+        academicYear: `${new Date().getFullYear()} - ${new Date().getFullYear() + 1}`,
+        progress: 0,
+        isNewProject: false,
+        team: currentUser ? [{ id: `u_${currentUser.id}`, name: currentUser.name, email: currentUser.email, role: "Student Researcher" }] : [],
+        sprint: { current: 1, total: 6, name: "Sprint 1: Problem Definition", daysRemaining: 14, targetDate: "Pending" },
+        mentor: { name: "Assigned upon approval", title: "Faculty Director", email: "advisor@university.edu" },
+        repository: { url: "github.com/my-student-capstone", branch: "main", lastCommit: "initial", totalCommits: 0, openIssues: 0 }
+      };
+      setProject(formatted);
+      setProjectBlueprint(null);
+      setFeasibilityHistory([]);
+      setStudentProjects((prev) => [savedDoc, ...prev.filter(p => p.project_id !== newId)]);
+      logAudit('PROJECT_CREATED', formatted.title, 'INFO', `Created project ${newId} in MongoDB Atlas`);
+      return formatted;
+    } catch (e) {
+      console.warn("Project creation error:", e);
+      return null;
+    }
+  };
+
+  const switchProject = async (targetProjectId) => {
+    const target = studentProjects.find((p) => p.project_id === targetProjectId);
+    if (!target) return;
+
+    setProject({
+      id: target.project_id,
+      code: `CAPSTONE-2026-${target.project_id.slice(-6).toUpperCase()}`,
+      title: target.project_title,
+      description: target.problem_statement || "",
+      department: "Computer Science & Engineering",
+      academicYear: "2026 - 2027",
       progress: 0,
       isNewProject: false,
       team: currentUser ? [{ id: `u_${currentUser.id}`, name: currentUser.name, email: currentUser.email, role: "Student Researcher" }] : [],
       sprint: { current: 1, total: 6, name: "Sprint 1: Problem Definition", daysRemaining: 14, targetDate: "Pending" },
-      mentor: { name: "Assigned upon approval", title: "Faculty Director", email: "advisor@university.edu" },
-      repository: { url: "github.com/my-student-capstone", branch: "main", lastCommit: "initial", totalCommits: 0, openIssues: 0 },
-      ...projectData
-    };
-    setProject(newProject);
-    logAudit('PROJECT_CREATED', newProject.title, 'INFO', `Created project ${newProject.id}`);
-    return newProject;
+      mentor: { name: "Assigned Faculty Advisor", title: "Faculty Director", email: "advisor@university.edu" },
+      repository: { url: "github.com/my-student-capstone", branch: "main", lastCommit: "initial", totalCommits: 0, openIssues: 0 }
+    });
+
+    try {
+      const feasRes = await api.getProjectFeasibility(target.project_id);
+      if (feasRes.success && feasRes.data) {
+        const doc = feasRes.data;
+        const feas = doc.feasibility_report || {};
+        setProjectBlueprint({
+          idea: doc.original_input?.problem_statement || target.problem_statement,
+          projectTitle: doc.project_title || target.project_title,
+          projectId: target.project_id,
+          reportId: doc.report_id,
+          reportVersion: doc.report_version || 1,
+          isReanalysis: Boolean(doc.is_reanalysis),
+          generatedAt: doc.created_at,
+          isRestoredFromDb: true,
+          metadata: {
+            execution_mode: doc.execution_mode,
+            gemini_model: doc.gemini_model_name,
+            created_at: doc.created_at,
+            report_version: doc.report_version || 1
+          },
+          feasibility: {
+            score: doc.feasibility_score,
+            verdict: doc.verdict,
+            reportVersion: doc.report_version || 1,
+            previousReportId: doc.previous_report_id || null,
+            isReanalysis: Boolean(doc.is_reanalysis),
+            resolvedConcerns: feas.resolved_concerns || [],
+            remainingConcerns: feas.remaining_concerns || [],
+            newConcerns: feas.new_concerns || [],
+            categoryScores: feas.category_scores || {},
+            categoryExplanations: feas.category_explanations || {},
+            reasoning: feas.category_explanations?.technical_feasibility || "Restored from MongoDB Atlas",
+            refinedProblemStatement: feas.refined_problem_statement || target.problem_statement,
+            strengths: feas.strengths || [],
+            concerns: feas.concerns || [],
+            suggestedChanges: feas.suggested_changes || [],
+            clarifyingQuestions: feas.clarifying_questions || [],
+            skillGaps: feas.skill_gaps || [],
+            learningRequirements: feas.learning_requirements || [],
+            criticalBlockers: feas.critical_blockers || [],
+            missingInformation: feas.missing_information || [],
+            assumptions: feas.assumptions || [],
+            schemaVersion: feas.schema_version || "1.0",
+            downstreamScopeContext: doc.downstream_scope_context || null
+          },
+          scope: null,
+          technologyStack: null,
+          weeklyPlan: null,
+          risks: (feas.critical_blockers || []).map((b) => ({ level: "High", risk: b, mitigation: "Review feasibility report" }))
+        });
+      } else {
+        setProjectBlueprint(null);
+      }
+      await loadFeasibilityHistory(target.project_id);
+    } catch (_) {
+      setProjectBlueprint(null);
+    }
+  };
+
+  const deleteStudentProject = async (targetProjectId) => {
+    try {
+      await api.deleteProject(targetProjectId);
+      setStudentProjects((prev) => prev.filter(p => p.project_id !== targetProjectId));
+      if (project?.id === targetProjectId) {
+        const remaining = studentProjects.filter(p => p.project_id !== targetProjectId);
+        if (remaining.length > 0) {
+          await switchProject(remaining[0].project_id);
+        } else {
+          setProject(null);
+          setProjectBlueprint(null);
+          setFeasibilityHistory([]);
+        }
+      }
+      logAudit('PROJECT_DELETED', targetProjectId, 'WARN', 'Deleted project from Atlas');
+    } catch (e) {
+      console.warn("Failed to delete project:", e);
+    }
   };
 
   // Restore latest saved feasibility report from MongoDB on load / refresh
@@ -635,6 +814,33 @@ export const AppProvider = ({ children }) => {
     return () => { isMounted = false; };
   }, [project?.id]);
 
+  // Synchronize documents and tasks when active project or user changes
+  useEffect(() => {
+    let isMounted = true;
+    const syncProjectArtifacts = async () => {
+      const activeProjId = project?.id;
+      const activeUserId = currentUser?.id ? String(currentUser.id) : "";
+      if (!activeProjId && !activeUserId) return;
+
+      try {
+        const dRes = await api.getDocuments(activeProjId || "", activeUserId);
+        if (isMounted && dRes.success && Array.isArray(dRes.data)) {
+          setDocuments(dRes.data);
+        }
+      } catch (_) {}
+
+      try {
+        const tRes = await api.getTasks(activeProjId || "", activeUserId);
+        if (isMounted && tRes.success && Array.isArray(tRes.data)) {
+          setTasks(tRes.data);
+        }
+      } catch (_) {}
+    };
+
+    syncProjectArtifacts();
+    return () => { isMounted = false; };
+  }, [project?.id, currentUser?.id]);
+
   const loadFeasibilityHistory = async (targetProjectId) => {
     try {
       const studentHist = await api.getStudentFeasibilityHistory(15);
@@ -695,6 +901,8 @@ export const AppProvider = ({ children }) => {
         projectId: activeProjectId,
         projectTitle: activeProjectTitle,
         domain: extraOptions.domain,
+        academicLevel: extraOptions.academicLevel || profile?.academicLevel || 'Undergraduate',
+        budget: extraOptions.budget || 'Zero Budget / Free Tier Only',
         teamSize: extraOptions.teamSize,
         durationWeeks: extraOptions.durationWeeks,
         availableHoursPerWeek: extraOptions.availableHoursPerWeek,
@@ -839,7 +1047,10 @@ export const AppProvider = ({ children }) => {
         users,
         project,
         setProject,
+        studentProjects,
         createProject,
+        switchProject,
+        deleteStudentProject,
         tasks,
         addTask,
         moveTask,
@@ -850,6 +1061,7 @@ export const AppProvider = ({ children }) => {
         requestRevision,
         documents,
         uploadDocument,
+        deleteDocument,
         studentProfile,
         saveStudentProfile,
         projectBlueprint,

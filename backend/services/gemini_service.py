@@ -23,9 +23,15 @@ class GeminiServiceError(Exception):
         self.retryable = retryable
 
 
+class GeminiTimeoutError(GeminiServiceError):
+    """504 request timeout error when model takes longer than configured deadline."""
+    def __init__(self, message: str = "Gemini API request timed out before the model could complete the analysis."):
+        super().__init__(message, status_code=504, retryable=True)
+
+
 class GeminiUnavailableError(GeminiServiceError):
-    """503 or 504 high demand / timeout error."""
-    def __init__(self, message: str = "Gemini AI service is currently experiencing high demand. Please retry shortly."):
+    """503 high demand / service unavailable error."""
+    def __init__(self, message: str = "Gemini AI service is currently unavailable or experiencing high traffic. Please retry shortly."):
         super().__init__(message, status_code=503, retryable=True)
 
 
@@ -43,7 +49,7 @@ class GeminiAuthError(GeminiServiceError):
 
 def get_gemini_client() -> genai.Client:
     """
-    Returns a cached Gemini client configured with bounded HTTP timeouts.
+    Returns a cached Gemini client configured with configurable HTTP timeouts.
     Avoids client re-creation overhead on every agent execution.
     """
     global _gemini_client
@@ -51,10 +57,12 @@ def get_gemini_client() -> genai.Client:
         raise ValueError("GEMINI_API_KEY is not configured in .env.")
 
     if _gemini_client is None:
-        logger.info("Initializing persistent Google GenAI client (timeout=35s)...")
+        timeout_seconds = getattr(Config, "GEMINI_HTTP_TIMEOUT", 180)
+        timeout_ms = timeout_seconds * 1000
+        logger.info(f"Initializing persistent Google GenAI client (timeout={timeout_seconds}s / {timeout_ms}ms)...")
         _gemini_client = genai.Client(
             api_key=Config.GEMINI_API_KEY,
-            http_options=types.HttpOptions(timeout=35000)
+            http_options=types.HttpOptions(timeout=timeout_ms)
         )
 
     return _gemini_client
@@ -70,10 +78,11 @@ def generate_structured_completion(
     Enforces JSON response mode and injects system instructions.
     - Exactly ONE API call per attempt (no blind duplicate fallback calls).
     - Measures duration and emits sanitized backend telemetry logs.
-    - Accurately classifies 503, 504, 429, and auth errors into typed exceptions.
+    - Accurately classifies 504 timeouts, 503 unavailable, 429 rate limits, and auth errors.
     """
     client = get_gemini_client()
     target_model = model_name or Config.GEMINI_MODEL or "gemini-3.1-flash-lite"
+    timeout_seconds = getattr(Config, "GEMINI_HTTP_TIMEOUT", 180)
 
     config = types.GenerateContentConfig(
         system_instruction=system_instruction,
@@ -82,7 +91,7 @@ def generate_structured_completion(
     )
 
     t0 = time.time()
-    logger.info(f"Dispatching single Gemini API call (Model: '{target_model}', Timeout: 25s)...")
+    logger.info(f"Dispatching single Gemini API call (Model: '{target_model}', Configured Timeout: {timeout_seconds}s)...")
 
     try:
         response = client.models.generate_content(
@@ -96,9 +105,13 @@ def generate_structured_completion(
         err_msg = str(api_err)
         logger.error(f"Gemini APIError ({code}) after {elapsed}s: {err_msg}")
 
-        if code in (503, 504) or "503" in err_msg or "UNAVAILABLE" in err_msg or "DEADLINE_EXCEEDED" in err_msg:
+        if code == 504 or "DEADLINE_EXCEEDED" in err_msg:
+            raise GeminiTimeoutError(
+                f"Gemini API request timed out after {elapsed}s ({target_model}, limit {timeout_seconds}s). The model took too long to generate structured output."
+            ) from api_err
+        elif code == 503 or "503" in err_msg or "UNAVAILABLE" in err_msg:
             raise GeminiUnavailableError(
-                f"Gemini AI service is temporarily experiencing high demand ({target_model}, HTTP {code or 503}). Please retry in a few moments."
+                f"Gemini AI service is temporarily unavailable ({target_model}, HTTP {code or 503}). Please retry in a few moments."
             ) from api_err
         elif code == 429 or "RESOURCE_EXHAUSTED" in err_msg:
             raise GeminiRateLimitError(
@@ -121,8 +134,8 @@ def generate_structured_completion(
         logger.error(f"Gemini network or client failure after {elapsed}s: {err_msg}")
 
         if "timeout" in err_msg.lower() or "deadline" in err_msg.lower():
-            raise GeminiUnavailableError(
-                f"Gemini request timed out after {elapsed}s ({target_model}). Please retry."
+            raise GeminiTimeoutError(
+                f"Gemini request timed out after {elapsed}s ({target_model}, limit {timeout_seconds}s). Please retry."
             ) from exc
 
         raise GeminiServiceError(

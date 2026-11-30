@@ -56,6 +56,7 @@ class FeasibilityAnalysisInput(BaseModel):
         ..., min_length=5, description="Rough project idea or problem statement"
     )
     domain: Optional[str] = Field(None, description="Domain (e.g. AI/ML, Web, IoT, Cybersecurity)")
+    academic_level: Optional[str] = Field(None, description="Academic level (Diploma, Undergraduate, Postgraduate, PhD)")
     student_skills: List[str] = Field(default_factory=list, description="Existing technical skills")
     student_skill_assessment: Optional[Dict[str, Any]] = Field(
         default=None, description="Results from completed skill assessment quiz"
@@ -78,6 +79,9 @@ class FeasibilityAnalysisInput(BaseModel):
     )
     constraints: Optional[List[str]] = Field(
         default_factory=list, description="Budget, regulatory, or technical constraints"
+    )
+    budget: Optional[str] = Field(
+        default=None, description="Budget status or financial constraints"
     )
     # Context-Aware Re-analysis & Revision Fields
     previous_report_id: Optional[str] = Field(
