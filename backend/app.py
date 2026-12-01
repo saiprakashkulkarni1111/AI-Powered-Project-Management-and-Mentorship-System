@@ -532,5 +532,7 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
     return app
 
 
+app = create_app()
+
 if __name__ == "__main__":
-    create_app().run(host="127.0.0.1", port=5000, debug=False)
+    app.run(host="127.0.0.1", port=5000, debug=False)
