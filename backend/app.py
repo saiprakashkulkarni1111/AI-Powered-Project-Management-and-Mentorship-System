@@ -1,7 +1,6 @@
 import hashlib
 import hmac
 import os
-import re
 import secrets
 import smtplib
 from datetime import datetime, timedelta, timezone
@@ -36,7 +35,6 @@ from services.auth_service import (
 )
 
 
-EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 ALLOWED_ROLES = {"student", "faculty", "administrator"}
 OTP_LENGTH = 6
 OTP_LIFETIME = timedelta(minutes=5)
@@ -50,6 +48,18 @@ def _utc_now() -> datetime:
 
 def _normalized_email(value: Any) -> str:
     return value.strip().lower() if isinstance(value, str) else ""
+
+
+def _is_valid_email(value: str) -> bool:
+    if len(value) > 254 or any(character.isspace() for character in value):
+        return False
+
+    local, separator, domain = value.partition("@")
+    if not separator or not local or len(local) > 64 or not domain or "@" in domain:
+        return False
+
+    labels = domain.split(".")
+    return len(labels) >= 2 and all(0 < len(label) <= 63 for label in labels)
 
 
 def _api_role(value: Any) -> str:
@@ -318,7 +328,7 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
             return jsonify(message="Password must be at least 8 characters long."), 400
 
         email = _normalized_email(body.get("email") if role == "student" else body.get("manager_email"))
-        if not EMAIL_PATTERN.fullmatch(email):
+        if not _is_valid_email(email):
             return jsonify(message="Enter a valid institutional email address."), 400
 
         if role == "student":
@@ -406,8 +416,9 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
                 return jsonify(session_login_user(get_db(), body)), 200
             except AuthServiceError as error:
                 return jsonify(error=error.message, message=error.message), error.status_code
-            except MongoConfigError as error:
-                return jsonify(error=str(error), message=str(error)), 503
+            except MongoConfigError:
+                message = "Database is unavailable."
+                return jsonify(error=message, message=message), 503
             except PyMongoError as error:
                 if is_mongo_connection_error(error):
                     message = format_mongo_error_message(error)
@@ -568,7 +579,7 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
         email = _normalized_email(body.get("email"))
         faculty_id = str(body.get("faculty_id", "")).strip()
         password = body.get("password")
-        if not all((name, faculty_id)) or not EMAIL_PATTERN.fullmatch(email):
+        if not all((name, faculty_id)) or not _is_valid_email(email):
             return jsonify(message="Provide a faculty name, valid email, and faculty ID."), 400
         if not isinstance(password, str) or len(password) < 8:
             return jsonify(message="Password must be at least 8 characters long."), 400
