@@ -1,437 +1,596 @@
-import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { useApp } from '../../context/AppContext';
-import { 
-  Layers, 
-  GraduationCap, 
-  Users, 
-  ShieldCheck, 
-  Lock, 
-  Mail, 
-  Key, 
-  Eye, 
-  EyeOff, 
-  ArrowRight, 
-  CheckCircle2, 
-  Sparkles, 
-  ExternalLink,
-  ShieldAlert,
-  Smartphone,
-  Fingerprint,
-  ChevronRight,
-  X
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Layers,
+  Lock,
+  Mail,
+  ShieldCheck,
+  User,
 } from 'lucide-react';
-import { Badge } from '../common/Badge';
+import { useApp } from '../../context/AppContext';
+import { authApi } from '../../services/api';
+import { TechnicalSkillsSelector } from '../common/TechnicalSkillsSelector';
 
-export const LoginPage = ({ onClose }) => {
-  const { loginAs, role, users, showLoginPage, setShowLoginPage } = useApp();
+export const LoginPage = () => {
+  const { loginWithBackendUser, authRedirectMessage, setAuthRedirectMessage } = useApp();
 
-  const [portalType, setPortalType] = useState(role || 'student'); // 'student' | 'mentor' | 'admin'
+  // 'login' | 'register' | 'forgot' | 'reset'
+  const [view, setView] = useState('login');
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [infoMessage, setInfoMessage] = useState('');
 
-  // Form states initialized with sample data for each role
-  const sampleCredentials = {
-    student: {
-      email: "alex.mercer@student.edu",
-      id: "STUDENT-ID: 2026-CS-8901",
-      password: "••••••••••••",
-      meta: "Senior Fall Capstone (Cohort Alpha) • Project: Edge-AI Traffic Telemetry",
-      user: users.student
-    },
-    mentor: {
-      email: "elena.vance@mit.edu",
-      id: "FACULTY-ID: CS-FAC-4019",
-      password: "••••••••••••",
-      meta: "Associate Professor of Distributed Systems • 4 Supervised Engineering Pods",
-      user: users.mentor
-    },
-    admin: {
-      email: "marcus.thorne@admin.edu",
-      id: "ADMIN-UPN: sec-root-0028",
-      password: "••••••••••••",
-      meta: "Academic Systems & RBAC Governance • Zero-Trust Policy Engine",
-      user: users.admin
-    }
-  };
+  // Login state
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(false);
 
-  const currentCreds = sampleCredentials[portalType];
+  // Register state (5 core fields + Technical Skills)
+  const [registerForm, setRegisterForm] = useState({
+    name: '',
+    email: '',
+    password: '',
+    confirm_password: '',
+    role: 'student',
+    technical_skills: [],
+  });
 
-  const handleLogin = (e) => {
-    if (e) e.preventDefault();
+  // Forgot & Reset password state
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const [resetPasswordVal, setResetPasswordVal] = useState('');
+  const [resetConfirmVal, setResetConfirmVal] = useState('');
+  const [devResetPreview, setDevResetPreview] = useState('');
+
+  useEffect(() => {
+    setError('');
+  }, [view]);
+
+  const handleLoginSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setInfoMessage('');
     setIsSubmitting(true);
-    setTimeout(() => {
+
+    try {
+      const res = await authApi.login(loginEmail.trim(), loginPassword, rememberMe);
+      setAuthRedirectMessage('');
+      loginWithBackendUser(res.user);
+    } catch (err) {
+      setError(err.message || 'Unable to sign in. Please verify your credentials.');
+    } finally {
       setIsSubmitting(false);
-      loginAs(portalType);
-    }, 450);
+    }
   };
 
-  const portals = [
-    {
-      id: 'student',
-      label: 'Student Portal',
-      icon: GraduationCap,
-      accent: 'glacier',
-      badge: 'Student Researcher',
-      description: 'Access Kanban boards, sprint telemetry, and AI Copilot'
-    },
-    {
-      id: 'mentor',
-      label: 'Faculty & Mentor Portal',
-      icon: Users,
-      accent: 'amber',
-      badge: 'Faculty Advisor',
-      description: 'Supervise multi-team health, grade deliverables & sign off milestones'
-    },
-    {
-      id: 'admin',
-      label: 'Department Admin Console',
-      icon: ShieldCheck,
-      accent: 'coral',
-      badge: 'System Admin',
-      description: 'Zero-trust RBAC policy engine, cluster SLA & audit trail'
+  const handleRegisterSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setInfoMessage('');
+
+    if (registerForm.password !== registerForm.confirm_password) {
+      setError('Passwords do not match.');
+      return;
     }
-  ];
+
+    setIsSubmitting(true);
+    try {
+      const res = await authApi.register({
+        name: registerForm.name.trim(),
+        email: registerForm.email.trim(),
+        password: registerForm.password,
+        confirm_password: registerForm.confirm_password,
+        role: registerForm.role,
+        technical_skills: registerForm.technical_skills,
+      });
+      setLoginEmail(registerForm.email.trim().toLowerCase());
+      setLoginPassword('');
+      setRegisterForm({
+        name: '',
+        email: '',
+        password: '',
+        confirm_password: '',
+        role: 'student',
+        technical_skills: [],
+      });
+      setInfoMessage(res.message || 'Account created successfully! Please sign in.');
+      setView('login');
+    } catch (err) {
+      setError(err.message || 'Registration failed.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleForgotSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setInfoMessage('');
+    setIsSubmitting(true);
+    try {
+      const res = await authApi.forgotPassword(forgotEmail.trim());
+      setDevResetPreview(res.dev_reset_token || '');
+      setResetToken(res.dev_reset_token || '');
+      setInfoMessage(res.message);
+      setView('reset');
+    } catch (err) {
+      setError(err.message || 'Unable to process password reset request.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleResetSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setInfoMessage('');
+    if (resetPasswordVal !== resetConfirmVal) {
+      setError('Passwords do not match.');
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      const res = await authApi.resetPassword({
+        token: resetToken.trim(),
+        password: resetPasswordVal,
+        confirm_password: resetConfirmVal,
+      });
+      setDevResetPreview('');
+      setResetPasswordVal('');
+      setResetConfirmVal('');
+      setInfoMessage(res.message || 'Password updated. Please sign in.');
+      setView('login');
+    } catch (err) {
+      setError(err.message || 'Password reset failed.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   return (
     <div className="relative min-h-screen w-full flex flex-col justify-between py-8 px-4 sm:px-6">
-      
-      {/* Top Header */}
-      <div className="max-w-6xl w-full mx-auto flex items-center justify-between">
+      {/* Header */}
+      <div className="max-w-5xl w-full mx-auto flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="flex items-center justify-center w-9 h-9 rounded-xl bg-white/[0.05] border border-white/[0.1] shadow-inner">
             <Layers className="w-5 h-5 text-[#00F2FE]" strokeWidth={1.5} />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <span className="font-mono-tabular text-sm font-bold tracking-wider text-white">
-                Aetheris OS
-              </span>
-              <span className="text-[10px] font-mono-tabular px-1.5 py-0.5 rounded bg-white/[0.06] text-[#CBD5E1] border border-white/[0.08]">
-                AUTH GATEWAY v2.4
-              </span>
-            </div>
-            <p className="text-[11px] text-[#CBD5E1]">
-              Academic Research Governance & AI Mentorship System
-            </p>
+            <span className="font-mono-tabular text-sm font-bold tracking-wider text-white block">
+              AETHERIS Academic OS
+            </span>
+            <span className="text-[11px] text-[#94A3B8]">
+              AI-Powered Project Management &amp; Mentorship System
+            </span>
           </div>
         </div>
-
-        {/* Back to Workspace button if authenticated */}
-        {showLoginPage && (
-          <button
-            onClick={() => setShowLoginPage(false)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-xs font-medium text-white border border-white/[0.08] hover:border-[#00F2FE]/40 transition-colors"
-          >
-            <span>Return to Workspace</span>
-            <ChevronRight className="w-3.5 h-3.5 text-[#00F2FE]" strokeWidth={1.5} />
-          </button>
-        )}
+        <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-mono-tabular text-[#14B8A6] px-2.5 py-1 rounded-full bg-[#14B8A6]/10 border border-[#14B8A6]/30">
+          <ShieldCheck className="w-3.5 h-3.5" />
+          MongoDB Atlas Session Auth
+        </span>
       </div>
 
-      {/* Main Authentication Container */}
-      <div className="max-w-4xl w-full mx-auto my-6">
-        
-        {/* Persona Selector Tabs */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 mb-6 p-1.5 rounded-2xl bg-white/[0.02] border border-white/[0.08] backdrop-blur-md">
-          {portals.map((p) => {
-            const Icon = p.icon;
-            const isSelected = portalType === p.id;
-            return (
-              <button
-                key={p.id}
-                onClick={() => setPortalType(p.id)}
-                className={`relative flex flex-col p-3.5 rounded-xl text-left transition-all ${
-                  isSelected
-                    ? 'bg-white/[0.08] border border-white/[0.14] shadow-glass-panel'
-                    : 'hover:bg-white/[0.03] border border-transparent'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1.5">
-                  <div className="flex items-center gap-2">
-                    <div className={`p-1.5 rounded-lg ${
-                      p.accent === 'amber' ? 'bg-[#F59E0B]/15 text-[#F59E0B]' :
-                      p.accent === 'coral' ? 'bg-[#F43F5E]/15 text-[#F43F5E]' :
-                      'bg-[#38BDF8]/15 text-[#38BDF8]'
-                    }`}>
-                      <Icon className="w-4 h-4" strokeWidth={1.5} />
-                    </div>
-                    <span className="text-xs font-semibold text-[#F1F5F9]">
-                      {p.label}
-                    </span>
-                  </div>
-                  {isSelected && (
-                    <span className="w-2 h-2 rounded-full bg-[#38BDF8] shadow-sm shadow-[#38BDF8]/50" />
-                  )}
-                </div>
-                <p className="text-[11px] text-[#94A3B8] leading-tight">
-                  {p.description}
-                </p>
-              </button>
-            );
-          })}
-        </div>
+      {/* Main Card */}
+      <div className="max-w-xl w-full mx-auto my-8">
+        <div className="glass-modal rounded-3xl p-6 sm:p-9 border border-white/[0.12] shadow-2xl space-y-5">
+          {authRedirectMessage && (
+            <div className="p-3 rounded-xl bg-[#F59E0B]/10 border border-[#F59E0B]/30 text-xs text-[#FCD34D]">
+              {authRedirectMessage}
+            </div>
+          )}
 
-        {/* Portal-Specific Login Card */}
-        <div className="glass-modal rounded-3xl p-6 sm:p-10 border border-white/[0.12] shadow-2xl relative overflow-hidden">
-          
-          {/* Subtle Ambient Glow for active role */}
-          <div 
-            className="absolute -top-24 -right-24 w-72 h-72 rounded-full blur-[100px] pointer-events-none opacity-20"
-            style={{
-              backgroundColor: portalType === 'student' ? '#38BDF8' : portalType === 'mentor' ? '#F59E0B' : '#F43F5E'
-            }}
-          />
+          {infoMessage && (
+            <div className="p-3 rounded-xl bg-[#10B981]/10 border border-[#10B981]/30 text-xs text-[#6EE7B7] flex items-start gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{infoMessage}</span>
+            </div>
+          )}
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            
-            {/* Left Column: Form (7 cols) */}
-            <div className="lg:col-span-7 space-y-6">
-              
+          {/* LOGIN VIEW */}
+          {view === 'login' && (
+            <>
               <div>
-                <div className="flex items-center gap-2 mb-2">
-                  <Badge 
-                    variant={portalType === 'student' ? 'glacier' : portalType === 'mentor' ? 'amber' : 'coral'} 
-                    size="sm"
-                  >
-                    {currentCreds.user.badge}
-                  </Badge>
-                  <span className="text-xs text-[#94A3B8] font-mono-tabular">
-                    Institutional SSO Enabled
-                  </span>
-                </div>
-
-                <h2 className="text-xl sm:text-2xl font-bold text-[#F1F5F9] tracking-tight">
-                  {portalType === 'student' && "Student Capstone Sign In"}
-                  {portalType === 'mentor' && "Faculty Advisory & Oversight Sign In"}
-                  {portalType === 'admin' && "Department Governance Console Sign In"}
-                </h2>
-                <p className="text-xs text-[#94A3B8] mt-1 leading-relaxed">
-                  {currentCreds.meta}
+                <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+                  Sign in to your account
+                </h1>
+                <p className="text-xs text-[#94A3B8] mt-1">
+                  Enter your email address and password to access your dashboard.
                 </p>
               </div>
 
-              {/* Form */}
-              <form onSubmit={handleLogin} className="space-y-4">
-                
-                {/* Email / Username Input */}
+              <form onSubmit={handleLoginSubmit} className="space-y-4">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-[#94A3B8] flex items-center justify-between">
-                    <span>
-                      {portalType === 'student' && "Academic Email or Student NetID"}
-                      {portalType === 'mentor' && "Institutional Faculty Email"}
-                      {portalType === 'admin' && "Administrator Principal UPN"}
-                    </span>
-                    <span className="text-[10px] font-mono-tabular text-[#38BDF8]">
-                      Sample Credentials Loaded
-                    </span>
+                  <label htmlFor="login-email" className="text-xs font-medium text-[#CBD5E1]">
+                    Email Address
                   </label>
                   <div className="relative">
                     <Mail className="w-4 h-4 text-[#94A3B8] absolute left-3 top-3" strokeWidth={1.5} />
                     <input
+                      id="login-email"
                       type="email"
-                      readOnly
-                      value={currentCreds.email}
-                      className="w-full text-xs pl-9 pr-3 py-2.5 rounded-xl glass-input text-[#F1F5F9] font-mono-tabular"
+                      required
+                      autoComplete="email"
+                      value={loginEmail}
+                      onChange={(e) => setLoginEmail(e.target.value)}
+                      placeholder="you@gmail.com"
+                      className="w-full text-xs pl-9 pr-3 py-2.5 rounded-xl glass-input text-white"
                     />
                   </div>
                 </div>
 
-                {/* ID or Secondary Auth */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-[#94A3B8]">
-                    {portalType === 'student' && "Capstone Cohort Registration ID"}
-                    {portalType === 'mentor' && "Duo 2FA Security Token / Faculty Code"}
-                    {portalType === 'admin' && "Hardware Security Key (FIDO2 / U2F Pin)"}
-                  </label>
-                  <div className="relative">
-                    {portalType === 'student' ? (
-                      <GraduationCap className="w-4 h-4 text-[#94A3B8] absolute left-3 top-3" strokeWidth={1.5} />
-                    ) : portalType === 'mentor' ? (
-                      <Smartphone className="w-4 h-4 text-[#F59E0B] absolute left-3 top-3" strokeWidth={1.5} />
-                    ) : (
-                      <Fingerprint className="w-4 h-4 text-[#F43F5E] absolute left-3 top-3" strokeWidth={1.5} />
-                    )}
-                    <input
-                      type="text"
-                      readOnly
-                      value={currentCreds.id}
-                      className="w-full text-xs pl-9 pr-3 py-2.5 rounded-xl glass-input text-[#F1F5F9] font-mono-tabular"
-                    />
-                  </div>
-                </div>
-
-                {/* Password Input */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-medium text-[#94A3B8]">
-                      Secure Password
+                    <label htmlFor="login-password" className="text-xs font-medium text-[#CBD5E1]">
+                      Password
                     </label>
-                    <span className="text-[11px] text-[#38BDF8] hover:underline cursor-pointer">
-                      Forgot credentials?
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForgotEmail(loginEmail);
+                        setView('forgot');
+                      }}
+                      className="text-[11px] text-[#00F2FE] hover:underline"
+                    >
+                      Forgot password?
+                    </button>
                   </div>
                   <div className="relative">
                     <Lock className="w-4 h-4 text-[#94A3B8] absolute left-3 top-3" strokeWidth={1.5} />
                     <input
+                      id="login-password"
                       type={showPassword ? 'text' : 'password'}
-                      readOnly
-                      value="CapstonePass2026!"
-                      className="w-full text-xs pl-9 pr-10 py-2.5 rounded-xl glass-input text-[#F1F5F9] font-mono-tabular"
+                      required
+                      autoComplete="current-password"
+                      value={loginPassword}
+                      onChange={(e) => setLoginPassword(e.target.value)}
+                      placeholder="Enter your password"
+                      className="w-full text-xs pl-9 pr-10 py-2.5 rounded-xl glass-input text-white"
                     />
                     <button
                       type="button"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
                       onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3 top-3 text-[#94A3B8] hover:text-[#F1F5F9]"
+                      className="absolute right-3 top-2.5 text-[#94A3B8] hover:text-white"
                     >
-                      {showPassword ? <EyeOff className="w-4 h-4" strokeWidth={1.5} /> : <Eye className="w-4 h-4" strokeWidth={1.5} />}
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
                 </div>
 
-                {/* Submit CTA */}
+                <label className="flex items-center gap-2 text-xs text-[#CBD5E1] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMe(e.target.checked)}
+                    className="rounded border-white/20 bg-black/40 text-[#00F2FE] focus:ring-[#00F2FE]"
+                  />
+                  <span>Remember me for 30 days</span>
+                </label>
+
+                {error && (
+                  <div role="alert" className="p-3 rounded-xl bg-[#F43F5E]/10 border border-[#F43F5E]/30 text-xs text-[#FDA4AF]">
+                    <p>{error}</p>
+                  </div>
+                )}
+
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className={`w-full py-3 px-4 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 shadow-lg ${
-                    portalType === 'student'
-                      ? 'bg-[#00F2FE] text-[#06070B] hover:bg-[#38BDF8] shadow-neon-cyan hover:shadow-neon-cyan-lg'
-                      : portalType === 'mentor'
-                      ? 'bg-[#FF6B00] text-[#06070B] hover:bg-[#FF8533] shadow-warm-orange'
-                      : 'bg-[#FF007F] text-white hover:bg-[#FF2E93] shadow-neon-pink'
-                  }`}
+                  className="w-full py-3 px-4 rounded-xl bg-[#00F2FE] text-[#06070B] hover:bg-[#38BDF8] text-xs font-bold transition-all flex items-center justify-center gap-2 shadow-[0_0_24px_rgba(0,242,254,0.4)] disabled:opacity-50"
                 >
-                  {isSubmitting ? (
-                    <span className="flex items-center gap-2">
-                      <span className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                      Authenticating & Loading Workspace...
-                    </span>
-                  ) : (
-                    <>
-                      <span>Enter as {currentCreds.user.name} ({currentCreds.user.badge})</span>
-                      <ArrowRight className="w-4 h-4" strokeWidth={2.5} />
-                    </>
-                  )}
+                  <span>{isSubmitting ? 'Signing in...' : 'Sign In'}</span>
+                  {!isSubmitting && <ArrowRight className="w-4 h-4" strokeWidth={2.5} />}
                 </button>
               </form>
 
-            </div>
+              <div className="pt-4 border-t border-white/[0.08] text-center text-xs text-[#94A3B8]">
+                Don&apos;t have an account?{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInfoMessage('');
+                    setView('register');
+                  }}
+                  className="text-[#00F2FE] font-semibold hover:underline"
+                >
+                  Create an account
+                </button>
+              </div>
+            </>
+          )}
 
-            {/* Right Column: Persona Card & Academic Bio (5 cols) */}
-            <div className="lg:col-span-5 p-6 rounded-2xl glass-panel border-white/[0.08] bg-black/30 space-y-5">
-              
-              <div className="flex items-center gap-3.5">
-                <img
-                  src={currentCreds.user.avatar}
-                  alt={currentCreds.user.name}
-                  className="w-14 h-14 rounded-2xl object-cover border-2 border-white/[0.14] shadow-md"
+          {/* REGISTRATION VIEW */}
+          {view === 'register' && (
+            <>
+              <div>
+                <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+                  Create your account
+                </h1>
+                <p className="text-xs text-[#94A3B8] mt-1">
+                  Register as a Student or Mentor to access your project workspace.
+                </p>
+              </div>
+
+              <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
+                <div className="space-y-1">
+                  <label htmlFor="reg-name" className="text-xs font-medium text-[#CBD5E1]">
+                    Full Name *
+                  </label>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-[#94A3B8] absolute left-3 top-2.5" />
+                    <input
+                      id="reg-name"
+                      required
+                      value={registerForm.name}
+                      onChange={(e) => setRegisterForm({ ...registerForm, name: e.target.value })}
+                      placeholder="Your full name"
+                      className="w-full text-xs pl-9 pr-3 py-2 rounded-xl glass-input"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="reg-email" className="text-xs font-medium text-[#CBD5E1]">
+                    Email Address *
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-[#94A3B8] absolute left-3 top-2.5" />
+                    <input
+                      id="reg-email"
+                      type="email"
+                      required
+                      value={registerForm.email}
+                      onChange={(e) => setRegisterForm({ ...registerForm, email: e.target.value })}
+                      placeholder="you@gmail.com"
+                      className="w-full text-xs pl-9 pr-3 py-2 rounded-xl glass-input"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label htmlFor="reg-password" className="text-xs font-medium text-[#CBD5E1]">
+                      Password *
+                    </label>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-[#94A3B8] absolute left-3 top-2.5" />
+                      <input
+                        id="reg-password"
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={8}
+                        value={registerForm.password}
+                        onChange={(e) =>
+                          setRegisterForm({ ...registerForm, password: e.target.value })
+                        }
+                        placeholder="8+ chars, letter & number"
+                        className="w-full text-xs pl-9 pr-9 py-2 rounded-xl glass-input"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-2.5 top-2.5 text-[#94A3B8] hover:text-white"
+                      >
+                        {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label htmlFor="reg-confirm" className="text-xs font-medium text-[#CBD5E1]">
+                      Confirm Password *
+                    </label>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-[#94A3B8] absolute left-3 top-2.5" />
+                      <input
+                        id="reg-confirm"
+                        type={showConfirmPassword ? 'text' : 'password'}
+                        required
+                        minLength={8}
+                        value={registerForm.confirm_password}
+                        onChange={(e) =>
+                          setRegisterForm({ ...registerForm, confirm_password: e.target.value })
+                        }
+                        placeholder="Repeat password"
+                        className="w-full text-xs pl-9 pr-9 py-2 rounded-xl glass-input"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                        className="absolute right-2.5 top-2.5 text-[#94A3B8] hover:text-white"
+                      >
+                        {showConfirmPassword ? (
+                          <EyeOff className="w-3.5 h-3.5" />
+                        ) : (
+                          <Eye className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="reg-role" className="text-xs font-medium text-[#CBD5E1]">
+                    Role Selection *
+                  </label>
+                  <select
+                    id="reg-role"
+                    value={registerForm.role}
+                    onChange={(e) => setRegisterForm({ ...registerForm, role: e.target.value })}
+                    className="w-full text-xs px-3 py-2 rounded-xl glass-input"
+                  >
+                    <option value="student" className="bg-[#11141C]">Student</option>
+                    <option value="mentor" className="bg-[#11141C]">Mentor</option>
+                  </select>
+                </div>
+
+                <TechnicalSkillsSelector
+                  compact
+                  skills={registerForm.technical_skills}
+                  onChange={(nextSkills) =>
+                    setRegisterForm({ ...registerForm, technical_skills: nextSkills })
+                  }
                 />
-                <div>
-                  <h4 className="text-sm font-bold text-[#F1F5F9]">
-                    {currentCreds.user.name}
-                  </h4>
-                  <p className="text-[11px] text-[#94A3B8] font-mono-tabular">
-                    {currentCreds.user.title}
+
+                {error && (
+                  <p role="alert" className="text-xs text-[#F43F5E]">
+                    {error}
                   </p>
-                  <span className="text-[10px] text-emerald-400 flex items-center gap-1 mt-1 font-mono-tabular">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    Verified Academic Identity
-                  </span>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full py-3 px-4 rounded-xl bg-[#00F2FE] text-[#06070B] hover:bg-[#38BDF8] text-xs font-bold transition-all disabled:opacity-50"
+                >
+                  {isSubmitting ? 'Creating account...' : 'Create Account'}
+                </button>
+              </form>
+
+              <div className="pt-3 border-t border-white/[0.08] text-center text-xs text-[#94A3B8]">
+                Already have an account?{' '}
+                <button
+                  type="button"
+                  onClick={() => setView('login')}
+                  className="text-[#00F2FE] font-semibold hover:underline"
+                >
+                  Sign in
+                </button>
+              </div>
+            </>
+          )}
+
+          {/* FORGOT PASSWORD VIEW */}
+          {view === 'forgot' && (
+            <>
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-[#F59E0B]/10 border border-[#F59E0B]/30">
+                  <KeyRound className="w-5 h-5 text-[#F59E0B]" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold text-white">Forgot password</h2>
+                  <p className="text-xs text-[#94A3B8]">
+                    Enter your registered email to receive a password reset token.
+                  </p>
                 </div>
               </div>
 
-              {/* Persona Context Highlights */}
-              <div className="space-y-2.5 text-xs">
-                <span className="text-[10px] font-mono-tabular text-[#94A3B8] uppercase">
-                  Workspace Scope & Authorizations:
-                </span>
+              <form onSubmit={handleForgotSubmit} className="space-y-4">
+                <div className="space-y-1">
+                  <label className="text-xs text-[#CBD5E1]">Registered Email</label>
+                  <input
+                    type="email"
+                    required
+                    value={forgotEmail}
+                    onChange={(e) => setForgotEmail(e.target.value)}
+                    placeholder="name@institution.edu"
+                    className="w-full text-xs px-3 py-2.5 rounded-xl glass-input"
+                  />
+                </div>
+                {error && <p className="text-xs text-[#F43F5E]">{error}</p>}
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full py-2.5 rounded-xl bg-[#00F2FE] text-[#06070B] text-xs font-bold disabled:opacity-50"
+                >
+                  {isSubmitting ? 'Sending reset token...' : 'Request Password Reset'}
+                </button>
+              </form>
 
-                {portalType === 'student' && (
-                  <ul className="space-y-2 text-[#94A3B8] text-[11px]">
-                    <li className="flex items-start gap-2">
-                      <span className="text-[#38BDF8] mt-0.5">›</span>
-                      <span>Assigned to <strong>Capstone: Edge-AI Traffic Telemetry</strong> (Lead Architect)</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <span className="text-[#38BDF8] mt-0.5">›</span>
-                      <span>Kanban sprint task authoring & commit binding permissions</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <span className="text-[#38BDF8] mt-0.5">›</span>
-                      <span>Access to Gemini 1.5 Pro Edge AI Copilot & LaTeX drafting tools</span>
-                    </li>
-                  </ul>
-                )}
+              <button
+                type="button"
+                onClick={() => setView('login')}
+                className="inline-flex items-center gap-1.5 text-xs text-[#94A3B8] hover:text-white"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Back to Sign In
+              </button>
+            </>
+          )}
 
-                {portalType === 'mentor' && (
-                  <ul className="space-y-2 text-[#94A3B8] text-[11px]">
-                    <li className="flex items-start gap-2">
-                      <span className="text-[#F59E0B] mt-0.5">›</span>
-                      <span>Supervises 4 Senior Capstone pods (Team Alpha, Beta, Gamma, Delta)</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <span className="text-[#F59E0B] mt-0.5">›</span>
-                      <span>Authority to sign off milestones (M1 to M6) and issue official grades</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <span className="text-[#F59E0B] mt-0.5">›</span>
-                      <span>Split-screen inline feedback annotation on submitted PDF architectures</span>
-                    </li>
-                  </ul>
-                )}
-
-                {portalType === 'admin' && (
-                  <ul className="space-y-2 text-[#94A3B8] text-[11px]">
-                    <li className="flex items-start gap-2">
-                      <span className="text-[#F43F5E] mt-0.5">›</span>
-                      <span>Department-level RBAC rule mutation and user role matrix administration</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <span className="text-[#F43F5E] mt-0.5">›</span>
-                      <span>System-wide compute cluster telemetry & SLA analytics monitoring</span>
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <span className="text-[#F43F5E] mt-0.5">›</span>
-                      <span>Cryptographic SHA-256 audit log inspection and export rights</span>
-                    </li>
-                  </ul>
-                )}
+          {/* RESET PASSWORD VIEW */}
+          {view === 'reset' && (
+            <>
+              <div>
+                <h2 className="text-lg font-bold text-white">Reset your password</h2>
+                <p className="text-xs text-[#94A3B8] mt-1">
+                  Enter your reset token and choose a new strong password.
+                </p>
               </div>
 
-              {/* Security Policy Badge */}
-              <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] text-[10px] font-mono-tabular text-[#94A3B8] space-y-1">
-                <div className="flex justify-between">
-                  <span>Session Policy:</span>
-                  <span className="text-emerald-400">OAuth2.0 / JWT Rolling</span>
+              {devResetPreview && (
+                <div className="p-3 rounded-xl bg-[#00F2FE]/10 border border-[#00F2FE]/30 text-xs text-[#BAE6FD] font-mono-tabular break-all">
+                  Local SMTP not configured — Reset Token: <strong>{devResetPreview}</strong>
                 </div>
-                <div className="flex justify-between">
-                  <span>Token Validity:</span>
-                  <span className="text-[#F1F5F9]">86,400s (24 Hours)</span>
+              )}
+
+              <form onSubmit={handleResetSubmit} className="space-y-3.5">
+                <div className="space-y-1">
+                  <label className="text-xs text-[#CBD5E1]">Reset Token</label>
+                  <input
+                    required
+                    value={resetToken}
+                    onChange={(e) => setResetToken(e.target.value)}
+                    placeholder="Paste reset token"
+                    className="w-full text-xs px-3 py-2 rounded-xl glass-input font-mono-tabular"
+                  />
                 </div>
-              </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-[#CBD5E1]">New Password</label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={resetPasswordVal}
+                    onChange={(e) => setResetPasswordVal(e.target.value)}
+                    placeholder="8+ chars, letter & number"
+                    className="w-full text-xs px-3 py-2 rounded-xl glass-input"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-[#CBD5E1]">Confirm New Password</label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={resetConfirmVal}
+                    onChange={(e) => setResetConfirmVal(e.target.value)}
+                    placeholder="Repeat new password"
+                    className="w-full text-xs px-3 py-2 rounded-xl glass-input"
+                  />
+                </div>
+                {error && <p className="text-xs text-[#F43F5E]">{error}</p>}
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full py-2.5 rounded-xl bg-[#00F2FE] text-[#06070B] text-xs font-bold disabled:opacity-50"
+                >
+                  {isSubmitting ? 'Resetting password...' : 'Update Password'}
+                </button>
+              </form>
 
-            </div>
-
-          </div>
-
+              <button
+                type="button"
+                onClick={() => setView('login')}
+                className="inline-flex items-center gap-1.5 text-xs text-[#94A3B8] hover:text-white"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Back to Sign In
+              </button>
+            </>
+          )}
         </div>
-
       </div>
 
-      {/* Footer Info */}
-      <div className="max-w-6xl w-full mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs font-mono-tabular text-[#94A3B8]">
-        <div>
-          <span>AETHERIS Academic OS • Secure Identity Federation</span>
-        </div>
-        <div className="flex items-center gap-4">
-          <span className="text-emerald-400 flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-            Gateway: 18ms latency • TLS 1.3
-          </span>
-          <span>InCommon ID: #8849-ACAD</span>
-        </div>
+      {/* Footer */}
+      <div className="max-w-5xl w-full mx-auto text-center text-[11px] font-mono-tabular text-[#64748B]">
+        AETHERIS Academic OS • Protected by Bcrypt &amp; Flask Session Authentication
       </div>
-
     </div>
   );
 };

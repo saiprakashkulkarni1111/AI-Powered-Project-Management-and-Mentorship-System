@@ -34,3 +34,11 @@ __pycache__/
 *.py[cod]
 venv/
 *.py[cod]
+
+# Local environment configuration
+backend/env.txt
+
+# Python virtual environments
+.venv/
+venv/
+**/.venv/

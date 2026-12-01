@@ -127,11 +127,22 @@ export const TopNavigation = () => {
                   {currentUser.badge}
                 </div>
               </div>
-              <img
-                src={currentUser.avatar}
-                alt={currentUser.name}
-                className="w-7 h-7 rounded-lg object-cover ring-2 ring-[#00F2FE] border border-[#00F2FE]/50 shadow-sm shadow-[#00F2FE]/30"
-              />
+              {currentUser.avatar ? (
+                <img
+                  src={currentUser.avatar}
+                  alt={currentUser.name}
+                  className="w-7 h-7 rounded-lg object-cover ring-2 ring-[#00F2FE] border border-[#00F2FE]/50 shadow-sm shadow-[#00F2FE]/30"
+                />
+              ) : (
+                <div className="w-7 h-7 rounded-lg bg-[#00F2FE]/15 text-[#00F2FE] border border-[#00F2FE]/50 flex items-center justify-center text-[11px] font-mono-tabular font-bold">
+                  {(currentUser.name || 'U')
+                    .split(' ')
+                    .filter(Boolean)
+                    .slice(0, 2)
+                    .map((p) => p[0].toUpperCase())
+                    .join('')}
+                </div>
+              )}
               <ChevronDown className={`w-3.5 h-3.5 text-[#CBD5E1] transition-transform duration-200 ${profileOpen ? 'rotate-180 text-[#00F2FE]' : 'group-hover:text-white'}`} strokeWidth={1.5} />
             </button>
 

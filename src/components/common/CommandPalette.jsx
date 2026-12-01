@@ -23,10 +23,8 @@ export const CommandPalette = () => {
     setCommandPaletteOpen, 
     tasks, 
     documents, 
-    setRole, 
+    role,
     setActiveStudentView, 
-    setActiveMentorView, 
-    setActiveAdminView,
     setAiDrawerOpen,
     setAiActiveTab,
     setSelectedDocument,
@@ -92,31 +90,6 @@ export const CommandPalette = () => {
           setCreateTaskModalOpen(true);
         }
       },
-      // Role Switchers
-      {
-        id: 'cmd-role-student',
-        title: 'Switch to Student Workspace (Execution Mode)',
-        category: 'RBAC Switch',
-        icon: Kanban,
-        accent: 'slate',
-        action: () => setRole('student')
-      },
-      {
-        id: 'cmd-role-mentor',
-        title: 'Switch to Faculty Advisor / Mentor View',
-        category: 'RBAC Switch',
-        icon: Users,
-        accent: 'slate',
-        action: () => setRole('mentor')
-      },
-      {
-        id: 'cmd-role-admin',
-        title: 'Switch to Department Admin View',
-        category: 'RBAC Switch',
-        icon: ShieldCheck,
-        accent: 'slate',
-        action: () => setRole('admin')
-      },
       // Tasks
       ...tasks.map((t) => ({
         id: `task-${t.id}`,
@@ -125,8 +98,9 @@ export const CommandPalette = () => {
         icon: CheckSquare,
         accent: t.priority === 'P0' ? 'coral' : 'glacier',
         action: () => {
-          setRole('student');
-          setActiveStudentView('kanban');
+          if (role === 'student') {
+            setActiveStudentView('kanban');
+          }
         }
       })),
       // Documents

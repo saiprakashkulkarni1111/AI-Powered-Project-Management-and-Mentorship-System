@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { MilestoneApprovalCenter } from './MilestoneApprovalCenter';
+import { MilestonePlannerWorkspace } from '../student/milestoneAgent/MilestonePlannerWorkspace';
 import { 
   Users, 
   AlertTriangle, 
@@ -131,6 +132,7 @@ export const MentorDashboard = () => {
           {[
             { id: 'teams', label: 'Multi-Team Health Grid', icon: Layers },
             { id: 'approvals', label: 'Milestone Approval Center', icon: Award },
+            { id: 'timeline_agent', label: 'Milestone & Timeline Planner', icon: Clock },
           ].map((tab) => {
             const Icon = tab.icon;
             const isActive = activeMentorView === tab.id;
@@ -179,6 +181,8 @@ export const MentorDashboard = () => {
       {/* Render Selected View */}
       {activeMentorView === 'approvals' ? (
         <MilestoneApprovalCenter />
+      ) : activeMentorView === 'timeline_agent' ? (
+        <MilestonePlannerWorkspace />
       ) : (
         /* Multi-Team Health Grid */
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
