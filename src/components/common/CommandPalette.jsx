@@ -50,13 +50,79 @@ export const CommandPalette = () => {
       // AI Tools
       {
         id: 'cmd-ai-feasibility',
-        title: 'AI: Run Feasibility Analysis & Project Blueprint',
-        category: 'AI Intelligence',
+        title: 'Feasibility Agent: Run Feasibility Analysis',
+        category: 'AI Agents',
         icon: Sparkles,
         accent: 'glacier',
         action: () => {
           setRole('student');
-          setActiveStudentView('blueprint');
+          setActiveStudentView('feasibility');
+        }
+      },
+      {
+        id: 'cmd-ai-scope',
+        title: 'Scope Agent: Open 7-Section Scope Workspace',
+        category: 'AI Agents',
+        icon: Layers,
+        accent: 'glacier',
+        action: () => {
+          setRole('student');
+          setActiveStudentView('scope');
+        }
+      },
+      {
+        id: 'cmd-ai-techstack',
+        title: 'Technology Stack Agent: Manage Selected Tech & Preview',
+        category: 'AI Agents',
+        icon: Cpu,
+        accent: 'amber',
+        action: () => {
+          setRole('student');
+          setActiveStudentView('tech_stack');
+        }
+      },
+      {
+        id: 'cmd-ai-milestones',
+        title: 'Milestone Agent: Open Milestone & Timeline Planner',
+        category: 'AI Agents',
+        icon: Calendar,
+        accent: 'glacier',
+        action: () => {
+          setRole('student');
+          setActiveStudentView('milestones');
+        }
+      },
+      {
+        id: 'cmd-skills',
+        title: 'Skill Assessment: Evaluate Verified Student Skills',
+        category: 'Workspaces',
+        icon: ShieldCheck,
+        accent: 'glacier',
+        action: () => {
+          setRole('student');
+          setActiveStudentView('skills');
+        }
+      },
+      {
+        id: 'cmd-discovery',
+        title: 'Project Discovery: Create or Select Project',
+        category: 'Workspaces',
+        icon: FileText,
+        accent: 'glacier',
+        action: () => {
+          setRole('student');
+          setActiveStudentView('discovery');
+        }
+      },
+      {
+        id: 'cmd-reports',
+        title: 'Project Reports: View & Download PDF Reports',
+        category: 'Workspaces',
+        icon: FileText,
+        accent: 'glacier',
+        action: () => {
+          setRole('student');
+          setActiveStudentView('reports');
         }
       },
       {

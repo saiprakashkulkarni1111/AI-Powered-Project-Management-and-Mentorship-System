@@ -1,14 +1,20 @@
-import os
-import sqlite3
+"""
+Authentication & Student Profile Blueprint.
+Exclusively backed by MongoDB Atlas ('users' collection).
+No runtime fallback to MySQL, PostgreSQL, SQLite, or in-memory stores.
+"""
+
 import logging
+import sys
 from flask import Blueprint, request, jsonify, session
-from config import Config
+from repositories.user_repository import UserRepository, normalize_email
 
 logger = logging.getLogger(__name__)
 
 auth_bp = Blueprint("auth", __name__)
+user_repo = UserRepository()
 
-# Password hashing helper with fallback between bcrypt and werkzeug.security
+# Password hashing helper (bcrypt primary, werkzeug PBKDF2 legacy verification)
 try:
     import bcrypt
 
@@ -16,6 +22,8 @@ try:
         return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
     def verify_password(password: str, hashed: str) -> bool:
+        if not hashed:
+            return False
         if hashed.startswith("$2b$") or hashed.startswith("$2a$"):
             return bcrypt.checkpw(password.encode("utf-8"), hashed.encode("utf-8"))
         from werkzeug.security import check_password_hash
@@ -28,197 +36,86 @@ except ImportError:
         return generate_password_hash(password)
 
     def verify_password(password: str, hashed: str) -> bool:
+        if not hashed:
+            return False
         if (hashed.startswith("$2b$") or hashed.startswith("$2a$")) and "bcrypt" in sys.modules:
             import bcrypt
             return bcrypt.checkpw(password.encode("utf-8"), hashed.encode("utf-8"))
         return check_password_hash(hashed, password)
 
 
-# Database connection with MySQL preference and SQLite local fallback
-def get_sqlite_conn():
-    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    data_dir = os.path.join(base_dir, "data")
-    os.makedirs(data_dir, exist_ok=True)
-    db_path = os.path.join(data_dir, "auth.db")
-    conn = sqlite3.connect(db_path)
-    conn.row_factory = sqlite3.Row
-    with conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS users (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                email TEXT UNIQUE NOT NULL,
-                password_hash TEXT NOT NULL,
-                role TEXT NOT NULL DEFAULT 'student',
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            );
-        """)
-        # Seed test student and mentor if not present
-        cur = conn.cursor()
-        cur.execute("SELECT id FROM users WHERE email = 'student@academic.edu'")
-        if not cur.fetchone():
-            cur.execute(
-                "INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)",
-                ("Student Researcher", "student@academic.edu", hash_password("CapstonePass2026!"), "student")
-            )
-        cur.execute("SELECT id FROM users WHERE email = 'elena.vance@mit.edu'")
-        if not cur.fetchone():
-            cur.execute(
-                "INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)",
-                ("Dr. Elena Vance", "elena.vance@mit.edu", hash_password("CapstonePass2026!"), "mentor")
-            )
-    return conn
+def _format_user_response(user_doc: dict) -> dict:
+    """Formats public user profile payload consistently with string student_id."""
+    uid = str(user_doc.get("student_id") or user_doc.get("id"))
+    return {
+        "id": uid,
+        "student_id": uid,
+        "name": user_doc.get("name", ""),
+        "email": user_doc.get("email", ""),
+        "role": user_doc.get("role", "student"),
+        "skills": user_doc.get("skills") or [],
+        "academic_level": user_doc.get("academic_level", "Undergraduate"),
+        "interests": user_doc.get("interests", ""),
+        "last_selected_project_id": user_doc.get("last_selected_project_id"),
+    }
 
-
-def get_mysql_conn():
-    try:
-        import mysql.connector
-        return mysql.connector.connect(
-            host=Config.DB_HOST,
-            user=Config.DB_USER,
-            password=Config.DB_PASSWORD,
-            database=Config.DB_NAME,
-            connection_timeout=2
-        )
-    except Exception as exc:
-        logger.debug(f"MySQL unavailable, falling back to local SQLite: {exc}")
-        return None
-
-
-def db_find_user_by_email(email: str):
-    email = email.strip().lower()
-    mysql_conn = get_mysql_conn()
-    if mysql_conn:
-        try:
-            cursor = mysql_conn.cursor(dictionary=True)
-            cursor.execute("SELECT id, name, email, password_hash, role FROM users WHERE email = %s", (email,))
-            user = cursor.fetchone()
-            cursor.close()
-            mysql_conn.close()
-            return user
-        except Exception as e:
-            logger.warning(f"MySQL query error: {e}")
-            if mysql_conn.is_connected():
-                mysql_conn.close()
-
-    # SQLite fallback
-    conn = get_sqlite_conn()
-    cursor = conn.cursor()
-    cursor.execute("SELECT id, name, email, password_hash, role FROM users WHERE email = ?", (email,))
-    row = cursor.fetchone()
-    conn.close()
-    if row:
-        return dict(row)
-    return None
-
-
-def db_find_user_by_id(user_id):
-    mysql_conn = get_mysql_conn()
-    if mysql_conn:
-        try:
-            cursor = mysql_conn.cursor(dictionary=True)
-            cursor.execute("SELECT id, name, email, password_hash, role FROM users WHERE id = %s", (user_id,))
-            user = cursor.fetchone()
-            cursor.close()
-            mysql_conn.close()
-            return user
-        except Exception as e:
-            logger.warning(f"MySQL query error: {e}")
-            if mysql_conn.is_connected():
-                mysql_conn.close()
-
-    # SQLite fallback
-    conn = get_sqlite_conn()
-    cursor = conn.cursor()
-    cursor.execute("SELECT id, name, email, password_hash, role FROM users WHERE id = ?", (user_id,))
-    row = cursor.fetchone()
-    conn.close()
-    if row:
-        return dict(row)
-    return None
-
-
-def db_create_user(name: str, email: str, password_hash: str, role: str = "student"):
-    email = email.strip().lower()
-    name = name.strip()
-    mysql_conn = get_mysql_conn()
-    if mysql_conn:
-        try:
-            cursor = mysql_conn.cursor()
-            cursor.execute(
-                "INSERT INTO users (name, email, password_hash, role) VALUES (%s, %s, %s, %s)",
-                (name, email, password_hash, role)
-            )
-            mysql_conn.commit()
-            new_id = cursor.lastrowid
-            cursor.close()
-            mysql_conn.close()
-            return new_id
-        except Exception as e:
-            logger.warning(f"MySQL insert error: {e}")
-            if mysql_conn.is_connected():
-                mysql_conn.close()
-
-    # SQLite fallback
-    conn = get_sqlite_conn()
-    cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)",
-        (name, email, password_hash, role)
-    )
-    conn.commit()
-    new_id = cursor.lastrowid
-    conn.close()
-    return new_id
-
-
-# ============================================================
-# AUTHENTICATION ENDPOINTS
-# ============================================================
 
 @auth_bp.route("/api/v1/auth/register", methods=["POST"])
 @auth_bp.route("/api/auth/register", methods=["POST"])
 def register():
     data = request.get_json(silent=True) or {}
 
-    name = data.get("name", "").strip()
-    email = data.get("email", "").strip().lower()
-    password = data.get("password", "")
+    name = (data.get("name") or "").strip()
+    email = normalize_email(data.get("email") or "")
+    password = data.get("password") or ""
 
     if not name or not email or not password:
         return jsonify({"success": False, "message": "All fields (name, email, password) are required."}), 400
 
-    if "@" not in email or "." not in email:
+    if "@" not in email or "." not in email.split("@")[-1]:
         return jsonify({"success": False, "message": "Please provide a valid email address."}), 400
 
     if len(password) < 8:
         return jsonify({"success": False, "message": "Password must contain at least 8 characters."}), 400
 
-    # Check for duplicate email
-    existing_user = db_find_user_by_email(email)
-    if existing_user:
-        return jsonify({"success": False, "message": "This email is already registered."}), 409
-
     try:
-        pw_hash = hash_password(password)
-        new_id = db_create_user(name=name, email=email, password_hash=pw_hash, role="student")
+        existing_user = user_repo.find_by_email(email)
+        if existing_user:
+            return jsonify({"success": False, "message": "This email is already registered. Please sign in."}), 409
 
-        # Automatically log in the registered student
+        pw_hash = hash_password(password)
+        created = user_repo.create_user(
+            name=name,
+            email=email,
+            password_hash=pw_hash,
+            role="student",
+            academic_level=data.get("academic_level", "Undergraduate"),
+            skills=data.get("skills") or [],
+        )
+
+        # Bind permanent student ID to authenticated server session
         session.clear()
-        session["user_id"] = new_id
+        session.permanent = True
+        session["user_id"] = str(created["id"])
+        session["email"] = created["email"]
+        session["role"] = created["role"]
 
         return jsonify({
             "success": True,
-            "message": "Student account created successfully.",
-            "user": {
-                "id": new_id,
-                "name": name,
-                "email": email,
-                "role": "student"
-            }
+            "message": "Student account created successfully in MongoDB Atlas.",
+            "user": _format_user_response(created)
         }), 201
-    except Exception as e:
-        logger.error(f"Registration failure: {e}")
+
+    except ConnectionError as db_err:
+        logger.error(f"MongoDB Atlas unavailable during registration: {db_err}")
+        return jsonify({
+            "success": False,
+            "message": "Database unavailable: MongoDB Atlas connection failed. Cannot register account."
+        }), 503
+    except ValueError as val_err:
+        return jsonify({"success": False, "message": str(val_err)}), 409
+    except Exception as exc:
+        logger.error(f"Registration error: {exc}", exc_info=True)
         return jsonify({"success": False, "message": "Failed to create account. Please try again."}), 500
 
 
@@ -227,28 +124,37 @@ def register():
 def login():
     data = request.get_json(silent=True) or {}
 
-    email = data.get("email", "").strip().lower()
-    password = data.get("password", "")
+    email = normalize_email(data.get("email") or "")
+    password = data.get("password") or ""
 
     if not email or not password:
         return jsonify({"success": False, "message": "Email and password are required."}), 400
 
-    user = db_find_user_by_email(email)
-    if not user or not verify_password(password, user["password_hash"]):
+    try:
+        user = user_repo.find_by_email(email)
+    except ConnectionError as db_err:
+        logger.error(f"MongoDB Atlas unavailable during login: {db_err}")
+        return jsonify({
+            "success": False,
+            "message": "Database unavailable: MongoDB Atlas connection failed."
+        }), 503
+    except Exception as exc:
+        logger.error(f"Login query failure: {exc}")
+        return jsonify({"success": False, "message": "Authentication service error."}), 500
+
+    if not user or not verify_password(password, user.get("password_hash", "")):
         return jsonify({"success": False, "message": "Invalid email or password."}), 401
 
     session.clear()
-    session["user_id"] = user["id"]
+    session.permanent = True
+    session["user_id"] = str(user["id"])
+    session["email"] = user["email"]
+    session["role"] = user.get("role", "student")
 
     return jsonify({
         "success": True,
         "message": "Login successful.",
-        "user": {
-            "id": user["id"],
-            "name": user["name"],
-            "email": user["email"],
-            "role": user["role"]
-        }
+        "user": _format_user_response(user)
     }), 200
 
 
@@ -260,20 +166,51 @@ def get_current_user():
     if not user_id:
         return jsonify({"authenticated": False, "user": None}), 200
 
-    user = db_find_user_by_id(user_id)
+    try:
+        user = user_repo.find_by_id(str(user_id))
+    except ConnectionError as db_err:
+        logger.error(f"MongoDB Atlas unavailable during /auth/me: {db_err}")
+        return jsonify({
+            "authenticated": False,
+            "user": None,
+            "error": "Database unavailable: MongoDB Atlas connection failed."
+        }), 503
+
     if not user:
         session.clear()
         return jsonify({"authenticated": False, "user": None}), 200
 
     return jsonify({
         "authenticated": True,
-        "user": {
-            "id": user["id"],
-            "name": user["name"],
-            "email": user["email"],
-            "role": user["role"]
-        }
+        "user": _format_user_response(user)
     }), 200
+
+
+@auth_bp.route("/api/v1/auth/profile", methods=["GET", "PUT"])
+@auth_bp.route("/api/auth/profile", methods=["GET", "PUT"])
+def student_profile_endpoint():
+    """Gets or updates the authenticated student's persistent profile (skills, academic_level, interests, last project)."""
+    user_id = session.get("user_id")
+    if not user_id:
+        return jsonify({"success": False, "message": "Authentication required."}), 401
+
+    try:
+        if request.method == "GET":
+            user = user_repo.find_by_id(str(user_id))
+            if not user:
+                return jsonify({"success": False, "message": "User not found."}), 404
+            return jsonify({"success": True, "user": _format_user_response(user)}), 200
+
+        data = request.get_json(silent=True) or {}
+        updated = user_repo.update_profile(str(user_id), data)
+        if not updated:
+            return jsonify({"success": False, "message": "Failed to update student profile."}), 404
+        return jsonify({"success": True, "user": _format_user_response(updated)}), 200
+    except ConnectionError as db_err:
+        return jsonify({"success": False, "message": str(db_err)}), 503
+    except Exception as exc:
+        logger.error(f"Profile update error: {exc}")
+        return jsonify({"success": False, "message": "Failed to update profile."}), 500
 
 
 @auth_bp.route("/api/v1/auth/logout", methods=["POST"])

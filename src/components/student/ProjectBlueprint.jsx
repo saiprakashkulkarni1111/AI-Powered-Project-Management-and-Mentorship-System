@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
+import { api } from '../../services/api';
 import {
   Bot,
   CheckCircle2,
@@ -21,21 +22,50 @@ import {
   ArrowRight,
   Database,
   Clock,
-  Check
+  Check,
+  FolderGit2,
+  ListChecks,
+  Boxes,
+  ShieldCheck,
+  CheckCircle,
+  Zap,
+  Download,
+  Eye,
+  X
 } from 'lucide-react';
 import { Badge } from '../common/Badge';
+import {
+  ACADEMIC_LEVELS,
+  DOMAINS,
+  TEAM_SIZE_OPTIONS,
+  DURATION_OPTIONS,
+  AVAILABILITY_OPTIONS,
+  BUDGET_OPTIONS,
+  RESOURCE_OPTIONS,
+  CONSTRAINT_OPTIONS
+} from '../../data/projectOptions';
 
 const agentStages = [
   'Feasibility Analysis Agent',
   'Scope Definition Agent',
   'Technology Stack Agent',
   'Milestone Planning Agent',
-  'Multi-Agent Synthesis'
+  'Project Roadmap Agent'
+];
+
+const agentPipelineMetadata = [
+  { id: 'feasibility_analysis', name: 'Feasibility Analysis Agent', number: 1, isAvailable: true },
+  { id: 'scope_definition', name: 'Scope Definition Agent', number: 2, isAvailable: true },
+  { id: 'tech_stack_recommendation', name: 'Technology Stack Agent', number: 3, isAvailable: false },
+  { id: 'milestone_timeline_planning', name: 'Milestone Planning Agent', number: 4, isAvailable: true },
+  { id: 'roadmap_generation', name: 'Project Roadmap Agent', number: 5, isAvailable: false }
 ];
 
 export const ProjectBlueprint = () => {
   const {
     project,
+    studentProjects = [],
+    switchProject,
     studentProfile,
     saveStudentProfile,
     projectBlueprint,
@@ -43,27 +73,60 @@ export const ProjectBlueprint = () => {
     generateProjectBlueprint,
     feasibilityHistory,
     loadFeasibilityHistory,
+    activeWorkflow,
+    scopeHistory,
+    loadScopeHistory,
+    scopeInteractions,
+    checkScopeQuery,
+    submitWorkflowClarifications,
+    confirmWorkflow,
+    retryWorkflow,
+    resumeWorkflow,
     mentorMessages,
     sendMentorMessage,
     generatedReports,
-    generateProjectReport
+    generateProjectReport,
+    setActiveStudentView
   } = useApp();
 
   // Primary Input States
   const [projectTitle, setProjectTitle] = useState(projectBlueprint?.projectTitle || project?.title || '');
-  const [idea, setIdea] = useState(projectBlueprint?.idea || '');
-  const [domain, setDomain] = useState('Cybersecurity / AI');
+  const [idea, setIdea] = useState(projectBlueprint?.idea || project?.description || '');
+  const [domain, setDomain] = useState(project?.domain || 'Cybersecurity & Information Assurance');
+  const [customDomain, setCustomDomain] = useState('');
   const [skillsText, setSkillsText] = useState((studentProfile?.skills || []).join(', '));
-  const [academicLevel, setAcademicLevel] = useState(studentProfile?.academicLevel || 'Senior undergraduate');
+  const [academicLevel, setAcademicLevel] = useState(studentProfile?.academicLevel || 'Undergraduate');
+  const [customAcademicLevel, setCustomAcademicLevel] = useState('');
+
+  // Scope & Clarification States
+  const [clarificationInputs, setClarificationInputs] = useState({});
+  const [selectedScopeReport, setSelectedScopeReport] = useState(null);
+  const [showScopeHistory, setShowScopeHistory] = useState(false);
+  const [scopeQuestion, setScopeQuestion] = useState('');
+  const [scopeChecking, setScopeChecking] = useState(false);
+  const [scopeCheckError, setScopeCheckError] = useState('');
+
+  // Report Generation & Full Report Viewer Modal
+  const [reportGeneratingType, setReportGeneratingType] = useState(null);
+  const [pdfDownloadingKey, setPdfDownloadingKey] = useState(null);
+  const [viewingReportModal, setViewingReportModal] = useState(null);
 
   // Advanced / Optional Parameters
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [teamSize, setTeamSize] = useState(project?.team?.length || 1);
   const [durationWeeks, setDurationWeeks] = useState(12);
   const [availableHours, setAvailableHours] = useState(15);
+  const [budget, setBudget] = useState('Zero Budget / Free Tier Only');
   const [preferredTech, setPreferredTech] = useState('');
-  const [availableResources, setAvailableResources] = useState('');
-  const [constraints, setConstraints] = useState('');
+  const [selectedResources, setSelectedResources] = useState([
+    'Free Cloud Tiers (AWS/GCP/Vercel)',
+    'Open-Source Datasets (Kaggle/HuggingFace)'
+  ]);
+  const [customResource, setCustomResource] = useState('');
+  const [selectedConstraints, setSelectedConstraints] = useState([
+    'Strict Semester Deadlines'
+  ]);
+  const [customConstraint, setCustomConstraint] = useState('');
 
   // UI States
   const [activeStage, setActiveStage] = useState(null);
@@ -71,6 +134,30 @@ export const ProjectBlueprint = () => {
   const [latestAnalysisFailed, setLatestAnalysisFailed] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [selectedHistoryReport, setSelectedHistoryReport] = useState(null);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+  // Live Timer during analysis
+  useEffect(() => {
+    let timer;
+    if (blueprintGenerating) {
+      setElapsedSeconds(0);
+      timer = setInterval(() => {
+        setElapsedSeconds((prev) => prev + 1);
+      }, 1000);
+    } else {
+      setElapsedSeconds(0);
+    }
+    return () => {
+      if (timer) clearInterval(timer);
+    };
+  }, [blueprintGenerating]);
+
+  const getPhaseDescription = (seconds) => {
+    if (seconds < 6) return 'Connecting to Gemini 3.1 Flash-Lite & validating inputs...';
+    if (seconds < 16) return 'Synthesizing technical viability, constraints & skill gaps...';
+    if (seconds < 30) return 'Evaluating academic timeline, budget & resource dependencies...';
+    return 'Finalizing structured verdict and recording to MongoDB Atlas...';
+  };
 
   // Context-Aware Re-analysis & Clarification States
   const [clarificationAnswers, setClarificationAnswers] = useState({});
@@ -78,21 +165,20 @@ export const ProjectBlueprint = () => {
   const [previousReportId, setPreviousReportId] = useState(null);
   const [statementAdopted, setStatementAdopted] = useState(false);
 
-  // Sync inputs if blueprint updates
+  // Sync inputs strictly when active project or blueprint changes
   useEffect(() => {
-    if (projectBlueprint) {
-      if (projectBlueprint.projectTitle) setProjectTitle(projectBlueprint.projectTitle);
-      if (projectBlueprint.idea) setIdea(projectBlueprint.idea);
-      if (projectBlueprint.reportId) setPreviousReportId(projectBlueprint.reportId);
-    }
-  }, [projectBlueprint]);
+    setProjectTitle(projectBlueprint?.projectTitle || project?.title || '');
+    setIdea(projectBlueprint?.idea || project?.description || '');
+    setPreviousReportId(projectBlueprint?.reportId || null);
+    setSelectedHistoryReport(null);
+    setSelectedScopeReport(null);
+  }, [project?.id, projectBlueprint?.reportId]);
 
-  // Load history on mount
   useEffect(() => {
-    if (loadFeasibilityHistory && project?.id) {
-      loadFeasibilityHistory(project.id);
+    if (studentProfile?.skills) {
+      setSkillsText(studentProfile.skills.join(', '));
     }
-  }, [project?.id]);
+  }, [studentProfile?.skills]);
 
   const handleAdoptRecommendedStatement = (refinedText) => {
     if (!refinedText) return;
@@ -127,9 +213,22 @@ export const ProjectBlueprint = () => {
       .map((s) => s.trim())
       .filter(Boolean);
 
+    const effectiveDomain = (domain === 'Other' && customDomain.trim()) ? customDomain.trim() : domain.trim();
+    const effectiveAcademicLevel = (academicLevel === 'Other' && customAcademicLevel.trim()) ? customAcademicLevel.trim() : academicLevel;
+
+    const allResources = [
+      ...selectedResources.filter((r) => r !== 'Other'),
+      ...(customResource.trim() ? customResource.split(',').map((s) => s.trim()).filter(Boolean) : [])
+    ];
+
+    const allConstraints = [
+      ...selectedConstraints.filter((c) => c !== 'Other'),
+      ...(customConstraint.trim() ? customConstraint.split(',').map((s) => s.trim()).filter(Boolean) : [])
+    ];
+
     const updatedProfile = {
       ...studentProfile,
-      academicLevel,
+      academicLevel: effectiveAcademicLevel,
       skills: parsedSkills
     };
     saveStudentProfile(updatedProfile);
@@ -138,13 +237,15 @@ export const ProjectBlueprint = () => {
 
     const extraOptions = {
       projectTitle: projectTitle.trim(),
-      domain: domain.trim(),
+      domain: effectiveDomain,
+      academicLevel: effectiveAcademicLevel,
+      budget,
       teamSize: Number(teamSize) || 1,
       durationWeeks: Number(durationWeeks) || 12,
       availableHoursPerWeek: Number(availableHours) || 15,
       preferredTechnologies: preferredTech.split(',').map((s) => s.trim()).filter(Boolean),
-      availableResources: availableResources.split(',').map((s) => s.trim()).filter(Boolean),
-      constraints: constraints.split(',').map((s) => s.trim()).filter(Boolean),
+      availableResources: allResources,
+      constraints: allConstraints,
       previousReportId: previousReportId || activeReport?.reportId || projectBlueprint?.reportId || null,
       isReanalysis: isReanalysis || Boolean(activeReport?.reportId || projectBlueprint?.reportId),
       clarificationAnswers: clarificationAnswers,
@@ -181,19 +282,55 @@ export const ProjectBlueprint = () => {
     }
   };
 
-  const handleReport = async (type) => {
+  const handleGenerateDocReport = async (type) => {
+    setError('');
+    setReportGeneratingType(type);
+    try {
+      const doc = await generateProjectReport(type);
+      if (doc) {
+        setViewingReportModal({
+          kind: type,
+          title: doc.title,
+          version: doc.version,
+          createdAt: doc.created_at,
+          reportId: doc.report_id,
+          sections: doc.sections,
+          metrics: doc.metrics
+        });
+      }
+    } catch (reportError) {
+      setError(reportError.message || `Failed to generate ${type} report.`);
+    } finally {
+      setReportGeneratingType(null);
+    }
+  };
+
+  const handleDownloadPdf = async (reportType, reportId, fallbackFilename) => {
+    if (!reportId) return;
+    const key = `${reportType}_${reportId}`;
+    setPdfDownloadingKey(key);
     setError('');
     try {
-      const report = await generateProjectReport(type);
-      const blob = new Blob([report.content], { type: 'text/plain;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = report.name;
-      anchor.click();
-      URL.revokeObjectURL(url);
-    } catch (reportError) {
-      setError(reportError.message);
+      await api.downloadReportPdf(reportType, reportId, fallbackFilename);
+    } catch (err) {
+      setError(err.message || 'Failed to download PDF report.');
+    } finally {
+      setPdfDownloadingKey(null);
+    }
+  };
+
+  const handleScopeCheckSubmit = async (e) => {
+    e.preventDefault();
+    if (!scopeQuestion.trim()) return;
+    setScopeCheckError('');
+    setScopeChecking(true);
+    try {
+      await checkScopeQuery(scopeQuestion.trim(), 'chat');
+      setScopeQuestion('');
+    } catch (err) {
+      setScopeCheckError(err.message || 'Scope classification request failed.');
+    } finally {
+      setScopeChecking(false);
     }
   };
 
@@ -351,6 +488,40 @@ export const ProjectBlueprint = () => {
           </div>
         )}
 
+        {/* Project Switcher Bar */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-xl bg-white/[0.02] border border-white/[0.06]">
+          <div className="flex items-center gap-2">
+            <FolderGit2 className="w-4 h-4 text-[#38BDF8]" />
+            <span className="text-xs font-medium text-[#CBD5E1]">Active Project:</span>
+            <select
+              value={project?.id || ''}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val === '__new__') {
+                  setProjectTitle('');
+                  setIdea('');
+                  setIsReanalysis(false);
+                  setPreviousReportId(null);
+                  setSelectedHistoryReport(null);
+                } else {
+                  switchProject(val);
+                }
+              }}
+              className="text-xs px-2.5 py-1.5 rounded-lg bg-[#0B0D12] text-white border border-white/[0.12] focus:outline-none focus:border-[#38BDF8]"
+            >
+              {studentProjects.map((p) => (
+                <option key={p.project_id} value={p.project_id}>
+                  {p.project_title} ({p.project_id})
+                </option>
+              ))}
+              <option value="__new__">+ Create New Capstone Project</option>
+            </select>
+          </div>
+          <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
+            <span>MongoDB Atlas Projects: <strong className="text-white">{studentProjects.length}</strong></span>
+          </div>
+        </div>
+
         {/* Input Form */}
         <form onSubmit={handleGenerate} className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -365,21 +536,64 @@ export const ProjectBlueprint = () => {
               />
             </label>
             <label className="space-y-1.5">
-              <span className="text-xs font-medium text-[#94A3B8]">Domain / Specialization</span>
-              <input
-                value={domain}
-                onChange={(e) => setDomain(e.target.value)}
-                placeholder="e.g. Cybersecurity, Healthcare AI, Distributed Systems"
-                className="w-full text-xs px-3 py-2 rounded-lg glass-input text-white"
-              />
+              <span className="text-xs font-medium text-[#94A3B8]">Domain / Specialization *</span>
+              <select
+                value={DOMAINS.includes(domain) ? domain : 'Other'}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setDomain(val);
+                  if (val !== 'Other') setCustomDomain('');
+                }}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-[#0B0D12] text-white border border-white/[0.12] focus:outline-none focus:border-[#38BDF8]"
+              >
+                {DOMAINS.map((d) => (
+                  <option key={d} value={d} className="bg-[#0B0D12] text-white">
+                    {d}
+                  </option>
+                ))}
+              </select>
+              {(domain === 'Other' || (!DOMAINS.includes(domain) && domain)) && (
+                <input
+                  type="text"
+                  value={customDomain || (DOMAINS.includes(domain) ? '' : domain)}
+                  onChange={(e) => {
+                    setCustomDomain(e.target.value);
+                    setDomain(e.target.value);
+                  }}
+                  placeholder="Specify custom project domain..."
+                  className="w-full text-xs px-3 py-1.5 rounded-lg glass-input text-white mt-1 border-[#38BDF8]/40"
+                />
+              )}
             </label>
             <label className="space-y-1.5">
-              <span className="text-xs font-medium text-[#94A3B8]">Academic Level</span>
-              <input
-                value={academicLevel}
-                onChange={(e) => setAcademicLevel(e.target.value)}
-                className="w-full text-xs px-3 py-2 rounded-lg glass-input text-white"
-              />
+              <span className="text-xs font-medium text-[#94A3B8]">Academic Level *</span>
+              <select
+                value={ACADEMIC_LEVELS.includes(academicLevel) ? academicLevel : 'Other'}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setAcademicLevel(val);
+                  if (val !== 'Other') setCustomAcademicLevel('');
+                }}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-[#0B0D12] text-white border border-white/[0.12] focus:outline-none focus:border-[#38BDF8]"
+              >
+                {ACADEMIC_LEVELS.map((lvl) => (
+                  <option key={lvl} value={lvl} className="bg-[#0B0D12] text-white">
+                    {lvl}
+                  </option>
+                ))}
+              </select>
+              {(academicLevel === 'Other' || (!ACADEMIC_LEVELS.includes(academicLevel) && academicLevel)) && (
+                <input
+                  type="text"
+                  value={customAcademicLevel || (ACADEMIC_LEVELS.includes(academicLevel) ? '' : academicLevel)}
+                  onChange={(e) => {
+                    setCustomAcademicLevel(e.target.value);
+                    setAcademicLevel(e.target.value);
+                  }}
+                  placeholder="Specify custom academic level..."
+                  className="w-full text-xs px-3 py-1.5 rounded-lg glass-input text-white mt-1 border-[#38BDF8]/40"
+                />
+              )}
             </label>
           </div>
 
@@ -426,72 +640,162 @@ export const ProjectBlueprint = () => {
           </button>
 
           {showAdvanced && (
-            <div className="p-4 rounded-xl bg-white/[0.02] border border-white/[0.06] space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="p-4 rounded-xl bg-white/[0.02] border border-white/[0.06] space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <label className="space-y-1">
-                  <span className="text-[11px] text-[#94A3B8]">Team Size (Members)</span>
-                  <input
-                    type="number"
-                    min="1"
-                    max="10"
+                  <span className="text-[11px] text-[#94A3B8]">Team Size</span>
+                  <select
                     value={teamSize}
-                    onChange={(e) => setTeamSize(e.target.value)}
-                    className="w-full text-xs px-3 py-1.5 rounded-lg glass-input"
-                  />
+                    onChange={(e) => setTeamSize(Number(e.target.value))}
+                    className="w-full text-xs px-3 py-1.5 rounded-lg bg-[#0B0D12] text-white border border-white/[0.12] focus:outline-none focus:border-[#38BDF8]"
+                  >
+                    {TEAM_SIZE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
                 </label>
                 <label className="space-y-1">
-                  <span className="text-[11px] text-[#94A3B8]">Duration (Weeks)</span>
-                  <input
-                    type="number"
-                    min="1"
-                    max="52"
+                  <span className="text-[11px] text-[#94A3B8]">Duration</span>
+                  <select
                     value={durationWeeks}
-                    onChange={(e) => setDurationWeeks(e.target.value)}
-                    className="w-full text-xs px-3 py-1.5 rounded-lg glass-input"
-                  />
+                    onChange={(e) => setDurationWeeks(Number(e.target.value))}
+                    className="w-full text-xs px-3 py-1.5 rounded-lg bg-[#0B0D12] text-white border border-white/[0.12] focus:outline-none focus:border-[#38BDF8]"
+                  >
+                    {DURATION_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
                 </label>
                 <label className="space-y-1">
-                  <span className="text-[11px] text-[#94A3B8]">Available Hours / Week</span>
-                  <input
-                    type="number"
-                    min="1"
-                    max="80"
+                  <span className="text-[11px] text-[#94A3B8]">Availability</span>
+                  <select
                     value={availableHours}
-                    onChange={(e) => setAvailableHours(e.target.value)}
-                    className="w-full text-xs px-3 py-1.5 rounded-lg glass-input"
+                    onChange={(e) => setAvailableHours(Number(e.target.value))}
+                    className="w-full text-xs px-3 py-1.5 rounded-lg bg-[#0B0D12] text-white border border-white/[0.12] focus:outline-none focus:border-[#38BDF8]"
+                  >
+                    {AVAILABILITY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[11px] text-[#94A3B8]">Budget</span>
+                  <select
+                    value={budget}
+                    onChange={(e) => setBudget(e.target.value)}
+                    className="w-full text-xs px-3 py-1.5 rounded-lg bg-[#0B0D12] text-white border border-white/[0.12] focus:outline-none focus:border-[#38BDF8]"
+                  >
+                    {BUDGET_OPTIONS.map((b) => (
+                      <option key={b} value={b}>{b}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="space-y-1">
+                <label className="space-y-1">
+                  <span className="text-[11px] text-[#94A3B8]">Preferred Tech Stack (Optional)</span>
+                  <input
+                    value={preferredTech}
+                    onChange={(e) => setPreferredTech(e.target.value)}
+                    placeholder="e.g. PyTorch, FastAPI, MongoDB, React"
+                    className="w-full text-xs px-3 py-1.5 rounded-lg glass-input text-white"
                   />
                 </label>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <label className="space-y-1">
-                  <span className="text-[11px] text-[#94A3B8]">Preferred Tech (Optional)</span>
+              {/* Multi-select Available Resources */}
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-medium text-[#94A3B8]">Available Resources / Infrastructure:</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {RESOURCE_OPTIONS.map((res) => {
+                    const isSelected = selectedResources.includes(res);
+                    return (
+                      <button
+                        key={res}
+                        type="button"
+                        onClick={() => {
+                          if (isSelected) {
+                            setSelectedResources(selectedResources.filter((r) => r !== res));
+                          } else {
+                            setSelectedResources([...selectedResources, res]);
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all border ${
+                          isSelected
+                            ? 'bg-[#38BDF8]/20 border-[#38BDF8] text-[#38BDF8]'
+                            : 'bg-white/[0.02] border-white/[0.08] text-[#94A3B8] hover:text-white'
+                        }`}
+                      >
+                        {isSelected ? '✓ ' : '+ '}{res}
+                      </button>
+                    );
+                  })}
+                </div>
+                {selectedResources.includes('Other') && (
                   <input
-                    value={preferredTech}
-                    onChange={(e) => setPreferredTech(e.target.value)}
-                    placeholder="e.g. PyTorch, FastAPI"
-                    className="w-full text-xs px-3 py-1.5 rounded-lg glass-input"
+                    type="text"
+                    value={customResource}
+                    onChange={(e) => setCustomResource(e.target.value)}
+                    placeholder="Specify custom resources (e.g. Raspberry Pi 4, Custom Sensor Kit)..."
+                    className="w-full text-xs px-3 py-1.5 rounded-lg glass-input text-white mt-1 border-[#38BDF8]/40"
                   />
-                </label>
-                <label className="space-y-1">
-                  <span className="text-[11px] text-[#94A3B8]">Available Datasets / APIs</span>
-                  <input
-                    value={availableResources}
-                    onChange={(e) => setAvailableResources(e.target.value)}
-                    placeholder="e.g. Kaggle Phishing Dataset"
-                    className="w-full text-xs px-3 py-1.5 rounded-lg glass-input"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="text-[11px] text-[#94A3B8]">Constraints / Limitations</span>
-                  <input
-                    value={constraints}
-                    onChange={(e) => setConstraints(e.target.value)}
-                    placeholder="e.g. No paid GPU instances"
-                    className="w-full text-xs px-3 py-1.5 rounded-lg glass-input"
-                  />
-                </label>
+                )}
               </div>
+
+              {/* Multi-select Constraints */}
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-medium text-[#94A3B8]">Identified Constraints / Limitations:</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {CONSTRAINT_OPTIONS.map((con) => {
+                    const isSelected = selectedConstraints.includes(con);
+                    return (
+                      <button
+                        key={con}
+                        type="button"
+                        onClick={() => {
+                          if (isSelected) {
+                            setSelectedConstraints(selectedConstraints.filter((c) => c !== con));
+                          } else {
+                            setSelectedConstraints([...selectedConstraints, con]);
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all border ${
+                          isSelected
+                            ? 'bg-[#F43F5E]/20 border-[#F43F5E] text-[#FDA4AF]'
+                            : 'bg-white/[0.02] border-white/[0.08] text-[#94A3B8] hover:text-white'
+                        }`}
+                      >
+                        {isSelected ? '✓ ' : '+ '}{con}
+                      </button>
+                    );
+                  })}
+                </div>
+                {selectedConstraints.includes('Other') && (
+                  <input
+                    type="text"
+                    value={customConstraint}
+                    onChange={(e) => setCustomConstraint(e.target.value)}
+                    placeholder="Specify custom constraints (e.g. No external internet access in exam hall)..."
+                    className="w-full text-xs px-3 py-1.5 rounded-lg glass-input text-white mt-1 border-[#F43F5E]/40"
+                  />
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Live Elapsed Progress Indicator */}
+          {blueprintGenerating && (
+            <div className="p-3.5 rounded-xl bg-[#F59E0B]/10 border border-[#F59E0B]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-pulse">
+              <div className="flex items-center gap-2.5">
+                <Clock className="w-4 h-4 text-[#F59E0B] animate-spin" />
+                <span className="text-xs font-semibold text-white">
+                  {getPhaseDescription(elapsedSeconds)}
+                </span>
+              </div>
+              <span className="text-xs font-mono-tabular font-bold text-[#F59E0B] px-2.5 py-1 rounded bg-[#0B0D12] border border-[#F59E0B]/30 self-start sm:self-auto">
+                Elapsed: {elapsedSeconds}s
+              </span>
             </div>
           )}
 
@@ -532,40 +836,264 @@ export const ProjectBlueprint = () => {
         </form>
 
         {/* Live Multi-Agent Pipeline Status */}
-        {(blueprintGenerating || activeReport) && (
-          <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 pt-2">
-            {agentStages.map((stage, index) => {
-              const isCurrent = index === 0 && blueprintGenerating;
-              const isComplete = index === 0 && !blueprintGenerating && Boolean(activeReport);
-              const isPending = index > 0;
-              return (
-                <div
-                  key={stage}
-                  className={`p-2.5 rounded-lg border text-[10px] transition-all ${
-                    isCurrent
-                      ? 'bg-[#F59E0B]/10 border-[#F59E0B]/40 text-[#F59E0B] shadow-sm'
-                      : isComplete
-                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
-                      : 'bg-white/[0.02] border-white/[0.06] text-[#94A3B8]'
-                  }`}
+        {(blueprintGenerating || activeReport || activeWorkflow) && (
+          <div className="space-y-3 pt-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-white flex items-center gap-2">
+                <Layers className="w-4 h-4 text-[#38BDF8]" />
+                Multi-Agent Pipeline Progression
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-[#94A3B8]">Workflow Status:</span>
+                <Badge
+                  variant={
+                    activeWorkflow?.workflow_status === 'completed'
+                      ? 'emerald'
+                      : activeWorkflow?.workflow_status === 'running' || blueprintGenerating
+                      ? 'amber'
+                      : activeWorkflow?.workflow_status === 'awaiting_clarification' || activeWorkflow?.workflow_status === 'awaiting_confirmation'
+                      ? 'sky'
+                      : activeWorkflow?.workflow_status === 'failed' || activeWorkflow?.workflow_status === 'paused_not_feasible'
+                      ? 'rose'
+                      : 'slate'
+                  }
+                  size="xs"
                 >
-                  <div className="flex items-center gap-1.5 mb-1">
-                    {isComplete ? (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                    ) : isCurrent ? (
-                      <span className="w-2 h-2 rounded-full bg-[#F59E0B] animate-ping" />
-                    ) : (
-                      <Clock className="w-3 h-3 text-white/30" />
-                    )}
-                    <span className="font-mono-tabular font-semibold">Stage {index + 1}</span>
-                    {isPending && (
-                      <span className="text-[9px] px-1 py-0.2 rounded bg-white/[0.05] text-[#94A3B8]">Pending</span>
-                    )}
+                  {blueprintGenerating
+                    ? 'Processing Pipeline...'
+                    : activeWorkflow?.workflow_status
+                    ? activeWorkflow.workflow_status.replace(/_/g, ' ').toUpperCase()
+                    : activeReport
+                    ? 'STAGE 1 COMPLETED'
+                    : 'IDLE'}
+                </Badge>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+              {agentPipelineMetadata.map((agentMeta, index) => {
+                const isStage1Complete = Boolean(activeReport) || activeWorkflow?.completed_stages?.includes('feasibility_analysis');
+                const isStage2Complete = Boolean(projectBlueprint?.scope) || activeWorkflow?.completed_stages?.includes('scope_definition');
+                const isStageRunning = blueprintGenerating && (
+                  (index === 0 && !isStage1Complete) ||
+                  (index === 1 && isStage1Complete && !isStage2Complete)
+                );
+                const isStageFailed = activeWorkflow?.failed_stages?.includes(agentMeta.id);
+
+                let isComplete = false;
+                if (index === 0) isComplete = isStage1Complete;
+                if (index === 1) isComplete = isStage2Complete;
+
+                return (
+                  <div
+                    key={agentMeta.id}
+                    className={`p-2.5 rounded-lg border text-[10px] transition-all ${
+                      isStageRunning
+                        ? 'bg-[#F59E0B]/10 border-[#F59E0B]/40 text-[#F59E0B] shadow-sm'
+                        : isComplete
+                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                        : isStageFailed
+                        ? 'bg-[#F43F5E]/10 border-[#F43F5E]/30 text-[#F43F5E]'
+                        : !agentMeta.isAvailable
+                        ? 'bg-white/[0.01] border-white/[0.04] text-[#64748B]'
+                        : 'bg-white/[0.02] border-white/[0.06] text-[#94A3B8]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <div className="flex items-center gap-1.5">
+                        {isComplete ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                        ) : isStageRunning ? (
+                          <span className="w-2 h-2 rounded-full bg-[#F59E0B] animate-ping" />
+                        ) : isStageFailed ? (
+                          <ShieldAlert className="w-3.5 h-3.5 text-[#F43F5E]" />
+                        ) : (
+                          <Clock className="w-3 h-3 text-white/30" />
+                        )}
+                        <span className="font-mono-tabular font-semibold">Stage {agentMeta.number}</span>
+                      </div>
+                      {!agentMeta.isAvailable ? (
+                        <span className="text-[8px] px-1 py-0.5 rounded bg-white/[0.05] text-[#94A3B8]">Planned</span>
+                      ) : isComplete ? (
+                        <span className="text-[8px] px-1 py-0.5 rounded bg-emerald-500/20 text-emerald-300">Done</span>
+                      ) : isStageRunning ? (
+                        <span className="text-[8px] px-1 py-0.5 rounded bg-amber-500/20 text-amber-300">Active</span>
+                      ) : null}
+                    </div>
+                    <span className="font-medium block truncate text-[11px]">{agentMeta.name}</span>
+                    <span className="text-[9px] text-[#64748B] block mt-0.5">
+                      {agentMeta.isAvailable ? 'Live Integrated' : 'Awaiting Teammate'}
+                    </span>
                   </div>
-                  <span className="font-medium block truncate">{stage}</span>
+                );
+              })}
+            </div>
+
+            {/* Interactive Action Card: Feasibility Clarification Required */}
+            {(activeWorkflow?.pending_student_action === 'clarification_required' ||
+              (activeReport?.verdict === 'too_vague' && activeReport?.clarifyingQuestions?.length > 0 && !projectBlueprint?.scope)) && (
+              <div className="p-4 rounded-xl bg-sky-500/10 border border-sky-500/30 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-sky-400 font-semibold text-xs">
+                    <HelpCircle className="w-4 h-4 shrink-0" />
+                    <span>Feasibility Clarification Questions Required</span>
+                  </div>
+                  <Badge variant="sky" size="xs">Awaiting Student Input</Badge>
                 </div>
-              );
-            })}
+                <p className="text-xs text-[#CBD5E1] leading-relaxed">
+                  The Feasibility Analysis Agent needs clarification to complete its evaluation. Answer the questions below to resume the pipeline:
+                </p>
+                <div className="space-y-2.5">
+                  {(activeReport?.clarifyingQuestions || activeWorkflow?.clarification_questions || []).map((q, qIdx) => (
+                    <div key={qIdx} className="space-y-1">
+                      <label className="text-[11px] text-white font-medium block">
+                        {qIdx + 1}. {q}
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Provide your specific response..."
+                        value={clarificationInputs[q] || ''}
+                        onChange={(e) => setClarificationInputs((prev) => ({ ...prev, [q]: e.target.value }))}
+                        className="w-full text-xs px-3 py-2 rounded-lg bg-black/40 border border-white/10 text-white placeholder-white/30 focus:border-sky-400 focus:outline-none"
+                      />
+                    </div>
+                  ))}
+                </div>
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={blueprintGenerating}
+                    onClick={async () => {
+                      if (activeWorkflow?.workflow_id && submitWorkflowClarifications) {
+                        await submitWorkflowClarifications(activeWorkflow.workflow_id, clarificationInputs);
+                      } else {
+                        setClarificationAnswers(clarificationInputs);
+                        setIsReanalysis(true);
+                        handleGenerate();
+                      }
+                    }}
+                    className="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-black font-semibold text-xs transition-colors flex items-center gap-1.5 shadow"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Submit Answers & Resume Pipeline</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Interactive Action Card: Feasible With Changes Confirmation */}
+            {(activeWorkflow?.pending_student_action === 'confirmation_required' ||
+              (activeReport?.verdict === 'feasible_with_changes' && !projectBlueprint?.scope)) && (
+              <div className="p-4 rounded-xl bg-purple-500/10 border border-purple-500/30 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-purple-300 font-semibold text-xs">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>Scope Modifications Recommended Before Proceeding</span>
+                  </div>
+                  <Badge variant="purple" size="xs">Student Confirmation Required</Badge>
+                </div>
+                <p className="text-xs text-[#CBD5E1] leading-relaxed">
+                  The Feasibility Agent evaluated your project as <strong>Feasible with Changes</strong>. You can accept the recommendations to trigger the Scope Definition Agent directly, or revise your problem statement:
+                </p>
+                {activeReport?.suggestedChanges?.length > 0 && (
+                  <div className="p-2.5 rounded-lg bg-black/30 border border-white/[0.05] space-y-1">
+                    <span className="text-[10px] text-purple-300 font-bold uppercase tracking-wider block">Recommended Adjustments:</span>
+                    {activeReport.suggestedChanges.map((change, cIdx) => (
+                      <p key={cIdx} className="text-[11px] text-[#94A3B8]">• {change}</p>
+                    ))}
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={blueprintGenerating}
+                    onClick={async () => {
+                      if (activeWorkflow?.workflow_id && confirmWorkflow) {
+                        await confirmWorkflow(activeWorkflow.workflow_id, 'approve');
+                      } else if (projectBlueprint?.reportId) {
+                        // Direct scope trigger fallback
+                        try {
+                          setBlueprintGenerating(true);
+                          const sRes = await api.generateScope({
+                            student_id: studentProfile?.id ? String(studentProfile.id) : "student_unknown",
+                            project_id: project?.id || "proj_active",
+                            feasibility_report_id: projectBlueprint.reportId,
+                            project_title: projectTitle,
+                            original_problem_statement: idea,
+                            approved_problem_statement: activeReport?.refinedProblemStatement || idea,
+                            academic_level: academicLevel,
+                            project_domain: domain,
+                            student_skills: studentProfile?.skills || [],
+                            feasibility_score: activeReport?.score,
+                            feasibility_verdict: activeReport?.verdict,
+                            feasibility_recommendations: activeReport?.suggestedChanges || [],
+                            duration_weeks: Number(durationWeeks) || 12,
+                            team_size: Number(teamSize) || 1
+                          });
+                          if (sRes?.success && sRes.report) {
+                            setProjectBlueprint((prev) => ({
+                              ...prev,
+                              scope: {
+                                scopeReportId: sRes.scope_report_id,
+                                scopeVersion: sRes.scope_version || 1,
+                                overview: sRes.report.project_overview,
+                                objectives: sRes.report.project_objectives,
+                                requiredConcepts: sRes.report.required_concepts,
+                                coreModules: sRes.report.core_modules,
+                                functionalRequirements: sRes.report.functional_requirements,
+                                nonFunctionalRequirements: sRes.report.non_functional_requirements,
+                                inScope: sRes.report.in_scope_features,
+                                outOfScope: sRes.report.out_of_scope_features
+                              }
+                            }));
+                          }
+                        } finally {
+                          setBlueprintGenerating(false);
+                        }
+                      }
+                    }}
+                    className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-xs transition-colors flex items-center gap-1.5 shadow"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Accept Recommendations & Run Scope Agent</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleAdoptRecommendedStatement(activeReport?.refinedProblemStatement)}
+                    className="px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white font-medium text-xs border border-white/10 transition-colors"
+                  >
+                    Adopt Refined Statement & Re-analyze
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Interactive Action Card: Workflow Retry / Resume */}
+            {(activeWorkflow?.workflow_status === 'failed' || activeWorkflow?.workflow_status === 'paused_not_feasible') && (
+              <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-between text-xs gap-3">
+                <div className="flex items-center gap-2 text-rose-300">
+                  <ShieldAlert className="w-4 h-4 shrink-0 text-rose-400" />
+                  <span>
+                    {activeWorkflow.error_details || (activeReport?.verdict === 'not_feasible' ? 'Project identified as Not Feasible. Critical blockers must be mitigated.' : 'Pipeline paused or failed.')}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={blueprintGenerating}
+                  onClick={() => {
+                    if (activeWorkflow?.workflow_id && retryWorkflow) {
+                      retryWorkflow(activeWorkflow.workflow_id);
+                    } else {
+                      handleGenerate();
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white font-semibold text-xs shrink-0 transition-colors shadow"
+                >
+                  Retry Stage
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -656,18 +1184,31 @@ export const ProjectBlueprint = () => {
                 </h4>
               </div>
 
-              {/* Overall Score Meter */}
-              <div className="flex items-center gap-4 bg-white/[0.03] px-4 py-2.5 rounded-xl border border-white/[0.06]">
-                <div className="text-right">
-                  <span className="text-[10px] font-mono-tabular text-[#94A3B8] block">Overall Weighted Score</span>
-                  <span className="text-xs text-[#CBD5E1]">Rubric (0 – 10 Scale)</span>
+              {/* Overall Score Meter & Actions */}
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-4 bg-white/[0.03] px-4 py-2.5 rounded-xl border border-white/[0.06]">
+                  <div className="text-right">
+                    <span className="text-[10px] font-mono-tabular text-[#94A3B8] block">Overall Weighted Score</span>
+                    <span className="text-xs text-[#CBD5E1]">Rubric (0 – 10 Scale)</span>
+                  </div>
+                  <div className="flex items-baseline gap-1">
+                    <span className={`text-3xl font-extrabold font-mono-tabular ${getScoreColor(activeReport.score)}`}>
+                      {activeReport.score !== null && activeReport.score !== undefined ? activeReport.score : 'N/A'}
+                    </span>
+                    <span className="text-xs text-[#94A3B8] font-mono-tabular">/ 10</span>
+                  </div>
                 </div>
-                <div className="flex items-baseline gap-1">
-                  <span className={`text-3xl font-extrabold font-mono-tabular ${getScoreColor(activeReport.score)}`}>
-                    {activeReport.score !== null && activeReport.score !== undefined ? activeReport.score : 'N/A'}
-                  </span>
-                  <span className="text-xs text-[#94A3B8] font-mono-tabular">/ 10</span>
-                </div>
+                {activeReport.reportId && (
+                  <button
+                    type="button"
+                    disabled={pdfDownloadingKey === `feasibility_${activeReport.reportId}`}
+                    onClick={() => handleDownloadPdf('feasibility', activeReport.reportId, `${projectTitle || 'Project'}_Feasibility.pdf`)}
+                    className="px-3 py-2 rounded-xl bg-[#00F2FE]/15 hover:bg-[#00F2FE]/25 text-[#00F2FE] border border-[#00F2FE]/30 text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{pdfDownloadingKey === `feasibility_${activeReport.reportId}` ? 'PDF...' : 'Download PDF'}</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1038,156 +1579,80 @@ export const ProjectBlueprint = () => {
             </div>
           </div>
 
-          {/* Section 2: Downstream Multi-Agent Plan (Scope, Technology, Weekly Plan) */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {/* Scope Boundaries - Stage 2 */}
-            <section className="glass-panel rounded-2xl p-5 space-y-3 border-white/[0.08]">
-              <div className="flex items-center justify-between">
-                <h4 className="text-sm font-semibold text-[#F1F5F9] flex items-center gap-2">
-                  <Target className="w-4 h-4 text-[#38BDF8]" /> Project Scope & Objectives (Stage 2)
-                </h4>
-                {projectBlueprint.scope?.inScope?.length > 0 ? (
-                  <Badge variant="emerald" size="xs">Generated</Badge>
-                ) : (
-                  <Badge variant="amber" size="xs">Pending Teammate Agent</Badge>
-                )}
-              </div>
-
-              {projectBlueprint.scope?.inScope?.length > 0 ? (
-                <>
-                  <p className="text-xs text-[#CBD5E1] leading-relaxed">
-                    {projectBlueprint.scope.objective || activeReport.refinedProblemStatement}
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-1">
-                    <div>
-                      <span className="text-emerald-400 font-semibold block mb-1">In-Scope Deliverables</span>
-                      {projectBlueprint.scope.inScope.map((item, idx) => (
-                        <p key={idx} className="text-[#94A3B8] mb-1">• {item}</p>
-                      ))}
-                    </div>
-                    <div>
-                      <span className="text-[#F43F5E] font-semibold block mb-1">Guardrails / Out-of-Scope</span>
-                      {(projectBlueprint.scope.outOfScope || []).map((item, idx) => (
-                        <p key={idx} className="text-[#94A3B8] mb-1">• {item}</p>
-                      ))}
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <div className="p-3.5 rounded-xl bg-white/[0.02] border border-white/[0.06] space-y-2 text-xs">
-                  <p className="text-[#94A3B8] leading-relaxed">
-                    Assigned to teammate's <strong className="text-white">Scope Definition Agent</strong>. 
-                    The Feasibility Agent has prepared the refined objective contract payload:
-                  </p>
-                  <div className="p-2.5 rounded-lg bg-black/40 border border-white/[0.05] text-[#CBD5E1] text-[11px] font-mono-tabular">
-                    <span className="text-[#38BDF8] font-bold block mb-0.5">Refined Problem Statement (Downstream Hand-off):</span>
-                    "{activeReport.refinedProblemStatement || projectBlueprint?.idea}"
-                  </div>
-                  <div className="flex items-center justify-between text-[11px] text-[#94A3B8] pt-1">
-                    <span>Hand-off Contract: <strong className="text-white">DownstreamScopeContext</strong></span>
-                    <span className="text-emerald-400 font-mono-tabular">Payload Synthesized</span>
-                  </div>
-                </div>
-              )}
-            </section>
-
-            {/* Recommended Tech Stack - Stage 3 */}
-            <section className="glass-panel rounded-2xl p-5 space-y-3 border-white/[0.08]">
-              <div className="flex items-center justify-between">
-                <h4 className="text-sm font-semibold text-[#F1F5F9] flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-[#F59E0B]" /> Recommended Technology Stack (Stage 3)
-                </h4>
-                {projectBlueprint.technologyStack?.length > 0 ? (
-                  <Badge variant="emerald" size="xs">Generated</Badge>
-                ) : (
-                  <Badge variant="amber" size="xs">Pending Teammate Agent</Badge>
-                )}
-              </div>
-
-              {projectBlueprint.technologyStack?.length > 0 ? (
-                <div className="space-y-2">
-                  {projectBlueprint.technologyStack.map((item, idx) => (
-                    <div key={idx} className="p-2.5 rounded-lg bg-white/[0.03] border border-white/[0.05]">
-                      <span className="text-[10px] text-[#F59E0B] font-mono-tabular font-semibold uppercase">{item.category}</span>
-                      <p className="text-xs text-[#F1F5F9] font-semibold">{item.recommendation}</p>
-                      <p className="text-[11px] text-[#94A3B8] mt-0.5">{item.reasoning}</p>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="p-3.5 rounded-xl bg-white/[0.02] border border-white/[0.06] space-y-2 text-xs">
-                  <p className="text-[#94A3B8] leading-relaxed">
-                    Assigned to teammate's <strong className="text-white">Technology Stack Recommendation Agent</strong>.
-                    Feasibility analysis has compiled the student technical baseline:
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                    <div className="p-2 rounded bg-black/40 border border-white/[0.05]">
-                      <span className="text-[#94A3B8] block mb-0.5 font-semibold">Student Verified Skills:</span>
-                      <span className="text-white font-mono-tabular">{(studentProfile?.skills || []).join(', ') || 'General CS'}</span>
-                    </div>
-                    <div className="p-2 rounded bg-black/40 border border-white/[0.05]">
-                      <span className="text-[#EC4899] block mb-0.5 font-semibold">Feasibility Skill Gaps ({activeReport.skillGaps?.length || 0}):</span>
-                      <span className="text-white font-mono-tabular">{activeReport.skillGaps?.slice(0, 2).join(', ') || 'None identified'}</span>
-                    </div>
-                  </div>
-                  <p className="text-[11px] text-[#94A3B8]">
-                    Downstream agent will evaluate these skill gaps and recommend optimal stack architectures with reasoning.
-                  </p>
-                </div>
-              )}
-            </section>
-          </div>
-
-          {/* Section 3: Week-wise Milestones - Stage 4 */}
+          {/* Section 2 & 3: Dedicated Downstream Agent Workspaces */}
           <section className="glass-panel rounded-2xl p-5 space-y-4 border-white/[0.08]">
-            <div className="flex items-center justify-between">
-              <h4 className="text-sm font-semibold text-[#F1F5F9] flex items-center gap-2">
-                <Layers className="w-4 h-4 text-[#38BDF8]" /> Week-wise Milestone & Sprint Plan (Stage 4)
-              </h4>
-              {projectBlueprint.weeklyPlan?.length > 0 ? (
-                <Badge variant="emerald" size="xs">Generated</Badge>
-              ) : (
-                <Badge variant="amber" size="xs">Pending Teammate Agent</Badge>
-              )}
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div>
+                <h4 className="text-sm font-semibold text-[#F1F5F9] flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-[#00F2FE]" /> Downstream Multi-Agent Workspaces
+                </h4>
+                <p className="text-xs text-[#94A3B8]">
+                  Each downstream agent operates inside its own dedicated navigable workspace without mixing outputs.
+                </p>
+              </div>
+              <Badge variant="cyan" size="xs">Context Hand-off Active</Badge>
             </div>
 
-            {projectBlueprint.weeklyPlan?.length > 0 ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                {projectBlueprint.weeklyPlan.map((week, idx) => (
-                  <div key={idx} className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.06] space-y-1">
-                    <span className="text-[10px] text-[#38BDF8] font-mono-tabular font-bold">
-                      WEEK {week.week || idx + 1}
-                    </span>
-                    <p className="text-xs text-[#F1F5F9] font-semibold">{week.title}</p>
-                    <p className="text-[11px] text-[#94A3B8] leading-relaxed">{week.outcome}</p>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 text-xs">
+              <div className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.07] flex flex-col justify-between gap-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-white">Scope Definition Agent</span>
+                    <Badge variant={projectBlueprint?.scope ? 'emerald' : 'amber'} size="xs">
+                      {projectBlueprint?.scope ? ('v' + (projectBlueprint.scope.scopeVersion || 1)) : 'Ready'}
+                    </Badge>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <div className="p-4 rounded-xl bg-white/[0.02] border border-white/[0.06] space-y-3 text-xs">
-                <p className="text-[#94A3B8] leading-relaxed">
-                  Assigned to teammate's <strong className="text-white">Milestone & Timeline Planning Agent</strong>.
-                  Sprint distribution parameters established by the Feasibility Agent:
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
-                  <div className="p-2.5 rounded-lg bg-black/40 border border-white/[0.05]">
-                    <span className="text-[#94A3B8] block">Project Duration</span>
-                    <span className="text-white font-bold font-mono-tabular text-sm">{durationWeeks || 12} Weeks</span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-black/40 border border-white/[0.05]">
-                    <span className="text-[#94A3B8] block">Weekly Development Time</span>
-                    <span className="text-white font-bold font-mono-tabular text-sm">{availableHours || 15} Hours / Wk</span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-black/40 border border-white/[0.05]">
-                    <span className="text-[#94A3B8] block">Team Capacity</span>
-                    <span className="text-white font-bold font-mono-tabular text-sm">{teamSize || 1} Member(s)</span>
-                  </div>
+                  <p className="text-[11px] text-[#94A3B8]">
+                    7-section workspace: Overview, In-Scope, Out-of-Scope, Questions Classifier, Scope Assistant, Persisted History &amp; Report PDF.
+                  </p>
                 </div>
-                <p className="text-[11px] text-[#94A3B8]">
-                  When integrated, the milestone agent will decompose this {durationWeeks || 12}-week timeline into weekly deliverable sprints.
-                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveStudentView && setActiveStudentView('scope')}
+                  className="w-full py-2 rounded-lg bg-[#14B8A6]/15 hover:bg-[#14B8A6]/25 border border-[#14B8A6]/35 text-[#5EEAD4] font-semibold"
+                >
+                  Open Scope Workspace
+                </button>
               </div>
-            )}
+
+              <div className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.07] flex flex-col justify-between gap-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-white">Technology Stack Agent</span>
+                    <Badge variant="amber" size="xs">Frontend Preview</Badge>
+                  </div>
+                  <p className="text-[11px] text-[#94A3B8]">
+                    Manage verified student-selected technologies persisted to MongoDB Atlas alongside teammate frontend preview cards.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveStudentView && setActiveStudentView('tech_stack')}
+                  className="w-full py-2 rounded-lg bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 border border-[#F59E0B]/35 text-[#FBBF24] font-semibold"
+                >
+                  Open Tech Stack Workspace
+                </button>
+              </div>
+
+              <div className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.07] flex flex-col justify-between gap-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-white">Milestone &amp; Timeline Agent</span>
+                    <Badge variant="emerald" size="xs">Active</Badge>
+                  </div>
+                  <p className="text-[11px] text-[#94A3B8]">
+                    AI week-wise planner, milestone deliverables, deadline risk adaptation, team workload &amp; weekly PDF reports ({durationWeeks || 12} wks).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveStudentView && setActiveStudentView('milestones')}
+                  className="w-full py-2 rounded-lg bg-[#00F2FE]/15 hover:bg-[#00F2FE]/25 border border-[#00F2FE]/35 text-[#00F2FE] font-semibold"
+                >
+                  Open Milestone Planner
+                </button>
+              </div>
+            </div>
           </section>
 
           {/* Section 4: AI Conversational Mentor & On-Demand Artifacts */}
@@ -1235,33 +1700,285 @@ export const ProjectBlueprint = () => {
               </form>
             </section>
 
-            {/* On-demand Artifacts */}
-            <section className="glass-panel rounded-2xl p-5 space-y-3 border-white/[0.08]">
-              <h4 className="text-sm font-semibold text-[#F1F5F9] flex items-center gap-2">
-                <FileText className="w-4 h-4 text-emerald-400" /> Academic Documentation Artifacts
-              </h4>
-              <p className="text-xs text-[#94A3B8]">
-                Export IEEE/Capstone standard deliverable documentation generated from this feasibility analysis.
-              </p>
-              <div className="flex flex-wrap gap-2 pt-1">
-                {['synopsis', 'methodology', 'progress'].map((type) => (
-                  <button
-                    key={type}
-                    onClick={() => handleReport(type)}
-                    className="px-3.5 py-1.5 rounded-lg bg-white/[0.05] border border-white/[0.08] text-xs text-[#F1F5F9] hover:border-[#38BDF8]/40 hover:bg-white/[0.08] transition-all"
-                  >
-                    Generate {type.toUpperCase()}
-                  </button>
-                ))}
+            {/* Complete 5-Report Blueprint Documentation & PDF Center */}
+            <section className="glass-panel rounded-2xl p-5 space-y-4 border-white/[0.08]">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h4 className="text-sm font-semibold text-[#F1F5F9] flex items-center gap-2">
+                    <FileText className="w-4 h-4 text-emerald-400" /> Complete Project Reports &amp; PDF Exports
+                  </h4>
+                  <p className="text-xs text-[#94A3B8]">
+                    View complete saved reports in-app or download formatted ReportLab PDFs directly from MongoDB Atlas.
+                  </p>
+                </div>
               </div>
-              {generatedReports.length > 0 && (
-                <p className="text-[11px] text-emerald-400 font-mono-tabular">
-                  ✓ {generatedReports.length} report artifact(s) downloaded.
-                </p>
-              )}
+
+              <div className="space-y-2.5">
+                {/* 1. Feasibility Report Row */}
+                <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div>
+                    <span className="font-semibold text-white block">Feasibility Analysis Report</span>
+                    <span className="text-[10px] text-[#94A3B8] font-mono-tabular">
+                      {activeReport ? `v${activeReport.reportVersion || 1} • Verdict: ${activeReport.verdict} (${activeReport.score ?? 'N/A'}/10)` : 'Not generated yet'}
+                    </span>
+                  </div>
+                  {activeReport?.reportId && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setViewingReportModal({
+                            kind: 'feasibility',
+                            title: `Feasibility Analysis Report — ${projectTitle}`,
+                            version: activeReport.reportVersion || 1,
+                            createdAt: activeReport.createdAt,
+                            reportId: activeReport.reportId,
+                            sections: {
+                              refined_problem_statement: activeReport.refinedProblemStatement,
+                              category_scores: activeReport.categoryScores,
+                              category_explanations: activeReport.categoryExplanations,
+                              strengths: activeReport.strengths,
+                              concerns: activeReport.concerns,
+                              suggested_changes: activeReport.suggestedChanges,
+                              skill_gaps: activeReport.skillGaps,
+                              learning_requirements: activeReport.learningRequirements,
+                              critical_blockers: activeReport.criticalBlockers
+                            }
+                          })
+                        }
+                        className="px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-white border border-white/[0.1] flex items-center gap-1"
+                      >
+                        <Eye className="w-3.5 h-3.5" /> View Report
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadPdf('feasibility', activeReport.reportId, `${projectTitle}_Feasibility.pdf`)}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#00F2FE]/15 hover:bg-[#00F2FE]/25 text-[#00F2FE] border border-[#00F2FE]/30 font-semibold flex items-center gap-1"
+                      >
+                        <Download className="w-3.5 h-3.5" /> PDF
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. Scope Definition Report Row */}
+                {(() => {
+                  const sRep = selectedScopeReport || projectBlueprint?.scope;
+                  return (
+                    <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div>
+                        <span className="font-semibold text-white block">Scope Definition Report</span>
+                        <span className="text-[10px] text-[#94A3B8] font-mono-tabular">
+                          {sRep?.scopeReportId ? `v${sRep.scopeVersion || 1} • ${sRep.scopeClassificationStatus || 'WITHIN_SCOPE'}` : 'Awaiting Stage 2 completion'}
+                        </span>
+                      </div>
+                      {sRep?.scopeReportId && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setViewingReportModal({
+                                kind: 'scope',
+                                title: `Scope Definition Report — ${projectTitle}`,
+                                version: sRep.scopeVersion || 1,
+                                createdAt: sRep.createdAt,
+                                reportId: sRep.scopeReportId,
+                                sections: {
+                                  project_overview: sRep.overview,
+                                  domain_classification: sRep.domainClassification,
+                                  scope_classification_status: sRep.scopeClassificationStatus,
+                                  classification_reasoning: sRep.classificationReasoning,
+                                  project_objectives: sRep.objectives,
+                                  required_concepts: sRep.requiredConcepts,
+                                  in_scope_features: sRep.inScope,
+                                  out_of_scope_features: sRep.outOfScope,
+                                  functional_requirements: sRep.functionalRequirements,
+                                  non_functional_requirements: sRep.nonFunctionalRequirements,
+                                  expected_deliverables: sRep.deliverables,
+                                  success_criteria: sRep.successCriteria
+                                }
+                              })
+                            }
+                            className="px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-white border border-white/[0.1] flex items-center gap-1"
+                          >
+                            <Eye className="w-3.5 h-3.5" /> View Report
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadPdf('scope', sRep.scopeReportId, `${projectTitle}_Scope.pdf`)}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#00F2FE]/15 hover:bg-[#00F2FE]/25 text-[#00F2FE] border border-[#00F2FE]/30 font-semibold flex items-center gap-1"
+                          >
+                            <Download className="w-3.5 h-3.5" /> PDF
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* 3, 4, 5: Synopsis, Methodology, Progress Reports */}
+                {[
+                  { type: 'synopsis', label: 'Project Synopsis' },
+                  { type: 'methodology', label: 'Project Methodology' },
+                  { type: 'progress', label: 'Project Progress Report' }
+                ].map(({ type, label }) => {
+                  const latestGen = generatedReports.find((r) => r.report_type === type);
+                  const isGenRunning = reportGeneratingType === type;
+                  return (
+                    <div key={type} className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div>
+                        <span className="font-semibold text-white block">{label}</span>
+                        <span className="text-[10px] text-[#94A3B8] font-mono-tabular">
+                          {latestGen
+                            ? `v${latestGen.version} • Saved ${new Date(latestGen.created_at).toLocaleString()}`
+                            : 'Not generated yet'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isGenRunning}
+                          onClick={() => handleGenerateDocReport(type)}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 font-semibold disabled:opacity-50"
+                        >
+                          {isGenRunning ? 'Generating...' : latestGen ? `Regenerate` : `Generate ${type.charAt(0).toUpperCase() + type.slice(1)}`}
+                        </button>
+                        {latestGen && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setViewingReportModal({
+                                  kind: type,
+                                  title: latestGen.title,
+                                  version: latestGen.version,
+                                  createdAt: latestGen.created_at,
+                                  reportId: latestGen.report_id,
+                                  sections: latestGen.sections,
+                                  metrics: latestGen.metrics
+                                })
+                              }
+                              className="px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-white border border-white/[0.1] flex items-center gap-1"
+                            >
+                              <Eye className="w-3.5 h-3.5" /> View
+                            </button>
+                            <button
+                              type="button"
+                              disabled={pdfDownloadingKey === `${type}_${latestGen.report_id}`}
+                              onClick={() => handleDownloadPdf(type, latestGen.report_id, `${projectTitle}_${type}_v${latestGen.version}.pdf`)}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#00F2FE]/15 hover:bg-[#00F2FE]/25 text-[#00F2FE] border border-[#00F2FE]/30 font-semibold flex items-center gap-1"
+                            >
+                              <Download className="w-3.5 h-3.5" /> PDF
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </section>
           </div>
         </>
+      )}
+
+      {/* Full In-App Complete Report Viewer Modal */}
+      {viewingReportModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0B0D12]/85 backdrop-blur-md">
+          <div className="relative w-full max-w-4xl max-h-[88vh] rounded-2xl glass-modal border border-white/[0.14] shadow-2xl flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-white/[0.08] bg-white/[0.02]">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Badge variant="glacier" size="xs">{String(viewingReportModal.kind || '').toUpperCase()}</Badge>
+                  <span className="text-[11px] font-mono-tabular text-[#94A3B8]">
+                    v{viewingReportModal.version || 1} • {viewingReportModal.createdAt ? new Date(viewingReportModal.createdAt).toLocaleString() : ''}
+                  </span>
+                </div>
+                <h3 className="text-base font-bold text-white mt-1">{viewingReportModal.title}</h3>
+              </div>
+              <div className="flex items-center gap-2">
+                {viewingReportModal.reportId && (
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadPdf(viewingReportModal.kind, viewingReportModal.reportId)}
+                    className="px-3 py-1.5 rounded-lg bg-[#00F2FE] text-[#06070B] text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Download PDF
+                  </button>
+                )}
+                <button
+                  onClick={() => setViewingReportModal(null)}
+                  className="p-1.5 rounded-lg text-[#94A3B8] hover:text-white hover:bg-white/[0.06]"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-6 space-y-5 overflow-y-auto text-xs">
+              {viewingReportModal.metrics && viewingReportModal.kind === 'progress' && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.08]">
+                    <span className="text-[10px] text-[#94A3B8] block">Actual Progress</span>
+                    <span className="text-lg font-bold text-emerald-400 font-mono-tabular">
+                      {viewingReportModal.metrics.actual_progress_percentage}%
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.08]">
+                    <span className="text-[10px] text-[#94A3B8] block">Tasks Done / Total</span>
+                    <span className="text-lg font-bold text-white font-mono-tabular">
+                      {viewingReportModal.metrics.completed_tasks_count} / {viewingReportModal.metrics.total_tasks}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.08]">
+                    <span className="text-[10px] text-[#94A3B8] block">In Progress</span>
+                    <span className="text-lg font-bold text-[#38BDF8] font-mono-tabular">
+                      {viewingReportModal.metrics.in_progress_tasks_count}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.08]">
+                    <span className="text-[10px] text-[#94A3B8] block">Milestones Done</span>
+                    <span className="text-lg font-bold text-[#14B8A6] font-mono-tabular">
+                      {viewingReportModal.metrics.completed_milestones_count}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {Object.entries(viewingReportModal.sections || {}).map(([key, val]) => (
+                <div key={key} className="p-4 rounded-xl bg-white/[0.02] border border-white/[0.06] space-y-1.5">
+                  <h4 className="text-xs font-bold text-[#38BDF8] uppercase tracking-wider font-mono-tabular">
+                    {key.replace(/_/g, ' ')}
+                  </h4>
+                  {Array.isArray(val) ? (
+                    val.length > 0 ? (
+                      <ul className="space-y-1 text-[#E2E8F0] list-disc list-inside">
+                        {val.map((item, i) => (
+                          <li key={i} className="leading-relaxed">
+                            {typeof item === 'object' ? JSON.stringify(item) : String(item)}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-[#64748B]">None recorded.</p>
+                    )
+                  ) : typeof val === 'object' && val !== null ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {Object.entries(val).map(([subK, subV]) => (
+                        <div key={subK} className="p-2 rounded bg-black/30 border border-white/[0.04]">
+                          <span className="text-[10px] text-[#94A3B8] uppercase block">{subK.replace(/_/g, ' ')}</span>
+                          <span className="text-[#F1F5F9]">{String(subV)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[#E2E8F0] leading-relaxed whitespace-pre-line">{String(val || 'Not specified.')}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

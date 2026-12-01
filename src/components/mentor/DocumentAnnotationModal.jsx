@@ -102,6 +102,19 @@ export const DocumentAnnotationModal = () => {
 
             <div className="flex items-center gap-2">
               <button
+                onClick={async () => {
+                  try {
+                    const { api } = await import('../../services/api');
+                    await api.downloadDocumentFile(selectedDocument.id, selectedDocument.name || 'document');
+                  } catch (e) {
+                    alert(e.message || 'Download failed.');
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg bg-[#00F2FE]/15 hover:bg-[#00F2FE]/25 text-[#00F2FE] border border-[#00F2FE]/30 text-xs font-semibold transition-colors"
+              >
+                Download File
+              </button>
+              <button
                 onClick={() => setSelectedDocument(null)}
                 className="p-1.5 rounded-lg text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-white/[0.06] transition-colors"
               >

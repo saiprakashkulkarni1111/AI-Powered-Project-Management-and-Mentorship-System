@@ -1,79 +1,158 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import {
-  initialProject,
-  initialTasks,
-  initialMilestones,
-  initialDocuments,
   facultyTeams,
-  rbacMatrixData,
-  initialAuditLogs,
-  initialNotifications,
-  aiRecommendations
+  rbacMatrixData
 } from '../data/mockData';
-import { api } from '../services/api';
+import { api, mapScopeDocument } from '../services/api';
 
 const AppContext = createContext();
 
+function formatUserObject(user) {
+  const uid = String(user.student_id || user.id);
+  const roleVal = user.role || 'student';
+  return {
+    id: uid,
+    student_id: uid,
+    name: user.name,
+    email: user.email,
+    role: roleVal,
+    skills: user.skills || [],
+    academicLevel: user.academic_level || 'Undergraduate',
+    interests: user.interests || '',
+    lastSelectedProjectId: user.last_selected_project_id || null,
+    badge: roleVal === 'admin' ? 'System Admin' : roleVal === 'mentor' ? 'Faculty Advisor' : 'Student Researcher',
+    title: roleVal === 'student' ? 'Student Researcher' : 'Faculty Member',
+    avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80"
+  };
+}
+
+function formatProjectObject(p, userObj) {
+  if (!p) return null;
+  const pid = p.project_id || p.id;
+  const selTech = p.selected_technologies || p.preferred_technologies || p.technology_stack || [];
+  return {
+    id: pid,
+    project_id: pid,
+    code: p.code || `CAPSTONE-${new Date(p.created_at || Date.now()).getFullYear()}-${String(pid).slice(-6).toUpperCase()}`,
+    title: p.project_title || p.title || 'Academic Capstone Project',
+    description: p.problem_statement || p.description || '',
+    domain: p.domain || 'Computer Science & Engineering',
+    department: p.department || p.domain || 'Computer Science & Engineering',
+    academicLevel: p.academic_level || 'Undergraduate',
+    academicYear: `${new Date().getFullYear()} - ${new Date().getFullYear() + 1}`,
+    durationWeeks: p.duration_weeks || p.total_weeks || 12,
+    teamSize: p.team_size || 1,
+    studentSkills: p.student_skills || [],
+    selectedTechnologies: selTech,
+    preferredTechnologies: p.preferred_technologies || selTech,
+    availableResources: p.available_resources || [],
+    constraints: p.constraints || [],
+    objectives: p.objectives || [],
+    expectedOutcome: p.expected_outcome || '',
+    createdAt: p.created_at || null,
+    updatedAt: p.updated_at || null,
+    progress: typeof p.progress === 'number' ? p.progress : 0,
+    isNewProject: false,
+    team: userObj
+      ? [{ id: userObj.id, name: userObj.name, email: userObj.email, role: "Student Researcher" }]
+      : []
+  };
+}
+
+function mapFeasibilityDoc(doc, projDoc = null) {
+  if (!doc) return null;
+  const feas = doc.feasibility_report || {};
+  return {
+    idea: doc.original_input?.problem_statement || projDoc?.problem_statement || doc.project_title || '',
+    projectTitle: doc.project_title || projDoc?.project_title || 'Untitled Project',
+    projectId: doc.project_id,
+    reportId: doc.report_id,
+    reportVersion: doc.report_version || 1,
+    isReanalysis: Boolean(doc.is_reanalysis),
+    generatedAt: doc.created_at,
+    isRestoredFromDb: true,
+    metadata: {
+      execution_mode: doc.execution_mode || 'live',
+      gemini_model: doc.gemini_model_name,
+      created_at: doc.created_at,
+      report_version: doc.report_version || 1
+    },
+    feasibility: {
+      score: doc.feasibility_score,
+      verdict: doc.verdict,
+      reportVersion: doc.report_version || 1,
+      previousReportId: doc.previous_report_id || null,
+      isReanalysis: Boolean(doc.is_reanalysis),
+      resolvedConcerns: feas.resolved_concerns || [],
+      remainingConcerns: feas.remaining_concerns || [],
+      newConcerns: feas.new_concerns || [],
+      categoryScores: feas.category_scores || {},
+      categoryExplanations: feas.category_explanations || {},
+      reasoning: feas.category_explanations?.technical_feasibility || "Restored from MongoDB Atlas",
+      refinedProblemStatement: feas.refined_problem_statement || doc.original_input?.problem_statement || '',
+      strengths: feas.strengths || [],
+      concerns: feas.concerns || [],
+      suggestedChanges: feas.suggested_changes || [],
+      clarifyingQuestions: feas.clarifying_questions || [],
+      skillGaps: feas.skill_gaps || [],
+      learningRequirements: feas.learning_requirements || [],
+      criticalBlockers: feas.critical_blockers || [],
+      missingInformation: feas.missing_information || [],
+      assumptions: feas.assumptions || [],
+      schemaVersion: feas.schema_version || "1.0",
+      downstreamScopeContext: doc.downstream_scope_context || null
+    }
+  };
+}
+
 export const AppProvider = ({ children }) => {
-  // Authenticated User State (Loaded from Flask Session)
   const [authUser, setAuthUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [role, setRole] = useState('student');
 
-  // Simulated fallback personas for demo / faculty review
-  const fallbackPersonas = {
-    student: {
-      name: "Student Researcher",
-      email: "student@university.edu",
-      title: "Student Capstone Lead",
-      badge: "Student Researcher",
-      avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80"
-    },
-    mentor: {
-      name: "Dr. Elena Vance",
-      email: "elena.vance@mit.edu",
-      title: "Associate Professor & Capstone Director",
-      badge: "Faculty Advisor",
-      avatar: "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80"
-    },
-    admin: {
-      name: "Marcus Thorne",
-      email: "marcus.thorne@admin.edu",
-      title: "Academic Systems Administrator",
-      badge: "System Admin",
-      avatar: "https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=150&auto=format&fit=crop&q=80"
-    }
+  const users = {
+    student: authUser || { name: 'Student Researcher', email: '', badge: 'Student Researcher' },
+    mentor: { name: "Dr. Elena Vance", email: "elena.vance@mit.edu", badge: "Faculty Advisor" },
+    admin: { name: "Marcus Thorne", email: "marcus.thorne@admin.edu", badge: "System Admin" }
   };
 
-  const users = fallbackPersonas;
+  const currentUser = authUser;
 
-  // Derive currentUser dynamically: uses authenticated user if logged in, otherwise fallback persona
-  const currentUser = authUser || fallbackPersonas[role];
-
-  // Core Data States (Empty by default for new real student accounts)
+  // Persistent Student Workspace States (Strictly MongoDB Atlas backed)
   const [project, setProject] = useState(null);
+  const [studentProjects, setStudentProjects] = useState([]);
   const [tasks, setTasks] = useState([]);
+  const [taskActivityLogs, setTaskActivityLogs] = useState([]);
   const [milestones, setMilestones] = useState([]);
   const [documents, setDocuments] = useState([]);
+  const [dashboardSummary, setDashboardSummary] = useState(null);
+
+  // Admin / Faculty oversight states
   const [teams, setTeams] = useState(facultyTeams);
   const [rbacMatrix, setRbacMatrix] = useState(rbacMatrixData);
   const [auditLogs, setAuditLogs] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [recommendations, setRecommendations] = useState([]);
+
   const [studentProfile, setStudentProfile] = useState({
+    id: '',
     name: '',
     email: '',
-    academicLevel: 'Senior undergraduate',
+    academicLevel: 'Undergraduate',
     skills: [],
     interests: ''
   });
+
   const [projectBlueprint, setProjectBlueprint] = useState(null);
   const [blueprintGenerating, setBlueprintGenerating] = useState(false);
+  const [activeWorkflow, setActiveWorkflow] = useState(null);
+  const [feasibilityHistory, setFeasibilityHistory] = useState([]);
+  const [scopeHistory, setScopeHistory] = useState([]);
+  const [scopeInteractions, setScopeInteractions] = useState({ chat_messages: [], audit_logs: [], agent_scope: null });
   const [mentorMessages, setMentorMessages] = useState([]);
   const [generatedReports, setGeneratedReports] = useState([]);
-  const [feasibilityHistory, setFeasibilityHistory] = useState([]);
 
-  // UI Interactive States
+  // UI States
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [showLoginPage, setShowLoginPage] = useState(true);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
@@ -82,26 +161,233 @@ export const AppProvider = ({ children }) => {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [selectedDocument, setSelectedDocument] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeStudentView, setActiveStudentView] = useState('blueprint'); // Start at blueprint for new projects
+  const [activeStudentView, setActiveStudentView] = useState('dashboard');
   const [activeMentorView, setActiveMentorView] = useState('teams');
   const [activeAdminView, setActiveAdminView] = useState('matrix');
 
-  // Check authenticated session from backend on initial mount
+  const clearWorkspaceData = useCallback(() => {
+    setProject(null);
+    setStudentProjects([]);
+    setProjectBlueprint(null);
+    setActiveWorkflow(null);
+    setFeasibilityHistory([]);
+    setScopeHistory([]);
+    setScopeInteractions({ chat_messages: [], audit_logs: [], agent_scope: null });
+    setTasks([]);
+    setTaskActivityLogs([]);
+    setMilestones([]);
+    setDocuments([]);
+    setGeneratedReports([]);
+    setMentorMessages([]);
+    setDashboardSummary(null);
+    setSelectedDocument(null);
+  }, []);
+
+  /**
+   * Loads ALL persisted records from MongoDB Atlas for a given projectId:
+   * feasibility report + history, scope report + history + teammate interactions,
+   * workflow state, documents, tasks, milestones, generated reports, mentor chat, summary.
+   */
+  const loadFullProjectWorkspace = useCallback(async (targetProjectId, userObj = null, projList = null) => {
+    if (!targetProjectId) {
+      setProjectBlueprint(null);
+      setActiveWorkflow(null);
+      setFeasibilityHistory([]);
+      setScopeHistory([]);
+      setScopeInteractions({ chat_messages: [], audit_logs: [], agent_scope: null });
+      setTasks([]);
+      setTaskActivityLogs([]);
+      setMilestones([]);
+      setDocuments([]);
+      setGeneratedReports([]);
+      setMentorMessages([]);
+      setDashboardSummary(null);
+      return;
+    }
+
+    const activeList = projList || studentProjects;
+    const projDoc = activeList.find((p) => (p.project_id || p.id) === targetProjectId) || null;
+
+    const [
+      feasLatestRes,
+      feasHistRes,
+      scopeLatestRes,
+      scopeHistRes,
+      scopeIntRes,
+      wfLatestRes,
+      docsRes,
+      tasksRes,
+      actRes,
+      msRes,
+      genRepsRes,
+      mentorRes,
+      dashRes
+    ] = await Promise.allSettled([
+      api.getProjectFeasibility(targetProjectId),
+      api.getProjectFeasibilityHistory(targetProjectId, 15),
+      api.getProjectLatestScope(targetProjectId),
+      api.getProjectScopeHistory(targetProjectId),
+      api.getProjectScopeInteractions(targetProjectId),
+      api.getProjectLatestWorkflow(targetProjectId),
+      api.getDocuments(targetProjectId),
+      api.getTasks(targetProjectId),
+      api.getProjectTaskActivity(targetProjectId),
+      api.getProjectMilestones(targetProjectId),
+      api.getProjectGeneratedReports(targetProjectId),
+      api.getMentorHistory(targetProjectId),
+      api.getDashboardSummary(targetProjectId)
+    ]);
+
+    const feasDoc = feasLatestRes.status === 'fulfilled' && feasLatestRes.value?.success ? feasLatestRes.value.data : null;
+    const scopeDoc = scopeLatestRes.status === 'fulfilled' && scopeLatestRes.value?.success ? scopeLatestRes.value.report : null;
+    const wfDoc = wfLatestRes.status === 'fulfilled' && wfLatestRes.value?.success ? wfLatestRes.value.workflow : null;
+
+    setActiveWorkflow(wfDoc);
+    setFeasibilityHistory(feasHistRes.status === 'fulfilled' && feasHistRes.value?.success ? (feasHistRes.value.data || []) : []);
+    setScopeHistory(scopeHistRes.status === 'fulfilled' && scopeHistRes.value?.success ? (scopeHistRes.value.history || []) : []);
+    setScopeInteractions(
+      scopeIntRes.status === 'fulfilled' && scopeIntRes.value?.success
+        ? scopeIntRes.value.data
+        : { chat_messages: [], audit_logs: [], agent_scope: null }
+    );
+    setDocuments(docsRes.status === 'fulfilled' && docsRes.value?.success ? (docsRes.value.data || []) : []);
+    setTasks(tasksRes.status === 'fulfilled' && tasksRes.value?.success ? (tasksRes.value.data || []) : []);
+    setTaskActivityLogs(actRes.status === 'fulfilled' && actRes.value?.success ? (actRes.value.data || []) : []);
+    setMilestones(msRes.status === 'fulfilled' && msRes.value?.success ? (msRes.value.data || []) : []);
+    setGeneratedReports(genRepsRes.status === 'fulfilled' && genRepsRes.value?.success ? (genRepsRes.value.data || []) : []);
+    setMentorMessages(
+      mentorRes.status === 'fulfilled' && mentorRes.value?.success
+        ? (mentorRes.value.data || []).map((m, idx) => ({
+            id: m._id || `m_${idx}`,
+            role: m.role,
+            content: m.content,
+            timestamp: m.created_at
+          }))
+        : []
+    );
+    setDashboardSummary(dashRes.status === 'fulfilled' && dashRes.value?.success ? dashRes.value.data : null);
+
+    // Build unified projectBlueprint if feasibility or scope exists
+    if (feasDoc || scopeDoc) {
+      const baseBp = feasDoc
+        ? mapFeasibilityDoc(feasDoc, projDoc)
+        : {
+            idea: projDoc?.problem_statement || '',
+            projectTitle: projDoc?.project_title || 'Academic Project',
+            projectId: targetProjectId,
+            reportId: scopeDoc?.feasibility_report_id || '',
+            generatedAt: scopeDoc?.created_at,
+            isRestoredFromDb: true,
+            feasibility: null,
+            metadata: {}
+          };
+
+      baseBp.workflowId = wfDoc?.workflow_id || null;
+      baseBp.workflow = wfDoc;
+      baseBp.scope = mapScopeDocument(scopeDoc);
+      baseBp.technologyStack = null;
+      baseBp.weeklyPlan = null;
+      baseBp.risks = (baseBp.feasibility?.criticalBlockers || []).map((b) => ({
+        level: "High",
+        risk: b,
+        mitigation: "Review feasibility report"
+      }));
+      setProjectBlueprint(baseBp);
+    } else {
+      setProjectBlueprint(null);
+    }
+
+    if (dashRes.status === 'fulfilled' && dashRes.value?.success && dashRes.value.data?.project) {
+      setProject(formatProjectObject(dashRes.value.data.project, userObj || authUser));
+    }
+  }, [authUser, studentProjects]);
+
+  const refreshDashboardSummary = useCallback(async (targetProjectId = null) => {
+    const pid = targetProjectId || project?.id;
+    if (!pid) return;
+    try {
+      const [dashRes, actRes, docsRes, msRes, tasksRes] = await Promise.allSettled([
+        api.getDashboardSummary(pid),
+        api.getProjectTaskActivity(pid),
+        api.getDocuments(pid),
+        api.getProjectMilestones(pid),
+        api.getTasks(pid)
+      ]);
+      if (dashRes.status === 'fulfilled' && dashRes.value?.success) {
+        setDashboardSummary(dashRes.value.data);
+        if (dashRes.value.data?.project) {
+          setProject(formatProjectObject(dashRes.value.data.project, authUser));
+        }
+      }
+      if (actRes.status === 'fulfilled' && actRes.value?.success) {
+        setTaskActivityLogs(actRes.value.data || []);
+      }
+      if (docsRes.status === 'fulfilled' && docsRes.value?.success) {
+        setDocuments(docsRes.value.data || []);
+      }
+      if (msRes.status === 'fulfilled' && msRes.value?.success) {
+        setMilestones(msRes.value.data || []);
+      }
+      if (tasksRes.status === 'fulfilled' && tasksRes.value?.success) {
+        setTasks(tasksRes.value.data || []);
+      }
+    } catch (_) {}
+  }, [project?.id, authUser]);
+
+  const restoreStudentSession = useCallback(async (userObj) => {
+    clearWorkspaceData();
+
+    let userProjects = [];
+    try {
+      const projRes = await api.getStudentProjects();
+      if (projRes?.success && Array.isArray(projRes.data)) {
+        userProjects = projRes.data;
+        setStudentProjects(userProjects);
+      }
+    } catch (_) {}
+
+    // Determine active project: honor user's saved lastSelectedProjectId if it exists
+    let targetProj = null;
+    if (userObj.lastSelectedProjectId && userProjects.length > 0) {
+      targetProj = userProjects.find((p) => p.project_id === userObj.lastSelectedProjectId) || null;
+    }
+    if (!targetProj && userProjects.length > 0) {
+      targetProj = userProjects[0];
+    }
+
+    // Fallback check: see if feasibility report exists even if project record wasn't matched cleanly
+    if (!targetProj) {
+      try {
+        const feasLatest = await api.getStudentLatestFeasibility();
+        if (feasLatest?.success && feasLatest.data?.project_id) {
+          targetProj = {
+            project_id: feasLatest.data.project_id,
+            project_title: feasLatest.data.project_title || "Restored Capstone Project",
+            problem_statement: feasLatest.data.original_input?.problem_statement || "",
+            created_at: feasLatest.data.created_at
+          };
+          setStudentProjects([targetProj]);
+        }
+      } catch (_) {}
+    }
+
+    if (targetProj) {
+      const formatted = formatProjectObject(targetProj, userObj);
+      setProject(formatted);
+      await loadFullProjectWorkspace(formatted.id, userObj, userProjects.length ? userProjects : [targetProj]);
+    } else {
+      setProject(null);
+    }
+  }, [clearWorkspaceData, loadFullProjectWorkspace]);
+
+  // Verify authenticated session on initial mount / browser reload
   useEffect(() => {
     let isMounted = true;
     const verifySession = async () => {
       try {
         const res = await api.getCurrentUser();
         if (isMounted && res.authenticated && res.user) {
-          const userObj = {
-            id: res.user.id,
-            name: res.user.name,
-            email: res.user.email,
-            role: res.user.role || 'student',
-            badge: res.user.role === 'admin' ? 'System Admin' : res.user.role === 'mentor' ? 'Faculty Advisor' : 'Student Researcher',
-            title: res.user.role === 'student' ? 'Student Researcher' : 'Faculty Member',
-            avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80"
-          };
+          const userObj = formatUserObject(res.user);
           setAuthUser(userObj);
           setRole(userObj.role);
           setShowLoginPage(false);
@@ -109,97 +395,15 @@ export const AppProvider = ({ children }) => {
             id: userObj.id,
             name: userObj.name,
             email: userObj.email,
-            academicLevel: 'Senior undergraduate',
-            skills: [],
-            interests: ''
+            academicLevel: userObj.academicLevel || 'Undergraduate',
+            skills: userObj.skills || [],
+            interests: userObj.interests || ''
           });
-
-          // If the authenticated student previously generated a report, check and restore project
-          try {
-            const feasRes = await api.getStudentLatestFeasibility();
-            if (isMounted && feasRes.success && feasRes.data) {
-              const doc = feasRes.data;
-              const savedProjectId = doc.project_id || `proj_student_${userObj.id}`;
-              const savedProjectTitle = doc.project_title || "My Capstone Project";
-              const savedProblem = doc.original_input?.problem_statement || "";
-
-              setProject({
-                id: savedProjectId,
-                code: `CAPSTONE-2026-S${userObj.id}`,
-                title: savedProjectTitle,
-                description: savedProblem,
-                department: "Computer Science & Engineering",
-                academicYear: "2026 - 2027",
-                progress: 0,
-                isNewProject: false,
-                team: [{ id: `u_${userObj.id}`, name: userObj.name, email: userObj.email, role: "Student Researcher" }],
-                sprint: { current: 1, total: 6, name: "Sprint 1: Problem Definition", daysRemaining: 14, targetDate: "Dec 15, 2026" },
-                mentor: { name: "Assigned Faculty Advisor", title: "Faculty Director", email: "advisor@university.edu" },
-                repository: { url: "github.com/my-student-capstone", branch: "main", lastCommit: "initial", totalCommits: 0, openIssues: 0 }
-              });
-
-              const feas = doc.feasibility_report || {};
-              setProjectBlueprint({
-                idea: savedProblem || savedProjectTitle,
-                projectTitle: savedProjectTitle,
-                projectId: savedProjectId,
-                reportId: doc.report_id,
-                reportVersion: doc.report_version || 1,
-                isReanalysis: Boolean(doc.is_reanalysis),
-                generatedAt: doc.created_at,
-                isRestoredFromDb: true,
-                metadata: {
-                  execution_mode: doc.execution_mode,
-                  gemini_model: doc.gemini_model_name,
-                  created_at: doc.created_at,
-                  report_version: doc.report_version || 1
-                },
-                feasibility: {
-                  score: doc.feasibility_score,
-                  verdict: doc.verdict,
-                  reportVersion: doc.report_version || 1,
-                  previousReportId: doc.previous_report_id || null,
-                  isReanalysis: Boolean(doc.is_reanalysis),
-                  resolvedConcerns: feas.resolved_concerns || [],
-                  remainingConcerns: feas.remaining_concerns || [],
-                  newConcerns: feas.new_concerns || [],
-                  categoryScores: feas.category_scores || {},
-                  categoryExplanations: feas.category_explanations || {},
-                  reasoning: feas.category_explanations?.technical_feasibility || "Restored from MongoDB",
-                  refinedProblemStatement: feas.refined_problem_statement || savedProblem,
-                  strengths: feas.strengths || [],
-                  concerns: feas.concerns || [],
-                  suggestedChanges: feas.suggested_changes || [],
-                  clarifyingQuestions: feas.clarifying_questions || [],
-                  skillGaps: feas.skill_gaps || [],
-                  learningRequirements: feas.learning_requirements || [],
-                  criticalBlockers: feas.critical_blockers || [],
-                  missingInformation: feas.missing_information || [],
-                  assumptions: feas.assumptions || [],
-                  schemaVersion: feas.schema_version || "1.0",
-                  downstreamScopeContext: doc.downstream_scope_context || null
-                },
-                scope: null,
-                technologyStack: null,
-                weeklyPlan: null,
-                risks: (feas.critical_blockers || []).map((b) => ({ level: "High", risk: b, mitigation: "Review feasibility report" }))
-              });
-
-              api.getStudentFeasibilityHistory(15).then((hRes) => {
-                if (hRes.success && isMounted) {
-                  setFeasibilityHistory(hRes.data || []);
-                }
-              }).catch(() => {});
-            } else if (isMounted) {
-              setProject(null);
-            }
-          } catch (_) {
-            if (isMounted) setProject(null);
-          }
+          await restoreStudentSession(userObj);
         } else if (isMounted) {
           setShowLoginPage(true);
         }
-      } catch (err) {
+      } catch (_) {
         if (isMounted) setShowLoginPage(true);
       } finally {
         if (isMounted) setAuthLoading(false);
@@ -208,9 +412,9 @@ export const AppProvider = ({ children }) => {
 
     verifySession();
     return () => { isMounted = false; };
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Global Keyboard listener for Cmd+K / Ctrl+K
+  // Global Cmd+K shortcut
   useEffect(() => {
     const handleKeyDown = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -225,15 +429,7 @@ export const AppProvider = ({ children }) => {
   const login = async (email, password) => {
     const res = await api.login({ email, password });
     if (res.success && res.user) {
-      const userObj = {
-        id: res.user.id,
-        name: res.user.name,
-        email: res.user.email,
-        role: res.user.role || 'student',
-        badge: res.user.role === 'admin' ? 'System Admin' : res.user.role === 'mentor' ? 'Faculty Advisor' : 'Student Researcher',
-        title: res.user.role === 'student' ? 'Student Researcher' : 'Faculty Member',
-        avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80"
-      };
+      const userObj = formatUserObject(res.user);
       setAuthUser(userObj);
       setRole(userObj.role);
       setShowLoginPage(false);
@@ -241,41 +437,11 @@ export const AppProvider = ({ children }) => {
         id: userObj.id,
         name: userObj.name,
         email: userObj.email,
-        academicLevel: 'Senior undergraduate',
-        skills: [],
-        interests: ''
+        academicLevel: userObj.academicLevel || 'Undergraduate',
+        skills: userObj.skills || [],
+        interests: userObj.interests || ''
       });
-
-      // Check if student has an existing project or starts fresh
-      const personalProjectId = `proj_student_${userObj.id}`;
-      try {
-        const feasRes = await api.getProjectFeasibility(personalProjectId);
-        if (feasRes.success && feasRes.data) {
-          setProject({
-            id: personalProjectId,
-            code: `CAPSTONE-2026-S${userObj.id}`,
-            title: feasRes.data.project_title || "My Capstone Project",
-            description: feasRes.data.original_input?.problem_statement || "",
-            department: "Computer Science & Engineering",
-            academicYear: "2026 - 2027",
-            progress: 0,
-            isNewProject: false,
-            team: [{ id: `u_${userObj.id}`, name: userObj.name, email: userObj.email, role: "Student Researcher" }],
-            sprint: { current: 1, total: 6, name: "Sprint 1: Problem Definition", daysRemaining: 14, targetDate: "Dec 15, 2026" },
-            mentor: { name: "Assigned Faculty Advisor", title: "Faculty Director", email: "advisor@university.edu" },
-            repository: { url: "github.com/my-student-capstone", branch: "main", lastCommit: "initial", totalCommits: 0, openIssues: 0 }
-          });
-        } else {
-          setProject(null);
-        }
-      } catch (_) {
-        setProject(null);
-      }
-      setTasks([]);
-      setMilestones([]);
-      setDocuments([]);
-      setProjectBlueprint(null);
-      setFeasibilityHistory([]);
+      await restoreStudentSession(userObj);
       return userObj;
     }
     throw new Error(res.message || 'Login failed');
@@ -284,34 +450,19 @@ export const AppProvider = ({ children }) => {
   const register = async (name, email, password) => {
     const res = await api.register({ name, email, password });
     if (res.success && res.user) {
-      const userObj = {
-        id: res.user.id,
-        name: res.user.name,
-        email: res.user.email,
-        role: 'student',
-        badge: 'Student Researcher',
-        title: 'Student Researcher',
-        avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80"
-      };
+      const userObj = formatUserObject(res.user);
       setAuthUser(userObj);
-      setRole('student');
+      setRole(userObj.role);
       setShowLoginPage(false);
       setStudentProfile({
         id: userObj.id,
         name: userObj.name,
         email: userObj.email,
-        academicLevel: 'Senior undergraduate',
-        skills: [],
-        interests: ''
+        academicLevel: userObj.academicLevel || 'Undergraduate',
+        skills: userObj.skills || [],
+        interests: userObj.interests || ''
       });
-
-      // A newly registered student can have no existing project
-      setProject(null);
-      setTasks([]);
-      setMilestones([]);
-      setDocuments([]);
-      setProjectBlueprint(null);
-      setFeasibilityHistory([]);
+      clearWorkspaceData();
       return userObj;
     }
     throw new Error(res.message || 'Registration failed');
@@ -319,7 +470,7 @@ export const AppProvider = ({ children }) => {
 
   const loginAs = (newRole) => {
     if (authUser && authUser.role === 'student' && newRole !== 'student') {
-      alert("Access Denied: Student accounts cannot escalate privileges to Faculty Mentor or System Administrator.");
+      alert("Access Denied: Student accounts cannot escalate privileges.");
       return;
     }
     setRole(newRole);
@@ -332,15 +483,10 @@ export const AppProvider = ({ children }) => {
     } catch (_) {}
     setAuthUser(null);
     setShowLoginPage(true);
-    setProject(null);
-    setProjectBlueprint(null);
-    setFeasibilityHistory([]);
-    setTasks([]);
-    setMilestones([]);
-    setDocuments([]);
+    setStudentProfile({ id: '', name: '', email: '', academicLevel: 'Undergraduate', skills: [], interests: '' });
+    clearWorkspaceData();
   };
 
-  // Helper to log audit actions
   const logAudit = (action, resource, severity = 'INFO', details = '') => {
     const newLog = {
       id: `audit-${Date.now().toString().slice(-4)}`,
@@ -350,7 +496,6 @@ export const AppProvider = ({ children }) => {
       actorRole: currentUser?.badge || 'Student',
       action,
       resource,
-      ipHash: "198.51.100.82",
       severity,
       status: "SUCCESS",
       details
@@ -358,335 +503,368 @@ export const AppProvider = ({ children }) => {
     setAuditLogs((prev) => [newLog, ...prev]);
   };
 
-  // Task Actions
-  const addTask = async (newTaskData) => {
-    const response = await api.createTask(newTaskData);
-    if (response.success) {
-      const created = {
-        ...response.data,
-        assignee: newTaskData.assignee || currentUser,
-        subtasks: newTaskData.subtasks || [],
-        tags: newTaskData.tags || ["Edge-AI"]
-      };
-      setTasks((prev) => [created, ...prev]);
-      logAudit('TASK_CREATED', created.title, 'INFO', `Task created under milestone ${created.milestone}`);
-      return created;
+  // ============================================================
+  // Project Switching & Creation (MongoDB Atlas)
+  // ============================================================
+
+  const createProject = async (projectData = {}) => {
+    const newId = projectData.id || projectData.project_id || `proj_${Date.now()}`;
+    const payload = {
+      project_id: newId,
+      project_title: projectData.title || projectData.project_title || 'New Capstone Project',
+      problem_statement: projectData.description || projectData.problem_statement || '',
+      domain: projectData.domain || 'Computer Science / AI',
+      academic_level: projectData.academic_level || studentProfile?.academicLevel || 'Undergraduate',
+      student_skills: projectData.student_skills || studentProfile?.skills || [],
+      duration_weeks: projectData.duration_weeks || 12,
+      team_size: projectData.team_size || 1,
+      ...projectData
+    };
+
+    const res = await api.saveProject(payload);
+    const savedDoc = res.data || payload;
+    const formatted = formatProjectObject(savedDoc, authUser);
+
+    setStudentProjects((prev) => [savedDoc, ...prev.filter((p) => p.project_id !== savedDoc.project_id)]);
+    setProject(formatted);
+    await loadFullProjectWorkspace(formatted.id, authUser, [savedDoc, ...studentProjects]);
+    logAudit('PROJECT_CREATED', formatted.title, 'INFO', `Created project ${formatted.id} in MongoDB Atlas`);
+    return formatted;
+  };
+
+  const switchProject = async (targetProjectId) => {
+    if (!targetProjectId) return;
+    const target = studentProjects.find((p) => (p.project_id || p.id) === targetProjectId);
+    if (!target) return;
+
+    const formatted = formatProjectObject(target, authUser);
+    setProject(formatted);
+    setSelectedDocument(null);
+
+    try {
+      await api.updateProfile({ last_selected_project_id: formatted.id });
+    } catch (_) {}
+
+    await loadFullProjectWorkspace(formatted.id, authUser, studentProjects);
+  };
+
+  const deleteStudentProject = async (targetProjectId) => {
+    await api.deleteProject(targetProjectId);
+    const remaining = studentProjects.filter((p) => p.project_id !== targetProjectId);
+    setStudentProjects(remaining);
+    if (project?.id === targetProjectId) {
+      if (remaining.length > 0) {
+        const nextFormatted = formatProjectObject(remaining[0], authUser);
+        setProject(nextFormatted);
+        await loadFullProjectWorkspace(nextFormatted.id, authUser, remaining);
+      } else {
+        clearWorkspaceData();
+      }
     }
+    logAudit('PROJECT_DELETED', targetProjectId, 'WARN', 'Deleted project from MongoDB Atlas');
+  };
+
+  // ============================================================
+  // Tasks & Kanban (MongoDB Atlas + Milestone Sync)
+  // ============================================================
+
+  const addTask = async (newTaskData) => {
+    if (!project?.id) throw new Error("Please select or create a project first.");
+    const payload = {
+      project_id: project.id,
+      title: newTaskData.title,
+      description: newTaskData.description || "",
+      status: newTaskData.status || "backlog",
+      priority: newTaskData.priority || "P1",
+      assignee: newTaskData.assignee || { name: currentUser?.name || "Student Researcher" },
+      milestone: newTaskData.milestone || "Unassigned",
+      milestone_id: newTaskData.milestone_id || null,
+      dueDate: newTaskData.dueDate || "",
+      subtasks: newTaskData.subtasks || [],
+      tags: newTaskData.tags || []
+    };
+    const response = await api.createTask(payload);
+    const created = response.data;
+    setTasks((prev) => [created, ...prev]);
+    await refreshDashboardSummary(project.id);
+    logAudit('TASK_CREATED', created.title, 'INFO', `Task created in ${created.status}`);
+    return created;
+  };
+
+  const updateTaskDetails = async (taskId, updates) => {
+    const response = await api.updateTask(taskId, updates);
+    if (response?.success && response.data) {
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? response.data : t)));
+      await refreshDashboardSummary(project?.id);
+      return response.data;
+    }
+    return null;
   };
 
   const moveTask = async (taskId, newStatus) => {
-    setTasks((prev) =>
-      prev.map((t) => (t.id === taskId ? { ...t, status: newStatus } : t))
-    );
-    const task = tasks.find((t) => t.id === taskId);
-    logAudit('TASK_STATE_TRANSITION', task ? task.title : taskId, 'INFO', `Moved to ${newStatus}`);
-    await api.updateTaskStatus(taskId, newStatus);
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, status: newStatus } : t)));
+    const res = await api.updateTask(taskId, { status: newStatus });
+    if (res?.success && res.data) {
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? res.data : t)));
+    }
+    await refreshDashboardSummary(project?.id);
   };
 
   const deleteTask = async (taskId) => {
-    const task = tasks.find((t) => t.id === taskId);
-    setTasks((prev) => prev.filter((t) => t.id !== taskId));
-    logAudit('TASK_DELETED', task ? task.title : taskId, 'WARN', 'Task permanently purged');
     await api.deleteTask(taskId);
+    setTasks((prev) => prev.filter((t) => t.id !== taskId));
+    await refreshDashboardSummary(project?.id);
   };
 
-  const toggleSubtask = (taskId, subtaskId) => {
-    setTasks((prev) =>
-      prev.map((task) => {
-        if (task.id === taskId) {
-          const updatedSubtasks = (task.subtasks || []).map((st) =>
-            st.id === subtaskId ? { ...st, done: !st.done } : st
-          );
-          return { ...task, subtasks: updatedSubtasks };
-        }
-        return task;
-      })
+  const toggleSubtask = async (taskId, subtaskId) => {
+    const targetTask = tasks.find((t) => t.id === taskId);
+    if (!targetTask) return;
+    const updatedSubtasks = (targetTask.subtasks || []).map((st) =>
+      st.id === subtaskId ? { ...st, done: !st.done } : st
     );
+    const res = await api.updateTask(taskId, { subtasks: updatedSubtasks });
+    if (res?.success && res.data) {
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? res.data : t)));
+    }
+    await refreshDashboardSummary(project?.id);
   };
 
-  // Milestone Actions
-  const approveMilestone = async (milestoneId, feedback) => {
-    const res = await api.approveMilestone(milestoneId, currentUser.name, feedback);
-    if (res.success) {
-      setMilestones((prev) =>
-        prev.map((m) =>
-          m.id === milestoneId
-            ? {
-                ...m,
-                status: 'approved',
-                reviewedBy: currentUser.name,
-                approvedAt: new Date().toISOString(),
-                grade: '96 / 100 (A)',
-                feedback: feedback || "Deliverable verified according to IEEE Capstone Criteria."
-              }
-            : m
-        )
-      );
-      // Update team alpha pending deliverables
-      setTeams((prev) =>
-        prev.map((tm) =>
-          tm.id === 'team-alpha'
-            ? { ...tm, pendingDeliverables: Math.max(0, tm.pendingDeliverables - 1), health: 98 }
-            : tm
-        )
-      );
-      logAudit('MILESTONE_APPROVED', `Milestone ${milestoneId}`, 'INFO', `Sign-off granted by ${currentUser.name}`);
-      
-      // Add notification for students
-      setNotifications((prev) => [
-        {
-          id: `notif-${Date.now()}`,
-          title: "Milestone Verified & Signed Off",
-          message: `${currentUser.name} signed off on Milestone ${milestoneId} with grade: 96 / 100 (A).`,
-          time: "Just now",
-          type: "milestone",
-          unread: true
-        },
-        ...prev
-      ]);
+  // ============================================================
+  // Milestones (MongoDB Atlas Backed)
+  // ============================================================
+
+  const createMilestone = async (milestoneData) => {
+    const pid = milestoneData.project_id || project?.id;
+    if (!pid) throw new Error("Please select or create a project first.");
+    const res = await api.createMilestone({ ...milestoneData, project_id: pid });
+    if (res?.success && res.data) {
+      await refreshDashboardSummary(pid);
+      return res.data;
     }
+    return null;
+  };
+
+  const updateMilestone = async (milestoneId, updates) => {
+    const res = await api.updateMilestone(milestoneId, updates);
+    if (res?.success && res.data) {
+      await refreshDashboardSummary(project?.id);
+      return res.data;
+    }
+    return null;
+  };
+
+  const deleteMilestone = async (milestoneId) => {
+    await api.deleteMilestone(milestoneId);
+    setMilestones((prev) => prev.filter((m) => m.id !== milestoneId));
+    await refreshDashboardSummary(project?.id);
+  };
+
+  const approveMilestone = async (milestoneId, feedback) => {
+    return await updateMilestone(milestoneId, { status: 'completed', feedback });
   };
 
   const requestRevision = async (milestoneId, notes) => {
-    const res = await api.requestMilestoneRevision(milestoneId, notes);
-    if (res.success) {
-      setMilestones((prev) =>
-        prev.map((m) =>
-          m.id === milestoneId
-            ? { ...m, status: 'revision_requested', feedback: notes }
-            : m
-        )
-      );
-      logAudit('MILESTONE_REVISION_REQUESTED', `Milestone ${milestoneId}`, 'WARN', notes);
-    }
+    return await updateMilestone(milestoneId, { status: 'in_progress', feedback: notes });
   };
 
-  // Document Annotation Actions
+  // ============================================================
+  // Document Library (GridFS Upload & Generated Deliverables)
+  // ============================================================
+
+  const uploadFileDocument = async ({ file, title, category, summary, version }) => {
+    if (!project?.id) throw new Error("Please select or create a project before uploading documents.");
+    const res = await api.uploadMultipartDocument({
+      file,
+      projectId: project.id,
+      title,
+      category,
+      summary,
+      version
+    });
+    if (res?.success && res.data) {
+      await refreshDashboardSummary(project.id);
+      return res.data;
+    }
+    throw new Error("Upload failed.");
+  };
+
+  const uploadDocument = async (docMetadata) => {
+    if (docMetadata?.file) {
+      return await uploadFileDocument(docMetadata);
+    }
+    throw new Error("Please select a file to upload.");
+  };
+
+  const deleteDocument = async (docId) => {
+    await api.deleteDocument(docId);
+    setDocuments((prev) => prev.filter((d) => d.id !== docId));
+    if (selectedDocument?.id === docId) setSelectedDocument(null);
+    await refreshDashboardSummary(project?.id);
+  };
+
   const addDocumentAnnotation = async (docId, annotationData) => {
     const newAnn = {
       id: `ann-${Date.now()}`,
-      author: currentUser.name,
-      role: currentUser.badge,
+      author: currentUser?.name || "Student Researcher",
+      role: currentUser?.badge || "Student",
       timestamp: new Date().toISOString(),
       highlightedText: annotationData.highlightedText,
       comment: annotationData.comment,
       resolved: false
     };
-
+    await api.addDocumentAnnotation(docId, newAnn);
     setDocuments((prev) =>
-      prev.map((doc) => {
-        if (doc.id === docId) {
-          return {
-            ...doc,
-            annotations: [newAnn, ...(doc.annotations || [])]
-          };
-        }
-        return doc;
-      })
+      prev.map((doc) => (doc.id === docId ? { ...doc, annotations: [newAnn, ...(doc.annotations || [])] } : doc))
     );
-
-    // Keep selected document in sync
-    if (selectedDocument && selectedDocument.id === docId) {
-      setSelectedDocument((prev) => ({
-        ...prev,
-        annotations: [newAnn, ...(prev.annotations || [])]
-      }));
+    if (selectedDocument?.id === docId) {
+      setSelectedDocument((prev) => ({ ...prev, annotations: [newAnn, ...(prev.annotations || [])] }));
     }
-
-    logAudit('ANNOTATION_PINNED', `${docId}`, 'INFO', `Comment added: "${annotationData.comment.slice(0, 45)}..."`);
   };
 
-  const resolveAnnotation = (docId, annotationId) => {
+  const resolveAnnotation = async (docId, annotationId) => {
+    await api.resolveDocumentAnnotation(docId, annotationId);
     setDocuments((prev) =>
-      prev.map((doc) => {
-        if (doc.id === docId) {
-          return {
-            ...doc,
-            annotations: (doc.annotations || []).map((ann) =>
-              ann.id === annotationId ? { ...ann, resolved: true } : ann
-            )
-          };
-        }
-        return doc;
-      })
+      prev.map((doc) =>
+        doc.id === docId
+          ? { ...doc, annotations: (doc.annotations || []).map((a) => (a.id === annotationId ? { ...a, resolved: true } : a)) }
+          : doc
+      )
     );
-
-    if (selectedDocument && selectedDocument.id === docId) {
+    if (selectedDocument?.id === docId) {
       setSelectedDocument((prev) => ({
         ...prev,
-        annotations: (prev.annotations || []).map((ann) =>
-          ann.id === annotationId ? { ...ann, resolved: true } : ann
-        )
+        annotations: (prev.annotations || []).map((a) => (a.id === annotationId ? { ...a, resolved: true } : a))
       }));
     }
   };
 
-  const uploadDocument = (docMetadata) => {
-    const newDoc = {
-      id: `doc-${Date.now()}`,
-      name: docMetadata.name,
-      category: docMetadata.category || "Research Deliverable",
-      size: docMetadata.size || "3.4 MB",
-      version: docMetadata.version || "v1.0",
-      updatedAt: new Date().toISOString(),
-      author: currentUser.name,
-      status: "Pending Review",
-      summary: docMetadata.summary || "Newly submitted technical deliverable for capstone evaluation.",
-      contentPreview: docMetadata.contentPreview || "Uploaded document preview content.",
-      annotations: []
-    };
-    setDocuments((prev) => [newDoc, ...prev]);
-    logAudit('DOCUMENT_UPLOADED', newDoc.name, 'INFO', `Uploaded version ${newDoc.version}`);
-  };
+  // ============================================================
+  // Student Profile & AI Pipeline Execution
+  // ============================================================
 
-  const saveStudentProfile = (profile) => {
+  const saveStudentProfile = async (profile) => {
     setStudentProfile(profile);
-    logAudit('STUDENT_PROFILE_UPDATED', profile.name, 'INFO', 'Skill assessment and academic interests updated');
-  };
-
-  // Create or register project explicitly
-  const createProject = (projectData = {}) => {
-    const newId = projectData.id || `proj_${Date.now()}`;
-    const newProject = {
-      id: newId,
-      code: projectData.code || `CAPSTONE-${new Date().getFullYear()}-${newId.slice(-6).toUpperCase()}`,
-      title: projectData.title || 'New Capstone Project',
-      description: projectData.description || '',
-      department: projectData.department || 'Computer Science & Engineering',
-      academicYear: projectData.academicYear || `${new Date().getFullYear()} - ${new Date().getFullYear() + 1}`,
-      progress: 0,
-      isNewProject: false,
-      team: currentUser ? [{ id: `u_${currentUser.id}`, name: currentUser.name, email: currentUser.email, role: "Student Researcher" }] : [],
-      sprint: { current: 1, total: 6, name: "Sprint 1: Problem Definition", daysRemaining: 14, targetDate: "Pending" },
-      mentor: { name: "Assigned upon approval", title: "Faculty Director", email: "advisor@university.edu" },
-      repository: { url: "github.com/my-student-capstone", branch: "main", lastCommit: "initial", totalCommits: 0, openIssues: 0 },
-      ...projectData
-    };
-    setProject(newProject);
-    logAudit('PROJECT_CREATED', newProject.title, 'INFO', `Created project ${newProject.id}`);
-    return newProject;
-  };
-
-  // Restore latest saved feasibility report from MongoDB on load / refresh
-  useEffect(() => {
-    let isMounted = true;
-    const fetchLatestFeasibility = async () => {
-      const activeProjectId = project?.id;
-      // Feasibility report fetching occurs only when a valid project ID exists
-      if (!activeProjectId) return;
-
+    if (authUser) {
       try {
-        const res = await api.getProjectFeasibility(activeProjectId);
-        if (isMounted && res.success && res.data) {
-          const doc = res.data;
-          const feas = doc.feasibility_report || {};
-          setProjectBlueprint((prev) => {
-            if (prev) return prev;
-            return {
-              idea: doc.original_input?.problem_statement || project?.title || doc.project_title || 'Untitled Project',
-              projectTitle: doc.project_title || project?.title || 'Untitled Project',
-              projectId: doc.project_id || activeProjectId,
-              reportId: doc.report_id,
-              generatedAt: doc.created_at,
-              metadata: {
-                execution_mode: doc.execution_mode,
-                gemini_model: doc.gemini_model_name,
-                created_at: doc.created_at
-              },
-              feasibility: {
-                score: doc.feasibility_score,
-                verdict: doc.verdict,
-                reportVersion: doc.report_version || 1,
-                previousReportId: doc.previous_report_id || null,
-                isReanalysis: Boolean(doc.is_reanalysis),
-                resolvedConcerns: feas.resolved_concerns || [],
-                remainingConcerns: feas.remaining_concerns || [],
-                newConcerns: feas.new_concerns || [],
-                categoryScores: feas.category_scores || {},
-                categoryExplanations: feas.category_explanations || {},
-                reasoning: feas.category_explanations?.technical_feasibility || "Restored from MongoDB",
-                refinedProblemStatement: feas.refined_problem_statement || doc.original_input?.problem_statement,
-                strengths: feas.strengths || [],
-                concerns: feas.concerns || [],
-                suggestedChanges: feas.suggested_changes || [],
-                clarifyingQuestions: feas.clarifying_questions || [],
-                skillGaps: feas.skill_gaps || [],
-                learningRequirements: feas.learning_requirements || [],
-                criticalBlockers: feas.critical_blockers || [],
-                missingInformation: feas.missing_information || [],
-                assumptions: feas.assumptions || [],
-                schemaVersion: feas.schema_version || "1.0",
-                downstreamScopeContext: doc.downstream_scope_context || null
-              },
-              isRestoredFromDb: true,
-              scope: null,
-              technologyStack: null,
-              weeklyPlan: null,
-              risks: (feas.critical_blockers || []).map((b) => ({ level: "High", risk: b, mitigation: "Review feasibility report" }))
-            };
-          });
-        }
-      } catch (_) {
-        // Silently skip if no report has been generated yet
-      }
-    };
-
-    fetchLatestFeasibility();
-    return () => { isMounted = false; };
-  }, [project?.id]);
+        await api.updateProfile({
+          name: profile.name,
+          skills: profile.skills || [],
+          academic_level: profile.academicLevel || 'Undergraduate',
+          interests: profile.interests || ''
+        });
+      } catch (_) {}
+    }
+  };
 
   const loadFeasibilityHistory = async (targetProjectId) => {
+    const pid = targetProjectId || project?.id;
+    if (!pid) return [];
     try {
-      const studentHist = await api.getStudentFeasibilityHistory(15);
-      if (studentHist?.success && Array.isArray(studentHist.data)) {
-        setFeasibilityHistory(studentHist.data);
-        return studentHist.data;
+      const res = await api.getProjectFeasibilityHistory(pid);
+      if (res?.success) {
+        setFeasibilityHistory(res.data || []);
+        return res.data || [];
       }
     } catch (_) {}
-
-    const activeProjectId = targetProjectId || project?.id;
-    if (!activeProjectId) return [];
-
-    try {
-      const res = await api.getProjectFeasibilityHistory(activeProjectId);
-      if (res.success) {
-        setFeasibilityHistory(res.data || []);
-        return res.data;
-      }
-    } catch (e) {
-      console.warn("Failed to load feasibility history:", e);
-    }
     return [];
   };
 
-  const generateProjectBlueprint = async (idea, profile = studentProfile, extraOptions = {}) => {
-    if (!idea.trim()) {
-      return null;
+  const loadScopeHistory = async (targetProjectId) => {
+    const pid = targetProjectId || project?.id;
+    if (!pid) return [];
+    try {
+      const res = await api.getProjectScopeHistory(pid);
+      if (res?.success) {
+        setScopeHistory(res.history || []);
+        return res.history || [];
+      }
+    } catch (_) {}
+    return [];
+  };
+
+  const loadScopeInteractions = async (targetProjectId) => {
+    const pid = targetProjectId || project?.id;
+    if (!pid) return { chat_messages: [], audit_logs: [], agent_scope: null };
+    try {
+      const res = await api.getProjectScopeInteractions(pid);
+      if (res?.success) {
+        setScopeInteractions(res.data || { chat_messages: [], audit_logs: [], agent_scope: null });
+        return res.data;
+      }
+    } catch (_) {}
+    return { chat_messages: [], audit_logs: [], agent_scope: null };
+  };
+
+  const generateScopeForProject = async () => {
+    if (!project?.id) throw new Error("Select or create a project first.");
+    const feas = projectBlueprint?.feasibility;
+    const feasId = feas?.reportId || projectBlueprint?.reportId || `feas_manual_${Date.now()}`;
+    const res = await api.generateScope({
+      student_id: authUser?.id || studentProfile?.id || "student",
+      project_id: project.id,
+      feasibility_report_id: feasId,
+      project_title: project.title,
+      original_problem_statement: project.description || project.title,
+      approved_problem_statement: feas?.refinedProblemStatement || project.description || project.title,
+      academic_level: project.academicLevel || studentProfile?.academicLevel || "Undergraduate",
+      project_domain: project.domain || "Computer Science",
+      student_skills: project.studentSkills?.length ? project.studentSkills : (studentProfile?.skills || []),
+      feasibility_score: feas?.score ?? null,
+      feasibility_verdict: feas?.verdict || "feasible",
+      feasibility_recommendations: feas?.suggestedChanges || [],
+      identified_risks: feas?.concerns || [],
+      duration_weeks: project.durationWeeks || 12,
+      team_size: project.teamSize || 1,
+      available_resources: project.availableResources || [],
+      constraints: project.constraints || [],
+    });
+    if (res?.success) {
+      await loadFullProjectWorkspace(project.id, authUser, studentProjects);
+      return res;
     }
+    throw new Error(res?.error || "Scope generation failed.");
+  };
+
+  const saveProjectTechnologies = async (technologies = []) => {
+    if (!project?.id) throw new Error("Select a project first.");
+    const cleaned = Array.from(new Set((technologies || []).map((t) => String(t).trim()).filter(Boolean)));
+    const res = await api.updateProject(project.id, {
+      selected_technologies: cleaned,
+      preferred_technologies: cleaned,
+      technology_stack: cleaned
+    });
+    if (res?.success && res.data) {
+      const formatted = formatProjectObject(res.data, authUser);
+      setProject(formatted);
+      setStudentProjects((prev) =>
+        prev.map((p) => ((p.project_id || p.id) === project.id ? res.data : p))
+      );
+      return formatted;
+    }
+    throw new Error(res?.error || "Failed to save selected technologies.");
+  };
+
+  const generateProjectBlueprint = async (idea, profile = studentProfile, extraOptions = {}) => {
+    if (!idea.trim()) return null;
 
     setBlueprintGenerating(true);
     try {
-      // Project creation generates a valid persistent project ID before feasibility analysis
       let activeProjectId = project?.id;
-      let activeProjectTitle = extraOptions.projectTitle || project?.title || idea.trim().slice(0, 40);
+      let activeProjectTitle = extraOptions.projectTitle || project?.title || idea.trim().slice(0, 60);
 
       if (!activeProjectId) {
         activeProjectId = `proj_${Date.now()}`;
-        const newProject = {
-          id: activeProjectId,
-          code: `CAPSTONE-${new Date().getFullYear()}-${activeProjectId.slice(-6).toUpperCase()}`,
-          title: activeProjectTitle,
-          description: idea.trim(),
-          department: "Computer Science & Engineering",
-          academicYear: `${new Date().getFullYear()} - ${new Date().getFullYear() + 1}`,
-          progress: 0,
-          isNewProject: false,
-          team: currentUser ? [{ id: `u_${currentUser.id}`, name: currentUser.name, email: currentUser.email, role: "Student Researcher" }] : [],
-          sprint: { current: 1, total: 6, name: "Sprint 1: Problem Definition", daysRemaining: 14, targetDate: "Pending" },
-          mentor: { name: "Assigned upon approval", title: "Faculty Director", email: "advisor@university.edu" },
-          repository: { url: "github.com/my-student-capstone", branch: "main", lastCommit: "initial", totalCommits: 0, openIssues: 0 }
-        };
-        setProject(newProject);
+        const savedProj = await createProject({
+          project_id: activeProjectId,
+          project_title: activeProjectTitle,
+          problem_statement: idea.trim(),
+          domain: extraOptions.domain,
+          academic_level: extraOptions.academicLevel || profile?.academicLevel || 'Undergraduate',
+          student_skills: profile?.skills || [],
+          team_size: extraOptions.teamSize || 1,
+          duration_weeks: extraOptions.durationWeeks || 12
+        });
+        activeProjectId = savedProj.id;
       }
 
       const response = await api.generateProjectBlueprint({
@@ -695,6 +873,8 @@ export const AppProvider = ({ children }) => {
         projectId: activeProjectId,
         projectTitle: activeProjectTitle,
         domain: extraOptions.domain,
+        academicLevel: extraOptions.academicLevel || profile?.academicLevel || 'Undergraduate',
+        budget: extraOptions.budget || 'Zero Budget / Free Tier Only',
         teamSize: extraOptions.teamSize,
         durationWeeks: extraOptions.durationWeeks,
         availableHoursPerWeek: extraOptions.availableHoursPerWeek,
@@ -712,39 +892,123 @@ export const AppProvider = ({ children }) => {
       }
 
       setProjectBlueprint(response.data);
-      logAudit('PROJECT_BLUEPRINT_GENERATED', idea.trim(), 'INFO', 'Feasibility analysis and planning pipeline completed');
+      if (response.data.workflow) {
+        setActiveWorkflow(response.data.workflow);
+      }
 
-      // Refresh feasibility history in context
+      // Sync all restored collections (projects list, documents, scope interactions, dashboard summary)
       try {
-        await loadFeasibilityHistory(activeProjectId);
+        const projRes = await api.getStudentProjects();
+        if (projRes?.success) {
+          setStudentProjects(projRes.data || []);
+        }
       } catch (_) {}
 
+      await loadFullProjectWorkspace(activeProjectId, authUser);
       return response.data;
     } finally {
       setBlueprintGenerating(false);
     }
   };
 
-  const sendMentorMessage = async (message) => {
-    if (!message.trim()) {
-      return null;
+  const submitWorkflowClarifications = async (workflowId, answers) => {
+    setBlueprintGenerating(true);
+    try {
+      const res = await api.submitWorkflowClarifications(workflowId, answers);
+      if (res?.success) {
+        setActiveWorkflow(res.workflow);
+        if (project?.id) {
+          await loadFullProjectWorkspace(project.id, authUser);
+        }
+      }
+      return res;
+    } finally {
+      setBlueprintGenerating(false);
     }
+  };
 
+  const confirmWorkflow = async (workflowId, action = 'approve', revisedStatement = null) => {
+    setBlueprintGenerating(true);
+    try {
+      const res = await api.confirmWorkflow(workflowId, action, revisedStatement);
+      if (res?.success) {
+        setActiveWorkflow(res.workflow);
+        if (project?.id) {
+          await loadFullProjectWorkspace(project.id, authUser);
+        }
+      }
+      return res;
+    } finally {
+      setBlueprintGenerating(false);
+    }
+  };
+
+  const retryWorkflow = async (workflowId, stageName = null) => {
+    setBlueprintGenerating(true);
+    try {
+      const res = await api.retryWorkflow(workflowId, stageName);
+      if (res?.success) {
+        setActiveWorkflow(res.workflow);
+        if (project?.id) {
+          await loadFullProjectWorkspace(project.id, authUser);
+        }
+      }
+      return res;
+    } finally {
+      setBlueprintGenerating(false);
+    }
+  };
+
+  const resumeWorkflow = async (workflowId) => {
+    setBlueprintGenerating(true);
+    try {
+      const res = await api.resumeWorkflow(workflowId);
+      if (res?.success) {
+        setActiveWorkflow(res.workflow);
+        if (project?.id) {
+          await loadFullProjectWorkspace(project.id, authUser);
+        }
+      }
+      return res;
+    } finally {
+      setBlueprintGenerating(false);
+    }
+  };
+
+  // Interactive Teammate Scope Check & Chat
+  const checkScopeQuery = async (question, mode = 'chat') => {
+    if (!project?.id) throw new Error("Select or analyze a project first.");
+    const res = mode === 'check'
+      ? await api.checkProjectScope(project.id, question)
+      : await api.chatProjectScope(project.id, question);
+
+    if (res?.success) {
+      try {
+        const intRes = await api.getProjectScopeInteractions(project.id);
+        if (intRes?.success) {
+          setScopeInteractions(intRes.data);
+        }
+      } catch (_) {}
+      return res.data;
+    }
+    throw new Error("Scope query failed.");
+  };
+
+  const sendMentorMessage = async (message) => {
+    if (!message.trim()) return null;
     const userMessage = {
-      id: `message-${Date.now()}`,
+      id: `msg-${Date.now()}`,
       role: 'student',
       content: message.trim(),
       timestamp: new Date().toISOString()
     };
     setMentorMessages((prev) => [...prev, userMessage]);
 
-    const response = await api.askMentor({ message, blueprint: projectBlueprint });
-    if (!response.success) {
-      throw new Error('Mentor response failed');
-    }
+    const response = await api.askMentor({ projectId: project?.id, message });
+    if (!response.success) throw new Error('Mentor response failed');
 
     const mentorMessage = {
-      id: `message-${Date.now()}-mentor`,
+      id: `msg-${Date.now()}-mentor`,
       role: 'mentor',
       content: response.data.message,
       timestamp: new Date().toISOString()
@@ -753,73 +1017,46 @@ export const AppProvider = ({ children }) => {
     return mentorMessage;
   };
 
-  const generateProjectReport = async (type) => {
+  const generateProjectReport = async (reportType) => {
+    if (!project?.id) throw new Error("Please select or create a project first.");
     const response = await api.generateProjectReport({
-      type,
-      blueprint: projectBlueprint,
-      profile: studentProfile
+      projectId: project.id,
+      reportType
     });
-    if (!response.success) {
-      throw new Error('Project report generation failed');
-    }
-    setGeneratedReports((prev) => [response.data, ...prev]);
-    logAudit('REPORT_GENERATED', response.data.title, 'INFO', `Generated ${type} report`);
-    return response.data;
+    if (!response.success) throw new Error('Report generation failed');
+
+    const doc = response.data;
+    setGeneratedReports((prev) => [doc, ...prev]);
+    await refreshDashboardSummary(project.id);
+    return doc;
   };
 
-  // AI Actions: Apply Recommended Task to Board
   const applyRecommendationToBoard = async (recId) => {
     const rec = recommendations.find((r) => r.id === recId);
     if (!rec) return;
-
-    const newTask = {
+    await addTask({
       title: rec.suggestedTask.title,
       description: rec.suggestedTask.description,
-      status: rec.suggestedTask.status || 'in_progress',
+      status: rec.suggestedTask.status || 'backlog',
       priority: rec.priority,
-      assignee: { name: rec.suggestedAssignee, avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80" },
-      milestone: rec.suggestedTask.milestone,
-      dueDate: "Dec 04, 2026",
-      subtasks: [
-        { id: `st-${Date.now()}-1`, title: "Execute initial benchmark run", done: false },
-        { id: `st-${Date.now()}-2`, title: "Submit telemetry logs to repository", done: false }
-      ],
-      commitHash: "ai-synth",
+      milestone: rec.suggestedTask.milestone || "Unassigned",
       tags: rec.tags
-    };
-
-    await addTask(newTask);
-
-    // Remove recommendation or mark as applied
+    });
     setRecommendations((prev) => prev.filter((r) => r.id !== recId));
-    logAudit('AI_RECOMMENDATION_APPLIED', rec.title, 'INFO', `AI-generated task injected into Kanban`);
   };
 
-  // RBAC Permission Toggle
   const togglePermission = (roleId, permissionKey) => {
     setRbacMatrix((prev) =>
-      prev.map((r) => {
-        if (r.id === roleId) {
-          const updated = {
-            ...r,
-            permissions: {
-              ...r.permissions,
-              [permissionKey]: !r.permissions[permissionKey]
-            }
-          };
-          logAudit('PERMISSION_MUTATED', `${r.name} -> ${permissionKey}`, 'SECURITY', `Toggled to ${updated.permissions[permissionKey]}`);
-          return updated;
-        }
-        return r;
-      })
+      prev.map((r) =>
+        r.id === roleId
+          ? { ...r, permissions: { ...r.permissions, [permissionKey]: !r.permissions[permissionKey] } }
+          : r
+      )
     );
   };
 
-  // Notification helpers
   const markNotificationRead = (notifId) => {
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === notifId ? { ...n, unread: false } : n))
-    );
+    setNotifications((prev) => prev.map((n) => (n.id === notifId ? { ...n, unread: false } : n)));
   };
 
   const markAllNotificationsRead = () => {
@@ -839,17 +1076,29 @@ export const AppProvider = ({ children }) => {
         users,
         project,
         setProject,
+        studentProjects,
         createProject,
+        switchProject,
+        deleteStudentProject,
+        dashboardSummary,
+        refreshDashboardSummary,
         tasks,
+        taskActivityLogs,
         addTask,
+        updateTaskDetails,
         moveTask,
         deleteTask,
         toggleSubtask,
         milestones,
+        createMilestone,
+        updateMilestone,
+        deleteMilestone,
         approveMilestone,
         requestRevision,
         documents,
+        uploadFileDocument,
         uploadDocument,
+        deleteDocument,
         studentProfile,
         saveStudentProfile,
         projectBlueprint,
@@ -857,6 +1106,19 @@ export const AppProvider = ({ children }) => {
         generateProjectBlueprint,
         feasibilityHistory,
         loadFeasibilityHistory,
+        activeWorkflow,
+        setActiveWorkflow,
+        scopeHistory,
+        loadScopeHistory,
+        scopeInteractions,
+        loadScopeInteractions,
+        generateScopeForProject,
+        saveProjectTechnologies,
+        checkScopeQuery,
+        submitWorkflowClarifications,
+        confirmWorkflow,
+        retryWorkflow,
+        resumeWorkflow,
         mentorMessages,
         sendMentorMessage,
         generatedReports,
@@ -876,7 +1138,6 @@ export const AppProvider = ({ children }) => {
         markAllNotificationsRead,
         recommendations,
         applyRecommendationToBoard,
-        // UI Navigation & Modals
         commandPaletteOpen,
         setCommandPaletteOpen,
         aiDrawerOpen,

@@ -18,7 +18,16 @@ except Exception:
     skill_assessment_bp = None
 
 from routes.feasibility import feasibility_bp
+from routes.scope import scope_bp
+from routes.workflows import workflows_bp
+from routes.projects import projects_bp
+from routes.documents import documents_bp
+from routes.tasks import tasks_bp
+from routes.milestones import milestones_bp
+from routes.milestone_timeline import milestone_timeline_bp
+from routes.reports import reports_bp
 from services.mongodb_service import init_mongo_indexes
+from services.workflow_runner import workflow_runner
 
 app = Flask(__name__)
 
@@ -27,6 +36,7 @@ app.config["SECRET_KEY"] = Config.SECRET_KEY
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_SECURE"] = False  # Local development only
+app.config["MAX_CONTENT_LENGTH"] = Config.MAX_UPLOAD_SIZE_BYTES + (1024 * 1024)
 
 # Allow React frontend to communicate with Flask
 CORS(
@@ -46,10 +56,19 @@ if auth_bp:
 if skill_assessment_bp:
     app.register_blueprint(skill_assessment_bp)
 app.register_blueprint(feasibility_bp)
+app.register_blueprint(scope_bp)
+app.register_blueprint(workflows_bp)
+app.register_blueprint(projects_bp)
+app.register_blueprint(documents_bp)
+app.register_blueprint(tasks_bp)
+app.register_blueprint(milestones_bp)
+app.register_blueprint(milestone_timeline_bp)
+app.register_blueprint(reports_bp)
 
-# Attempt MongoDB index initialization (non-blocking if DB not yet started)
+# Attempt MongoDB index initialization and crash recovery
 try:
     init_mongo_indexes()
+    workflow_runner.recover_interrupted_workflows()
 except Exception as _e:
     pass
 

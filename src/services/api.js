@@ -1,15 +1,58 @@
 /**
  * AETHERIS REST API Adapter Service
- * Interlaces React frontend with Python Flask REST API backend,
- * Gemini API Feasibility Analysis Agent, and MongoDB persistence.
+ * Connects React frontend exclusively to Python Flask REST API backend,
+ * Orchestrator Agent, Feasibility Analysis Agent, Integrated Teammate Scope Agent,
+ * ReportLab PDF Generator, GridFS Document Repository, and MongoDB Atlas persistence.
  */
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "";
 
 const delay = (ms = 180) => new Promise((resolve) => setTimeout(resolve, ms));
 
+export function mapScopeDocument(sDoc) {
+  if (!sDoc || !sDoc.scope_report_id) return null;
+  const sRep = sDoc.generated_scope || {};
+  return {
+    scopeReportId: sDoc.scope_report_id,
+    scopeVersion: sDoc.scope_version || 1,
+    scopeStatus: sDoc.scope_status || "completed",
+    createdAt: sDoc.created_at,
+    agentScopeId: sRep.agent_scope_id || sDoc.model_metadata?.agent_scope_id || null,
+    domainClassification: sRep.domain_classification || sDoc.input_snapshot?.project_domain || null,
+    scopeClassificationStatus: sRep.scope_classification_status || "WITHIN_SCOPE",
+    classificationConfidence: sRep.classification_confidence ?? null,
+    classificationReasoning: sRep.classification_reasoning || null,
+    allowedTopics: sRep.allowed_topics || [],
+    restrictedTopics: sRep.restricted_topics || [],
+    safetyRulesApplied: sRep.safety_rules_applied || [],
+    safetyCheckPassed: sRep.safety_check_passed ?? true,
+    responseValidationPassed: sRep.response_validation_passed ?? true,
+    langgraphRoutingPath: sRep.langgraph_routing_path || sDoc.model_metadata?.langgraph_routing_path || null,
+    knowledgeSourcesUsed: sRep.knowledge_sources_used || [],
+    conceptCheckResults: sRep.concept_check_results || [],
+    executionStatus: sRep.execution_status || "completed",
+    executionTimeMs: sRep.execution_time_ms ?? null,
+    overview: sRep.project_overview,
+    objectives: sRep.project_objectives || [],
+    requiredConcepts: sRep.required_concepts || [],
+    coreModules: sRep.core_modules || [],
+    functionalRequirements: sRep.functional_requirements || [],
+    nonFunctionalRequirements: sRep.non_functional_requirements || [],
+    inScope: sRep.in_scope_features || [],
+    outOfScope: sRep.out_of_scope_features || [],
+    projectBoundaries: sRep.project_boundaries || [],
+    limitations: sRep.limitations || [],
+    assumptions: sRep.assumptions || [],
+    dependencies: sRep.dependencies || [],
+    deliverables: sRep.expected_deliverables || [],
+    successCriteria: sRep.success_criteria || [],
+    clarificationQuestions: sRep.clarification_questions || [],
+    unrelatedTopicsExcluded: sRep.unrelated_topics_excluded || []
+  };
+}
+
 /**
- * Robust fetch wrapper with JSON parsing, 45s AbortController timeout, and structured HTTP error propagation.
+ * Robust fetch wrapper with JSON parsing, AbortController timeout, and structured HTTP error propagation.
  */
 async function request(endpoint, options = {}) {
   const cleanBase = API_BASE_URL ? API_BASE_URL.replace(/\/+$/, '') : '';
@@ -20,15 +63,17 @@ async function request(endpoint, options = {}) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
+  const isFormData = options.body instanceof FormData;
+  const headers = isFormData
+    ? { ...(options.headers || {}) }
+    : { 'Content-Type': 'application/json', ...(options.headers || {}) };
+
   try {
     const response = await fetch(url, {
-      headers: {
-        'Content-Type': 'application/json',
-        ...(options.headers || {})
-      },
+      ...options,
+      headers,
       credentials: 'include',
-      signal: controller.signal,
-      ...options
+      signal: controller.signal
     });
     clearTimeout(timeoutId);
 
@@ -47,7 +92,8 @@ async function request(endpoint, options = {}) {
   } catch (err) {
     clearTimeout(timeoutId);
     if (err.name === 'AbortError') {
-      throw new Error('Request timed out after 45s. The Gemini AI model is experiencing high demand. Please try again.');
+      const seconds = Math.round(timeoutMs / 1000);
+      throw new Error(`Request timed out after ${seconds}s. Please try again.`);
     }
     if (err.name === 'TypeError' && err.message.includes('fetch')) {
       throw new Error(`Cannot reach Flask backend at ${API_BASE_URL || 'localhost:5000'}. Ensure Flask is running on port 5000.`);
@@ -56,9 +102,41 @@ async function request(endpoint, options = {}) {
   }
 }
 
+async function downloadBinaryEndpoint(endpoint, fallbackFilename = "download.pdf") {
+  const cleanBase = API_BASE_URL ? API_BASE_URL.replace(/\/+$/, '') : '';
+  const cleanPath = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  const url = `${cleanBase}${cleanPath}`;
+
+  const response = await fetch(url, {
+    method: 'GET',
+    credentials: 'include'
+  });
+
+  if (!response.ok) {
+    const errJson = await response.json().catch(() => ({}));
+    throw new Error(errJson.error || errJson.message || `Download failed (${response.status})`);
+  }
+
+  const blob = await response.blob();
+  const disp = response.headers.get('Content-Disposition') || '';
+  const match = disp.match(/filename\*?=(?:UTF-8''|")?([^";\n]+)/i);
+  const filename = match ? decodeURIComponent(match[1].replace(/"/g, '').trim()) : fallbackFilename;
+
+  const blobUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = blobUrl;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(blobUrl);
+
+  return { filename, size: blob.size };
+}
+
 export const api = {
   // ============================================================
-  // Authentication Endpoints (Real Session Auth)
+  // Authentication & Student Profile (MongoDB Atlas)
   // ============================================================
 
   login: async ({ email, password }) => {
@@ -68,15 +146,22 @@ export const api = {
     });
   },
 
-  register: async ({ name, email, password }) => {
+  register: async ({ name, email, password, academic_level = 'Undergraduate' }) => {
     return await request('/api/v1/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ name, email, password })
+      body: JSON.stringify({ name, email, password, academic_level })
     });
   },
 
   getCurrentUser: async () => {
     return await request('/api/v1/auth/me');
+  },
+
+  updateProfile: async (updates) => {
+    return await request('/api/v1/auth/profile', {
+      method: 'PUT',
+      body: JSON.stringify(updates)
+    });
   },
 
   logout: async () => {
@@ -85,178 +170,87 @@ export const api = {
     });
   },
 
-  // Project endpoints
-  getProject: async (projectId = "proj_edge_ai_2026") => {
-    await delay();
-    return { status: 200, success: true, data: { id: projectId } };
-  },
-
-  // Task endpoints
-  createTask: async (taskPayload) => {
-    await delay(220);
-    return {
-      status: 201,
-      success: true,
-      data: {
-        ...taskPayload,
-        id: `TASK-${Math.floor(100 + Math.random() * 900)}`,
-        createdAt: new Date().toISOString()
-      }
-    };
-  },
-
-  updateTaskStatus: async (taskId, newStatus) => {
-    await delay(120);
-    return { status: 200, success: true, data: { id: taskId, status: newStatus } };
-  },
-
-  deleteTask: async (taskId) => {
-    await delay(150);
-    return { status: 200, success: true, data: { id: taskId } };
-  },
-
-  // Milestone actions
-  approveMilestone: async (milestoneId, reviewerName, feedback) => {
-    await delay(250);
-    return {
-      status: 200,
-      success: true,
-      data: {
-        id: milestoneId,
-        status: "approved",
-        reviewedBy: reviewerName,
-        approvedAt: new Date().toISOString(),
-        grade: "96 / 100 (A)",
-        feedback: feedback || "Verified and approved by faculty committee."
-      }
-    };
-  },
-
-  requestMilestoneRevision: async (milestoneId, notes) => {
-    await delay(200);
-    return {
-      status: 200,
-      success: true,
-      data: {
-        id: milestoneId,
-        status: "revision_requested",
-        feedback: notes
-      }
-    };
-  },
-
-  // Document annotations
-  saveAnnotation: async (docId, annotation) => {
-    await delay(180);
-    return {
-      status: 201,
-      success: true,
-      data: {
-        ...annotation,
-        id: `ann-${Date.now()}`,
-        timestamp: new Date().toISOString()
-      }
-    };
-  },
-
-  // AI tools
-  generateRoadmap: async (proposalText) => {
-    await delay(800);
-    return {
-      status: 200,
-      success: true,
-      data: {
-        sprintsGenerated: 4,
-        confidence: 0.94,
-        milestones: [
-          "Phase 1: Sensor Hardware Ingestion & Calibration",
-          "Phase 2: INT8 TensorRT Engine Compilation",
-          "Phase 3: 5.9GHz V2X Mesh Transmission Pipeline",
-          "Phase 4: Field Latency & Thesis Defense"
-        ]
-      }
-    };
-  },
-
-  analyzeRiskTelemetry: async (projectId) => {
-    await delay(600);
-    return {
-      status: 200,
-      success: true,
-      data: {
-        telemetryScore: 88,
-        bottlenecksIdentified: 1,
-        recommendation: "Thermal headroom throttles at 82°C. Mitigate with active duty cycle."
-      }
-    };
-  },
-
   // ============================================================
-  // Feasibility Analysis Agent Endpoints (Milestone 2)
+  // Student Projects & Dashboard Summary
   // ============================================================
 
-  /**
-   * Submits student project inputs to Flask backend for dynamic Gemini analysis
-   * and MongoDB storage.
-   */
-  analyzeFeasibility: async (payload) => {
-    return await request('/api/feasibility/analyze', {
+  getStudentProjects: async () => {
+    return await request('/api/projects');
+  },
+
+  getProject: async (projectId) => {
+    return await request(`/api/projects/${projectId}`);
+  },
+
+  saveProject: async (projectPayload) => {
+    return await request('/api/projects', {
       method: 'POST',
-      body: JSON.stringify(payload)
+      body: JSON.stringify(projectPayload)
     });
   },
 
-  /**
-   * Retrieves a previously stored feasibility report by unique report_id.
-   */
+  updateProject: async (projectId, updates) => {
+    return await request(`/api/projects/${encodeURIComponent(projectId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(updates)
+    });
+  },
+
+  deleteProject: async (projectId) => {
+    return await request(`/api/projects/${projectId}`, {
+      method: 'DELETE'
+    });
+  },
+
+  getDashboardSummary: async (projectId) => {
+    return await request(`/api/v1/projects/${projectId}/dashboard-summary`);
+  },
+
+  // ============================================================
+  // Feasibility Analysis Agent Endpoints
+  // ============================================================
+
+  analyzeFeasibility: async (payload) => {
+    return await request('/api/feasibility/analyze', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeout: 240000
+    });
+  },
+
   getFeasibilityReport: async (reportId) => {
     return await request(`/api/feasibility/reports/${reportId}`);
   },
 
-  /**
-   * Retrieves the latest feasibility report for a project from MongoDB.
-   */
   getProjectFeasibility: async (projectId) => {
     return await request(`/api/projects/${projectId}/feasibility`);
   },
 
-  /**
-   * Retrieves chronological history of feasibility reports for revision comparison.
-   */
   getProjectFeasibilityHistory: async (projectId, limit = 10) => {
     return await request(`/api/projects/${projectId}/feasibility/history?limit=${limit}`);
   },
 
-  /**
-   * Retrieves the latest feasibility report across all projects for the authenticated student.
-   * Primary method for state restoration across page reloads and re-logins.
-   */
   getStudentLatestFeasibility: async () => {
     return await request('/api/student/feasibility/latest');
   },
 
-  /**
-   * Retrieves chronological history of feasibility reports for the authenticated student.
-   */
   getStudentFeasibilityHistory: async (limit = 15) => {
     return await request(`/api/student/feasibility/history?limit=${limit}`);
   },
 
-  /**
-   * Checks health and connection status of MongoDB and Gemini configuration.
-   */
   getFeasibilityHealth: async () => {
     return await request('/api/feasibility/health');
   },
 
   // ============================================================
-  // Skill Assessment Endpoints (Integrated for teammate module)
+  // Skill Assessment Endpoints (MongoDB Atlas Backed)
   // ============================================================
 
   generateSkillQuestions: async (skills) => {
     return await request('/api/v1/skill-assessment/generate', {
       method: 'POST',
-      body: JSON.stringify({ skills })
+      body: JSON.stringify({ skills }),
+      timeout: 180000
     });
   },
 
@@ -267,14 +261,14 @@ export const api = {
     });
   },
 
+  getSkillAssessmentHistory: async () => {
+    return await request('/api/v1/skill-assessment/history');
+  },
+
   // ============================================================
-  // Project Blueprint Pipeline Integration
+  // Multi-Agent Workflow Orchestrator
   // ============================================================
 
-  /**
-   * Executes the multi-agent pipeline. Stage 1 (Feasibility Analysis Agent)
-   * is fully dynamic, driven by Flask backend, Gemini API, and MongoDB.
-   */
   generateProjectBlueprint: async ({
     idea,
     profile,
@@ -287,19 +281,24 @@ export const api = {
     preferredTechnologies = [],
     availableResources = [],
     constraints = [],
+    academicLevel = "Undergraduate",
+    budget = "Zero Budget / Free Tier Only",
     previousReportId = null,
     isReanalysis = false,
     clarificationAnswers = {},
     revisedProblemStatement = null
   }) => {
-    // 1. Call real dynamic Feasibility Analysis Agent backend
     const effectiveProjectId = projectId || `proj_${Date.now()}`;
-    const feasibilityResult = await api.analyzeFeasibility({
-      student_id: profile?.id ? String(profile.id) : "student_unknown",
+    const studentId = profile?.id ? String(profile.id) : "";
+
+    const startRes = await api.startWorkflow({
+      student_id: studentId,
       project_id: effectiveProjectId,
       project_title: projectTitle,
       problem_statement: idea,
       domain,
+      academic_level: academicLevel || profile?.academicLevel || "Undergraduate",
+      budget: budget || "Zero Budget / Free Tier Only",
       student_skills: profile?.skills || [],
       student_skill_assessment: profile?.skillAssessment || null,
       team_size: teamSize,
@@ -314,20 +313,49 @@ export const api = {
       revised_problem_statement: revisedProblemStatement || null
     });
 
-    const report = feasibilityResult?.data?.report || feasibilityResult?.data || {};
-    const metadata = feasibilityResult?.data?.metadata || {};
-    const reportId = feasibilityResult?.data?.report_id || "";
+    const workflowId = startRes?.workflow_id;
+    let workflowData = startRes?.workflow;
 
-    // 2. Downstream Scope Context from Feasibility Agent
-    const downstream = feasibilityResult?.data?.downstream_scope_context || {};
+    if (!workflowId) {
+      throw new Error("Orchestrator did not return a workflow ID.");
+    }
 
-    const reportVersion = report.report_version || metadata.report_version || 1;
-    const isReanalysisFlag = Boolean(report.is_reanalysis ?? metadata.is_reanalysis);
-    const resolvedConcerns = report.resolved_concerns || [];
-    const remainingConcerns = report.remaining_concerns || [];
-    const newConcerns = report.new_concerns || [];
+    const maxPollAttempts = 160;
+    let attempts = 0;
 
-    // 3. Assemble integrated Blueprint with actual Feasibility Agent outputs
+    while (attempts < maxPollAttempts) {
+      await delay(1500);
+      attempts++;
+
+      const pollRes = await api.getWorkflowStatus(workflowId);
+      if (pollRes?.success && pollRes?.workflow) {
+        workflowData = pollRes.workflow;
+        const status = workflowData.workflow_status;
+
+        if (
+          status === "completed" ||
+          status === "awaiting_clarification" ||
+          status === "awaiting_confirmation" ||
+          status === "paused_not_feasible" ||
+          status === "failed"
+        ) {
+          break;
+        }
+      }
+    }
+
+    const resultsRes = await api.getWorkflowResults(workflowId);
+    if (!resultsRes?.success) {
+      throw new Error("Failed to retrieve workflow results.");
+    }
+
+    const feasDoc = resultsRes.feasibility_report || {};
+    const feasRep = feasDoc.feasibility_report || {};
+    const scopeDoc = resultsRes.scope_report || {};
+
+    const reportId = feasDoc.report_id || "";
+    const reportVersion = feasDoc.report_version || 1;
+
     return {
       status: 200,
       success: true,
@@ -337,124 +365,499 @@ export const api = {
         projectId: effectiveProjectId,
         reportId,
         reportVersion,
-        isReanalysis: isReanalysisFlag,
-        metadata,
-        generatedAt: new Date().toISOString(),
-        feasibility: {
-          score: report.feasibility_score,
-          verdict: report.verdict,
-          reportVersion,
-          previousReportId: report.previous_report_id || metadata.previous_report_id || null,
-          isReanalysis: isReanalysisFlag,
-          resolvedConcerns,
-          remainingConcerns,
-          newConcerns,
-          categoryScores: report.category_scores || {},
-          categoryExplanations: report.category_explanations || {},
-          reasoning: report.category_explanations?.technical_feasibility || "Evaluated by Feasibility Analysis Agent.",
-          refinedProblemStatement: report.refined_problem_statement || idea,
-          strengths: report.strengths || [],
-          concerns: report.concerns || [],
-          suggestedChanges: report.suggested_changes || [],
-          clarifyingQuestions: report.clarifying_questions || [],
-          skillGaps: report.skill_gaps || [],
-          learningRequirements: report.learning_requirements || [],
-          criticalBlockers: report.critical_blockers || [],
-          missingInformation: report.missing_information || [],
-          assumptions: report.assumptions || [],
-          schemaVersion: report.schema_version || "1.0",
-          downstreamScopeContext: downstream
+        isReanalysis: Boolean(feasDoc.is_reanalysis),
+        workflowId,
+        workflow: workflowData,
+        executions: resultsRes.executions || [],
+        metadata: {
+          workflow_id: workflowId,
+          feasibility_report_id: reportId,
+          scope_report_id: scopeDoc.scope_report_id,
+          gemini_model: feasDoc.gemini_model_name,
+          execution_mode: feasDoc.execution_mode || "live",
+          created_at: feasDoc.created_at
         },
-        scope: null,
+        generatedAt: feasDoc.created_at || new Date().toISOString(),
+        feasibility: feasDoc.report_id ? {
+          score: feasDoc.feasibility_score,
+          verdict: feasDoc.verdict,
+          reportVersion,
+          previousReportId: feasDoc.previous_report_id || null,
+          isReanalysis: Boolean(feasDoc.is_reanalysis),
+          resolvedConcerns: feasRep.resolved_concerns || [],
+          remainingConcerns: feasRep.remaining_concerns || [],
+          newConcerns: feasRep.new_concerns || [],
+          categoryScores: feasRep.category_scores || {},
+          categoryExplanations: feasRep.category_explanations || {},
+          reasoning: feasRep.category_explanations?.technical_feasibility || "Evaluated by Feasibility Analysis Agent.",
+          refinedProblemStatement: feasRep.refined_problem_statement || idea,
+          strengths: feasRep.strengths || [],
+          concerns: feasRep.concerns || [],
+          suggestedChanges: feasRep.suggested_changes || [],
+          clarifyingQuestions: feasRep.clarifying_questions || [],
+          skillGaps: feasRep.skill_gaps || [],
+          learningRequirements: feasRep.learning_requirements || [],
+          criticalBlockers: feasRep.critical_blockers || [],
+          missingInformation: feasRep.missing_information || [],
+          assumptions: feasRep.assumptions || [],
+          schemaVersion: feasRep.schema_version || "1.0",
+          downstreamScopeContext: feasDoc.downstream_scope_context || null
+        } : null,
+        scope: mapScopeDocument(scopeDoc),
         technologyStack: null,
         weeklyPlan: null,
         risks: [
-          ...(report.critical_blockers || []).map((b) => ({ level: "High", risk: b, mitigation: "Address blocker before coding." })),
-          ...(report.concerns || []).map((c) => ({ level: "Medium", risk: c, mitigation: "Time-box and monitor in weekly sprint." }))
+          ...(feasRep.critical_blockers || []).map((b) => ({ level: "High", risk: b, mitigation: "Address blocker before coding." })),
+          ...(feasRep.concerns || []).map((c) => ({ level: "Medium", risk: c, mitigation: "Time-box and monitor in weekly sprint." }))
         ].slice(0, 4)
       }
     };
   },
 
-  askMentor: async ({ message, blueprint }) => {
-    await delay(450);
-    return {
-      status: 200,
-      success: true,
-      data: {
-        message: `For "${blueprint?.idea || 'your project'}", your Feasibility verdict was "${blueprint?.feasibility?.verdict || 'evaluated'}". Next action: ${message.trim()}. Maintain regular git commits and present your weekly milestone to your faculty director.`
-      }
-    };
+  startWorkflow: async (payload) => {
+    return await request('/api/v1/workflows/start', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
   },
 
-  generateProjectReport: async ({ type, blueprint, profile }) => {
-    await delay(600);
-    const reportTitles = {
-      synopsis: "Project Synopsis",
-      methodology: "Project Methodology",
-      progress: "Project Progress Report"
-    };
+  getWorkflowStatus: async (workflowId) => {
+    return await request(`/api/v1/workflows/${workflowId}`);
+  },
 
-    const feas = blueprint?.feasibility || {};
+  getProjectLatestWorkflow: async (projectId) => {
+    return await request(`/api/v1/projects/${projectId}/workflows/latest`);
+  },
 
-    return {
-      status: 201,
-      success: true,
-      data: {
-        id: `report-${Date.now()}`,
-        name: `${reportTitles[type] || "Project Report"} - ${new Date().toISOString().slice(0, 10)}.txt`,
-        type,
-        title: reportTitles[type] || "Project Report",
-        generatedAt: new Date().toISOString(),
-        content: [
-          "============================================================",
-          `AETHERIS ACADEMIC OS — ${reportTitles[type] || "Project Report"}`,
-          "============================================================",
-          `Project Title: ${blueprint?.projectTitle || "Student Capstone Project"}`,
-          `Student Lead: ${profile?.name || "Student Researcher"}`,
-          `Submission ID: ${blueprint?.reportId || "N/A"}`,
-          `Generated: ${new Date().toLocaleString()}`,
-          "",
-          "--- FEASIBILITY AGENT EVALUATION ---",
-          `Verdict: ${feas.verdict || "N/A"}`,
-          `Overall Score: ${feas.score !== null && feas.score !== undefined ? `${feas.score} / 10` : "Under Review / Too Vague"}`,
-          "",
-          "Refined Problem Statement:",
-          feas.refinedProblemStatement || blueprint?.idea || "N/A",
-          "",
-          "Category Breakdown:",
-          feas.categoryScores
-            ? Object.entries(feas.categoryScores)
-                .map(([cat, sc]) => `  • ${cat.replace(/_/g, ' ').toUpperCase()}: ${sc !== null ? `${sc}/10` : 'N/A'}`)
-                .join("\n")
-            : "  • No category breakdown available",
-          "",
-          "Category Reasoning:",
-          feas.categoryExplanations
-            ? Object.entries(feas.categoryExplanations)
-                .map(([cat, exp]) => `  • ${cat.replace(/_/g, ' ').toUpperCase()}: ${exp}`)
-                .join("\n")
-            : "  • N/A",
-          "",
-          "Identified Strengths:",
-          (feas.strengths || []).map((s) => `  [+] ${s}`).join("\n") || "  None noted",
-          "",
-          "Concerns & Risks:",
-          (feas.concerns || []).map((c) => `  [-] ${c}`).join("\n") || "  None noted",
-          "",
-          "Recommended Changes:",
-          (feas.suggestedChanges || []).map((c) => `  [*] ${c}`).join("\n") || "  None noted",
-          "",
-          "Skill Gaps & Learning Requirements:",
-          (feas.skillGaps || []).map((g) => `  [!] Gap: ${g}`).join("\n") || "  None noted",
-          (feas.learningRequirements || []).map((l) => `  [>] Study: ${l}`).join("\n") || "",
-          "",
-          "Critical Blockers:",
-          (feas.criticalBlockers || []).map((b) => `  [X] BLOCKER: ${b}`).join("\n") || "  No critical blockers",
-          "",
-          "============================================================"
-        ].join("\n")
-      }
-    };
+  getProjectWorkflows: async (projectId) => {
+    return await request(`/api/v1/projects/${projectId}/workflows`);
+  },
+
+  submitWorkflowClarifications: async (workflowId, answers) => {
+    return await request(`/api/v1/workflows/${workflowId}/clarifications`, {
+      method: 'POST',
+      body: JSON.stringify({ answers }),
+      timeout: 240000
+    });
+  },
+
+  confirmWorkflow: async (workflowId, action = 'approve', revisedStatement = null) => {
+    return await request(`/api/v1/workflows/${workflowId}/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ action, revised_statement: revisedStatement }),
+      timeout: 240000
+    });
+  },
+
+  retryWorkflow: async (workflowId, stageName = null) => {
+    return await request(`/api/v1/workflows/${workflowId}/retry`, {
+      method: 'POST',
+      body: JSON.stringify({ stage_name: stageName }),
+      timeout: 240000
+    });
+  },
+
+  resumeWorkflow: async (workflowId) => {
+    return await request(`/api/v1/workflows/${workflowId}/resume`, {
+      method: 'POST',
+      timeout: 240000
+    });
+  },
+
+  getWorkflowResults: async (workflowId) => {
+    return await request(`/api/v1/workflows/${workflowId}/results`);
+  },
+
+  runWorkflowMilestones: async (workflowId) => {
+    return await request(`/api/v1/workflows/${workflowId}/milestones/plan`, {
+      method: 'POST',
+      timeout: 240000
+    });
+  },
+
+  getAgentsRegistry: async () => {
+    return await request('/api/v1/agents/registry');
+  },
+
+  // ============================================================
+  // Integrated Scope Agent (Report + Teammate Classification + Q&A)
+  // ============================================================
+
+  generateScope: async (payload) => {
+    return await request('/api/v1/scope/generate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeout: 240000
+    });
+  },
+
+  checkProjectScope: async (projectId, question) => {
+    return await request('/api/v1/scope/check', {
+      method: 'POST',
+      body: JSON.stringify({ project_id: projectId, question })
+    });
+  },
+
+  chatProjectScope: async (projectId, question, sessionId = null) => {
+    return await request('/api/v1/scope/chat', {
+      method: 'POST',
+      body: JSON.stringify({ project_id: projectId, question, session_id: sessionId })
+    });
+  },
+
+  getProjectScopeInteractions: async (projectId) => {
+    return await request(`/api/v1/projects/${projectId}/scope/interactions`);
+  },
+
+  getScopeReport: async (reportId) => {
+    return await request(`/api/v1/scope/reports/${reportId}`);
+  },
+
+  getProjectLatestScope: async (projectId) => {
+    return await request(`/api/v1/projects/${projectId}/scope/latest`);
+  },
+
+  getProjectScopeHistory: async (projectId) => {
+    return await request(`/api/v1/projects/${projectId}/scope/history`);
+  },
+
+  getScopeHealth: async () => {
+    return await request('/api/v1/scope/health');
+  },
+
+  // ============================================================
+  // Blueprint Generated Reports & Backend ReportLab PDF Downloads
+  // ============================================================
+
+  generateProjectReport: async ({ projectId, reportType }) => {
+    return await request('/api/v1/reports/generate', {
+      method: 'POST',
+      body: JSON.stringify({ project_id: projectId, report_type: reportType }),
+      timeout: 180000
+    });
+  },
+
+  getProjectGeneratedReports: async (projectId) => {
+    return await request(`/api/v1/projects/${projectId}/reports`);
+  },
+
+  downloadReportPdf: async (reportType, reportId, fallbackName) => {
+    return await downloadBinaryEndpoint(
+      `/api/v1/reports/pdf/${reportType}/${reportId}`,
+      fallbackName || `AETHERIS_${reportType}_Report.pdf`
+    );
+  },
+
+  // ============================================================
+  // Document Library (GridFS Upload, Preview, Download, Annotations)
+  // ============================================================
+
+  getDocuments: async (projectId = "", query = "", source = "all") => {
+    const params = new URLSearchParams();
+    if (projectId) params.append("project_id", projectId);
+    if (query) params.append("q", query);
+    if (source && source !== "all") params.append("source", source);
+    return request(`/api/documents?${params.toString()}`);
+  },
+
+  uploadMultipartDocument: async ({ file, projectId, title, category, summary, version = "v1.0" }) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("project_id", projectId);
+    if (title) formData.append("title", title);
+    if (category) formData.append("category", category);
+    if (summary) formData.append("summary", summary);
+    if (version) formData.append("version", version);
+
+    return request('/api/documents/upload', {
+      method: 'POST',
+      body: formData,
+      timeout: 120000
+    });
+  },
+
+  downloadDocumentFile: async (docId, fallbackName = "document") => {
+    return await downloadBinaryEndpoint(`/api/documents/${docId}/download`, fallbackName);
+  },
+
+  deleteDocument: async (docId) => {
+    return request(`/api/documents/${docId}`, {
+      method: "DELETE"
+    });
+  },
+
+  addDocumentAnnotation: async (docId, annotationData) => {
+    return request(`/api/documents/${docId}/annotations`, {
+      method: "POST",
+      body: JSON.stringify(annotationData)
+    });
+  },
+
+  resolveDocumentAnnotation: async (docId, annotationId) => {
+    return request(`/api/documents/${docId}/annotations/${annotationId}/resolve`, {
+      method: "PATCH"
+    });
+  },
+
+  // ============================================================
+  // Kanban Tasks & Task Activity Logs
+  // ============================================================
+
+  getTasks: async (projectId = "") => {
+    const params = new URLSearchParams();
+    if (projectId) params.append("project_id", projectId);
+    return request(`/api/tasks?${params.toString()}`);
+  },
+
+  createTask: async (taskData) => {
+    return request("/api/tasks", {
+      method: "POST",
+      body: JSON.stringify(taskData)
+    });
+  },
+
+  updateTask: async (taskId, updates) => {
+    return request(`/api/tasks/${taskId}`, {
+      method: "PATCH",
+      body: JSON.stringify(updates)
+    });
+  },
+
+  deleteTask: async (taskId) => {
+    return request(`/api/tasks/${taskId}`, {
+      method: "DELETE"
+    });
+  },
+
+  getTaskActivity: async (taskId) => {
+    return request(`/api/tasks/${taskId}/activity`);
+  },
+
+  getProjectTaskActivity: async (projectId) => {
+    return request(`/api/tasks/project/${projectId}/activity`);
+  },
+
+  // ============================================================
+  // Milestone Timeline (MongoDB Atlas Backed)
+  // ============================================================
+
+  getProjectMilestones: async (projectId) => {
+    return request(`/api/v1/projects/${projectId}/milestones`);
+  },
+
+  createMilestone: async (payload) => {
+    return request('/api/v1/milestones', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  updateMilestone: async (milestoneId, updates) => {
+    return request(`/api/v1/milestones/${milestoneId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(updates)
+    });
+  },
+
+  deleteMilestone: async (milestoneId) => {
+    return request(`/api/v1/milestones/${milestoneId}`, {
+      method: 'DELETE'
+    });
+  },
+
+  // ============================================================
+  // Conversational AI Project Mentor
+  // ============================================================
+
+  askMentor: async ({ projectId, message }) => {
+    return await request('/api/v1/mentor/ask', {
+      method: 'POST',
+      body: JSON.stringify({ project_id: projectId, message }),
+      timeout: 120000
+    });
+  },
+
+  getMentorHistory: async (projectId) => {
+    return await request(`/api/v1/projects/${projectId}/mentor/history`);
   }
+};
+
+// ============================================================
+// Integrated Milestone & Timeline Planning Agent API
+// ============================================================
+
+export const milestoneAgentApi = {
+  getProjects: () => request('/api/v1/milestone-agent/projects'),
+
+  createProject: (payload) =>
+    request('/api/v1/milestone-agent/projects', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getOverview: (projectId) =>
+    request(`/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/overview`),
+
+  updateProjectDetails: (projectId, payload) =>
+    request(`/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/details`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  updateProjectTeam: (projectId, payload) =>
+    request(`/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/team`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  updateScheduleWindow: (projectId, payload) =>
+    request(`/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/schedule`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  getMembers: (projectId) =>
+    request(`/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/members`),
+
+  getMilestones: (projectId) =>
+    request(`/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/milestones`),
+
+  createMilestone: (projectId, data) =>
+    request(`/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/milestones`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  updateMilestone: (projectId, milestoneId, data) =>
+    request(
+      `/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/milestones/${encodeURIComponent(milestoneId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(data),
+      }
+    ),
+
+  deleteMilestone: (projectId, milestoneId) =>
+    request(
+      `/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/milestones/${encodeURIComponent(milestoneId)}`,
+      { method: 'DELETE' }
+    ),
+
+  generateWeeklyPlan: (projectId, body = {}) =>
+    request(`/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/weekly-plan/generate`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  getWeeklyPlan: (projectId) =>
+    request(`/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/weekly-plan`),
+
+  createTask: (projectId, data) =>
+    request(`/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/tasks`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  updateTask: (projectId, taskId, data) =>
+    request(
+      `/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(data),
+      }
+    ),
+
+  rescheduleTask: (projectId, taskId, data) =>
+    request(
+      `/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/reschedule`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(data),
+      }
+    ),
+
+  deleteTask: (projectId, taskId) =>
+    request(
+      `/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}`,
+      { method: 'DELETE' }
+    ),
+
+  getTeamAllocation: (projectId) =>
+    request(`/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/team-allocation`),
+
+  getProgress: (projectId) =>
+    request(`/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/progress`),
+
+  getDeadlines: (projectId) =>
+    request(`/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/deadlines`),
+
+  syncDeadlines: (projectId) =>
+    request(`/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/deadlines/sync`, {
+      method: 'POST',
+    }),
+
+  acknowledgeAlert: (projectId, alertId) =>
+    request(
+      `/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/alerts/${encodeURIComponent(alertId)}/acknowledge`,
+      { method: 'PATCH' }
+    ),
+
+  getReports: (projectId) =>
+    request(`/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/reports`),
+
+  generateReport: (projectId, weekNumber = null) =>
+    request(`/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/reports/generate`, {
+      method: 'POST',
+      body: JSON.stringify(weekNumber ? { week_number: weekNumber } : {}),
+    }),
+
+  getReportPdfUrl: (projectId, reportId) =>
+    `${API_BASE_URL}/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/reports/${encodeURIComponent(reportId)}/pdf`,
+
+  downloadReportPdf: async (projectId, reportId, fallbackFilename = 'weekly_progress_report.pdf') =>
+    downloadBinaryEndpoint(
+      `/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/reports/${encodeURIComponent(reportId)}/pdf`,
+      fallbackFilename
+    ),
+
+  getAiProposals: (projectId) =>
+    request(`/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/ai/proposals`),
+
+  generateAiPlan: (projectId, data) =>
+    request(`/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/ai/plan`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+      timeout: 240000,
+    }),
+
+  generateAdaptivePlan: (projectId, data = {}) =>
+    request(`/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/ai/adaptive-plan`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+      timeout: 240000,
+    }),
+
+  askAiAssistant: (projectId, question, proposalId = null) =>
+    request(`/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/ai/assistant`, {
+      method: 'POST',
+      body: JSON.stringify({ question, proposal_id: proposalId }),
+      timeout: 180000,
+    }),
+
+  approveAiProposal: (projectId, proposalId, selection = null) =>
+    request(
+      `/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/ai/proposals/${encodeURIComponent(proposalId)}/approve`,
+      {
+        method: 'POST',
+        body: JSON.stringify(selection ? { selection } : {}),
+      }
+    ),
+
+  rejectAiProposal: (projectId, proposalId) =>
+    request(
+      `/api/v1/milestone-agent/projects/${encodeURIComponent(projectId)}/ai/proposals/${encodeURIComponent(proposalId)}/reject`,
+      {
+        method: 'POST',
+      }
+    ),
 };

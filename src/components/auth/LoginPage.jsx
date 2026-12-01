@@ -452,7 +452,7 @@ export const LoginPage = ({ onClose }) => {
                 </div>
                 <div className="flex justify-between">
                   <span>Report Store:</span>
-                  <span className="text-[#38BDF8]">MongoDB academic_mentor</span>
+                  <span className="text-[#38BDF8]">MongoDB Atlas (academic_mentor_integration)</span>
                 </div>
               </div>
             </div>
@@ -468,7 +468,7 @@ export const LoginPage = ({ onClose }) => {
         <div className="flex items-center gap-4">
           <span className="text-emerald-400 flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-            Backend: Port 5000 • MongoDB: Port 27017
+            Backend: Port 5000 • MongoDB Atlas
           </span>
         </div>
       </div>

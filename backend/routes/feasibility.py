@@ -15,6 +15,7 @@ from pydantic import ValidationError
 from services.feasibility_service import FeasibilityService
 from services.gemini_service import (
     GeminiServiceError,
+    GeminiTimeoutError,
     GeminiUnavailableError,
     GeminiRateLimitError,
     GeminiAuthError,
@@ -70,6 +71,34 @@ def analyze_feasibility_endpoint():
         result = feasibility_service.analyze_and_store(
             raw_input_dict=data, current_user_id=data.get("student_id")
         )
+
+        # Synchronize project document in MongoDB Atlas
+        try:
+            from repositories.project_repository import ProjectRepository
+            p_repo = ProjectRepository()
+            rep = result.get("report") or {}
+            p_repo.upsert_project({
+                "project_id": data.get("project_id"),
+                "project_title": data.get("project_title"),
+                "problem_statement": data.get("problem_statement"),
+                "domain": data.get("domain"),
+                "academic_level": data.get("academic_level"),
+                "student_skills": data.get("student_skills"),
+                "team_size": data.get("team_size"),
+                "duration_weeks": data.get("duration_weeks"),
+                "available_hours_per_week": data.get("available_hours_per_week"),
+                "budget": data.get("budget"),
+                "preferred_technologies": data.get("preferred_technologies"),
+                "available_resources": data.get("available_resources"),
+                "constraints": data.get("constraints"),
+                "latest_report_id": result.get("report_id"),
+                "latest_score": rep.get("feasibility_score"),
+                "latest_verdict": rep.get("verdict"),
+                "latest_version": rep.get("report_version", 1)
+            }, student_id=data.get("student_id"))
+        except Exception as _proj_sync_err:
+            logger.warning(f"Project document synchronization note: {_proj_sync_err}")
+
         return jsonify({"success": True, "data": result}), 201
 
     except ValidationError as val_err:
@@ -79,6 +108,14 @@ def analyze_feasibility_endpoint():
             "error": "Invalid submission format.",
             "details": val_err.errors()
         }), 422
+
+    except GeminiTimeoutError as timeout_err:
+        logger.error(f"Gemini timeout (504): {timeout_err}")
+        return jsonify({
+            "success": False,
+            "error": str(timeout_err),
+            "code": "GEMINI_TIMEOUT"
+        }), 504
 
     except GeminiUnavailableError as unavail_err:
         logger.error(f"Gemini unavailable (503): {unavail_err}")
