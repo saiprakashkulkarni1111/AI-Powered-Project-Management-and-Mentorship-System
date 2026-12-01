@@ -184,6 +184,15 @@ export const AppProvider = ({ children }) => {
     logAudit('USER_LOGGED_OUT', currentUser.name, 'INFO', 'User signed out to Login Gateway');
   };
 
+  const handleSessionExpired = () => {
+    setAuthenticatedUser(null);
+    setShowLoginPage(true);
+    ['aetheris_access_token', 'aetheris_user', 'aetheris_role'].forEach((key) => {
+      sessionStorage.removeItem(key);
+      localStorage.removeItem(key);
+    });
+  };
+
   // Helper to log audit actions
   const logAudit = (action, resource, severity = 'INFO', details = '') => {
     const newLog = {
@@ -567,6 +576,7 @@ export const AppProvider = ({ children }) => {
         login,
         register,
         requestLoginOtp,
+        handleSessionExpired,
         logout,
         searchQuery,
         setSearchQuery,

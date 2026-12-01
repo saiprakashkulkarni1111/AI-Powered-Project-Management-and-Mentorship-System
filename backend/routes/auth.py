@@ -1,141 +1,153 @@
+"""MongoDB-backed Authentication & Account Management routes."""
 
-from flask import Blueprint, request, jsonify, session
-import mysql.connector
-import bcrypt
-from config import Config
+from flask import Blueprint, jsonify, request, session
+from pymongo.errors import PyMongoError
+
+from db.mongo import (
+    MongoConfigError,
+    format_mongo_error_message,
+    get_db,
+    is_mongo_connection_error,
+)
+from services.auth_service import (
+    AuthServiceError,
+    get_session_user_doc,
+    login_user,
+    register_user,
+    request_password_reset,
+    reset_password,
+    serialize_public_user,
+    update_user_technical_skills,
+)
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/api/v1/auth")
 
 
-def get_db_connection():
-    return mysql.connector.connect(
-        host=Config.DB_HOST,
-        user=Config.DB_USER,
-        password=Config.DB_PASSWORD,
-        database=Config.DB_NAME
-    )
+def _error_response(err: AuthServiceError):
+    body = {"error": err.message, "message": err.message, **err.extra}
+    return jsonify(body), err.status_code
 
 
-# STUDENT REGISTRATION
 @auth_bp.route("/register", methods=["POST"])
 def register():
     data = request.get_json(silent=True) or {}
-
-    name = data.get("name", "").strip()
-    email = data.get("email", "").strip().lower()
-    password = data.get("password", "")
-
-    if not name or not email or not password:
-        return jsonify({"message": "All fields are required."}), 400
-
-    if len(password.encode("utf-8")) > 72:
-        return jsonify({"message": "Password is too long."}), 400
-
-    if len(password) < 8:
-        return jsonify({"message": "Password must contain at least 8 characters."}), 400
-
-    password_hash = bcrypt.hashpw(
-        password.encode("utf-8"),
-        bcrypt.gensalt()
-    ).decode("utf-8")
-
-    connection = None
-    cursor = None
-
     try:
-        connection = get_db_connection()
-        cursor = connection.cursor()
-
-        cursor.execute(
-            """
-            INSERT INTO users (name, email, password_hash, role)
-            VALUES (%s, %s, %s, 'student')
-            """,
-            (name, email, password_hash)
-        )
-
-        connection.commit()
-
-        return jsonify({
-            "message": "Student account created successfully."
-        }), 201
-
-    except mysql.connector.IntegrityError:
-        return jsonify({"message": "This email is already registered."}), 409
-
-    except mysql.connector.Error:
-        return jsonify({"message": "Database error occurred."}), 500
-
-    finally:
-        if cursor:
-            cursor.close()
-        if connection and connection.is_connected():
-            connection.close()
+        db = get_db()
+        result = register_user(db, data)
+        return jsonify(result), 201
+    except AuthServiceError as err:
+        return _error_response(err)
+    except MongoConfigError as err:
+        return jsonify({"error": str(err), "message": str(err)}), 503
+    except PyMongoError as err:
+        if is_mongo_connection_error(err):
+            msg = format_mongo_error_message(err)
+            return jsonify({"error": msg, "message": msg}), 503
+        return jsonify({"error": "Database error occurred.", "message": "Database error occurred."}), 500
 
 
-# USER LOGIN
 @auth_bp.route("/login", methods=["POST"])
 def login():
     data = request.get_json(silent=True) or {}
-
-    email = data.get("email", "").strip().lower()
-    password = data.get("password", "")
-
-    if not email or not password:
-        return jsonify({"message": "Email and password are required."}), 400
-
-    connection = None
-    cursor = None
-
     try:
-        connection = get_db_connection()
-        cursor = connection.cursor(dictionary=True)
+        db = get_db()
+        result = login_user(db, data)
+        return jsonify(result), 200
+    except AuthServiceError as err:
+        return _error_response(err)
+    except MongoConfigError as err:
+        return jsonify({"error": str(err), "message": str(err)}), 503
+    except PyMongoError as err:
+        if is_mongo_connection_error(err):
+            msg = format_mongo_error_message(err)
+            return jsonify({"error": msg, "message": msg}), 503
+        return jsonify({"error": "Database error occurred.", "message": "Database error occurred."}), 500
 
-        cursor.execute(
-            """
-            SELECT id, name, email, password_hash, role
-            FROM users
-            WHERE email = %s
-            """,
-            (email,)
+
+@auth_bp.route("/me", methods=["GET"])
+def me():
+    try:
+        db = get_db()
+        user = get_session_user_doc(db)
+        return jsonify({"user": serialize_public_user(user)}), 200
+    except AuthServiceError as err:
+        return _error_response(err)
+    except MongoConfigError as err:
+        return jsonify({"error": str(err), "message": str(err)}), 503
+    except PyMongoError as err:
+        if is_mongo_connection_error(err):
+            msg = format_mongo_error_message(err)
+            return jsonify({"error": msg, "message": msg}), 503
+        return jsonify({"error": "Database error occurred.", "message": "Database error occurred."}), 500
+
+
+@auth_bp.route("/skills", methods=["GET", "PUT"])
+def manage_skills():
+    try:
+        db = get_db()
+        user = get_session_user_doc(db)
+        if request.method == "GET":
+            return jsonify({"technical_skills": user.get("technical_skills") or []}), 200
+        data = request.get_json(silent=True) or {}
+        updated = update_user_technical_skills(db, user, data.get("technical_skills", []))
+        return (
+            jsonify(
+                {
+                    "message": "Technical skills updated successfully.",
+                    "technical_skills": updated["technical_skills"],
+                    "user": updated,
+                }
+            ),
+            200,
         )
-
-        user = cursor.fetchone()
-
-        if not user or not bcrypt.checkpw(
-            password.encode("utf-8"),
-            user["password_hash"].encode("utf-8")
-        ):
-            return jsonify({"message": "Invalid email or password."}), 401
-
-        session.clear()
-        session["user_id"] = user["id"]
-
-        return jsonify({
-            "message": "Login successful.",
-            "user": {
-                "id": user["id"],
-                "name": user["name"],
-                "email": user["email"],
-                "role": user["role"]
-            }
-        }), 200
+    except AuthServiceError as err:
+        return _error_response(err)
+    except MongoConfigError as err:
+        return jsonify({"error": str(err), "message": str(err)}), 503
+    except PyMongoError as err:
+        if is_mongo_connection_error(err):
+            msg = format_mongo_error_message(err)
+            return jsonify({"error": msg, "message": msg}), 503
+        return jsonify({"error": "Database error occurred.", "message": "Database error occurred."}), 500
 
 
-    except mysql.connector.Error:
-        return jsonify({"message": "Database error occurred."}), 500
+@auth_bp.route("/forgot-password", methods=["POST"])
+def forgot_password():
+    data = request.get_json(silent=True) or {}
+    try:
+        db = get_db()
+        result = request_password_reset(db, data.get("email"))
+        return jsonify(result), 200
+    except AuthServiceError as err:
+        return _error_response(err)
+    except MongoConfigError as err:
+        return jsonify({"error": str(err), "message": str(err)}), 503
+    except PyMongoError as err:
+        if is_mongo_connection_error(err):
+            msg = format_mongo_error_message(err)
+            return jsonify({"error": msg, "message": msg}), 503
+        return jsonify({"error": "Database error occurred.", "message": "Database error occurred."}), 500
 
-    finally:
-        if cursor:
-            cursor.close()
-        if connection and connection.is_connected():
-            connection.close()
-            
-# USER LOGOUT
+
+@auth_bp.route("/reset-password", methods=["POST"])
+def reset_password_route():
+    data = request.get_json(silent=True) or {}
+    try:
+        db = get_db()
+        result = reset_password(db, data)
+        return jsonify(result), 200
+    except AuthServiceError as err:
+        return _error_response(err)
+    except MongoConfigError as err:
+        return jsonify({"error": str(err), "message": str(err)}), 503
+    except PyMongoError as err:
+        if is_mongo_connection_error(err):
+            msg = format_mongo_error_message(err)
+            return jsonify({"error": msg, "message": msg}), 503
+        return jsonify({"error": "Database error occurred.", "message": "Database error occurred."}), 500
+
+
 @auth_bp.route("/logout", methods=["POST"])
 def logout():
     session.clear()
-
-    return jsonify({
-        "message": "Logout successful."
-    }), 200
+    return jsonify({"message": "Logout successful."}), 200

@@ -2,6 +2,7 @@ import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { KanbanBoard } from './KanbanBoard';
 import { TimelineView } from './TimelineView';
+import { MilestonePlannerWorkspace } from './milestoneAgent/MilestonePlannerWorkspace';
 import { DocumentManager } from './DocumentManager';
 import { ProjectBlueprint } from './ProjectBlueprint';
 import { 
@@ -207,7 +208,7 @@ export const StudentDashboard = () => {
 
       {/* Render Active View */}
       {activeStudentView === 'kanban' && <KanbanBoard />}
-      {activeStudentView === 'timeline' && <TimelineView />}
+      {activeStudentView === 'timeline' && <MilestonePlannerWorkspace />}
       {activeStudentView === 'documents' && <DocumentManager />}
       {activeStudentView === 'blueprint' && <ProjectBlueprint />}
 

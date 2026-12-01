@@ -4,7 +4,7 @@
  * Authentication uses the configured Flask API; project and AI endpoints are simulated.
  */
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:5000/api/v1";
+const API_BASE_URL = import.meta.env.VITE_API_URL || "/api/v1";
 
 const delay = (ms = 180) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -30,7 +30,10 @@ const parseResponse = async (response) => {
 const requestAuth = async (path, options) => {
   let response;
   try {
-    response = await fetch(`${API_BASE_URL}${path}`, options);
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      credentials: "include",
+      ...options,
+    });
   } catch (error) {
     if (error instanceof TypeError) {
       throw new Error(
@@ -287,4 +290,238 @@ export const api = {
       }
     };
   }
+};
+
+async function requestJson(path, options = {}) {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    ...options,
+    credentials: options.credentials || "include",
+    headers: authHeaders(options.headers),
+  });
+
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const err = new Error(payload.error || payload.message || `Request failed (${response.status})`);
+    err.status = response.status;
+    err.payload = payload;
+    throw err;
+  }
+  return payload;
+}
+
+export const authApi = {
+  login: (email, password, rememberMe = false) =>
+    requestJson("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password, remember_me: rememberMe }),
+    }),
+
+  register: (payload) =>
+    requestJson("/auth/register", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  forgotPassword: (email) =>
+    requestJson("/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+
+  resetPassword: (payload) =>
+    requestJson("/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  me: () => requestJson("/auth/me"),
+
+  getSkills: () => requestJson("/auth/skills"),
+
+  updateSkills: (technicalSkills) =>
+    requestJson("/auth/skills", {
+      method: "PUT",
+      body: JSON.stringify({ technical_skills: technicalSkills }),
+    }),
+
+  logout: () =>
+    requestJson("/auth/logout", {
+      method: "POST",
+    }),
+};
+
+export const milestoneAgentApi = {
+  // Projects & shared team resolution
+  listProjects: () => requestJson("/milestone-agent/projects"),
+
+  getProjectOverview: (projectId) =>
+    requestJson(`/milestone-agent/projects/${encodeURIComponent(projectId)}/overview`),
+
+  updateProjectSchedule: (projectId, startDate, deadline) =>
+    requestJson(`/milestone-agent/projects/${encodeURIComponent(projectId)}/schedule`, {
+      method: "PATCH",
+      body: JSON.stringify({ start_date: startDate, deadline }),
+    }),
+
+  // Milestones
+  getMilestones: (projectId) =>
+    requestJson(`/milestone-agent/projects/${encodeURIComponent(projectId)}/milestones`),
+
+  createMilestone: (projectId, data) =>
+    requestJson(`/milestone-agent/projects/${encodeURIComponent(projectId)}/milestones`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+
+  updateMilestone: (projectId, milestoneId, data) =>
+    requestJson(
+      `/milestone-agent/projects/${encodeURIComponent(projectId)}/milestones/${encodeURIComponent(milestoneId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(data),
+      }
+    ),
+
+  deleteMilestone: (projectId, milestoneId) =>
+    requestJson(
+      `/milestone-agent/projects/${encodeURIComponent(projectId)}/milestones/${encodeURIComponent(milestoneId)}`,
+      { method: "DELETE" }
+    ),
+
+  // Weekly plans & tasks
+  generateWeeklyPlan: (projectId, body = {}) =>
+    requestJson(
+      `/milestone-agent/projects/${encodeURIComponent(projectId)}/weekly-plan/generate`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      }
+    ),
+
+  getWeeklyPlan: (projectId) =>
+    requestJson(`/milestone-agent/projects/${encodeURIComponent(projectId)}/weekly-plan`),
+
+  createTask: (projectId, data) =>
+    requestJson(`/milestone-agent/projects/${encodeURIComponent(projectId)}/tasks`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+
+  updateTask: (projectId, taskId, data) =>
+    requestJson(
+      `/milestone-agent/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(data),
+      }
+    ),
+
+  rescheduleTask: (projectId, taskId, data) =>
+    requestJson(
+      `/milestone-agent/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/reschedule`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(data),
+      }
+    ),
+
+  deleteTask: (projectId, taskId) =>
+    requestJson(
+      `/milestone-agent/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}`,
+      { method: "DELETE" }
+    ),
+
+  // Team allocation, progress & deadlines
+  getTeamAllocation: (projectId) =>
+    requestJson(`/milestone-agent/projects/${encodeURIComponent(projectId)}/team-allocation`),
+
+  getProgress: (projectId) =>
+    requestJson(`/milestone-agent/projects/${encodeURIComponent(projectId)}/progress`),
+
+  getDeadlines: (projectId) =>
+    requestJson(`/milestone-agent/projects/${encodeURIComponent(projectId)}/deadlines`),
+
+  syncDeadlines: (projectId) =>
+    requestJson(`/milestone-agent/projects/${encodeURIComponent(projectId)}/deadlines/sync`, {
+      method: "POST",
+    }),
+
+  acknowledgeAlert: (projectId, alertId) =>
+    requestJson(
+      `/milestone-agent/projects/${encodeURIComponent(projectId)}/alerts/${encodeURIComponent(alertId)}/acknowledge`,
+      { method: "PATCH" }
+    ),
+
+  // Weekly reports & ReportLab PDF export
+  getReports: (projectId) =>
+    requestJson(`/milestone-agent/projects/${encodeURIComponent(projectId)}/reports`),
+
+  generateReport: (projectId, weekNumber = null) =>
+    requestJson(
+      `/milestone-agent/projects/${encodeURIComponent(projectId)}/reports/generate`,
+      {
+        method: "POST",
+        body: JSON.stringify(weekNumber ? { week_number: weekNumber } : {}),
+      }
+    ),
+
+  getReportPdfUrl: (projectId, reportId) =>
+    `${API_BASE_URL}/milestone-agent/projects/${encodeURIComponent(projectId)}/reports/${encodeURIComponent(reportId)}/pdf`,
+
+  // AI Project Planning Agent endpoints
+  getAiProposals: (projectId) =>
+    requestJson(`/milestone-agent/projects/${encodeURIComponent(projectId)}/ai/proposals`),
+
+  generateAiPlan: (projectId, data) =>
+    requestJson(`/milestone-agent/projects/${encodeURIComponent(projectId)}/ai/plan`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+
+  generateAdaptivePlan: (projectId, data = {}) =>
+    requestJson(`/milestone-agent/projects/${encodeURIComponent(projectId)}/ai/adaptive-plan`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+
+  askAiAssistant: (projectId, question, proposalId = null) =>
+    requestJson(`/milestone-agent/projects/${encodeURIComponent(projectId)}/ai/assistant`, {
+      method: "POST",
+      body: JSON.stringify({ question, proposal_id: proposalId }),
+    }),
+
+  approveAiProposal: (projectId, proposalId, selection = null) =>
+    requestJson(
+      `/milestone-agent/projects/${encodeURIComponent(projectId)}/ai/proposals/${encodeURIComponent(proposalId)}/approve`,
+      {
+        method: "POST",
+        body: JSON.stringify(selection ? { selection } : {}),
+      }
+    ),
+
+  rejectAiProposal: (projectId, proposalId) =>
+    requestJson(
+      `/milestone-agent/projects/${encodeURIComponent(projectId)}/ai/proposals/${encodeURIComponent(proposalId)}/reject`,
+      {
+        method: "POST",
+      }
+    ),
+
+  createProject: (payload) =>
+    requestJson("/milestone-agent/projects", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  updateProjectDetails: (projectId, payload) =>
+    requestJson(`/milestone-agent/projects/${encodeURIComponent(projectId)}/details`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
+  updateProjectTeam: (projectId, payload) =>
+    requestJson(`/milestone-agent/projects/${encodeURIComponent(projectId)}/team`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
 };

@@ -1,7 +1,6 @@
 import hashlib
 import hmac
 import os
-import re
 import secrets
 import smtplib
 from datetime import datetime, timedelta, timezone
@@ -11,15 +10,31 @@ from typing import Any
 
 import jwt
 from bson import ObjectId
-from flask import Flask, current_app, g, jsonify, request
+from flask import Flask, current_app, g, jsonify, request, session
 from flask_cors import CORS
 from dotenv import load_dotenv
 from pymongo import ASCENDING, DESCENDING, MongoClient
 from pymongo.errors import DuplicateKeyError, PyMongoError
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from db.mongo import (
+    MongoConfigError,
+    diagnose_mongo_connection,
+    format_mongo_error_message,
+    get_db,
+    is_mongo_connection_error,
+)
+from routes.auth import auth_bp
+from routes.milestone_timeline import milestone_timeline_bp
+from routes.skill_assessment import skill_assessment_bp
+from services.auth_service import (
+    AuthServiceError,
+    get_session_user_doc,
+    login_user as session_login_user,
+    serialize_public_user,
+)
 
-EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
 ALLOWED_ROLES = {"student", "faculty", "administrator"}
 OTP_LENGTH = 6
 OTP_LIFETIME = timedelta(minutes=5)
@@ -33,6 +48,18 @@ def _utc_now() -> datetime:
 
 def _normalized_email(value: Any) -> str:
     return value.strip().lower() if isinstance(value, str) else ""
+
+
+def _is_valid_email(value: str) -> bool:
+    if len(value) > 254 or any(character.isspace() for character in value):
+        return False
+
+    local, separator, domain = value.partition("@")
+    if not separator or not local or len(local) > 64 or not domain or "@" in domain:
+        return False
+
+    labels = domain.split(".")
+    return len(labels) >= 2 and all(0 < len(label) <= 63 for label in labels)
 
 
 def _api_role(value: Any) -> str:
@@ -235,6 +262,7 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
 
     if len(app.config["JWT_SECRET"]) < 32:
         raise RuntimeError("Set JWT_SECRET to a random value at least 32 characters long.")
+    app.config["SECRET_KEY"] = app.config.get("SECRET_KEY") or app.config["JWT_SECRET"]
     if mongo_client is None and not app.config["MONGODB_URI"]:
         raise RuntimeError("Set MONGODB_URI to your MongoDB connection string.")
 
@@ -251,12 +279,28 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
     app.extensions["aetheris_mongo_client"] = client
     app.extensions["aetheris_db"] = database
 
+    app.register_blueprint(milestone_timeline_bp)
+    app.register_blueprint(skill_assessment_bp)
+
+    @app.before_request
+    def authenticate_milestone_requests():
+        if request.blueprint != milestone_timeline_bp.name:
+            return None
+        if not request.headers.get("Authorization") and session.get("user_id"):
+            return None
+
+        @auth_required
+        def authenticate():
+            return None
+
+        return authenticate()
+
     origins = [
         origin.strip()
         for origin in app.config["CORS_ORIGINS"].split(",")
         if origin.strip()
     ]
-    CORS(app, resources={r"/api/v1/*": {"origins": origins}})
+    CORS(app, resources={r"/api/v1/*": {"origins": origins}}, supports_credentials=True)
 
     @app.get("/api/v1/health")
     def health():
@@ -266,6 +310,11 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
             current_app.logger.exception("MongoDB health check failed")
             return jsonify(status="error", database="unavailable"), 503
         return jsonify(status="ok", database="connected")
+
+    @app.get("/api/v1/health/db")
+    def db_health():
+        diagnostics = diagnose_mongo_connection(run_ping=True)
+        return jsonify(diagnostics), 200 if diagnostics.get("ping_ok") else 503
 
     @app.post("/api/v1/auth/register")
     def register():
@@ -279,7 +328,7 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
             return jsonify(message="Password must be at least 8 characters long."), 400
 
         email = _normalized_email(body.get("email") if role == "student" else body.get("manager_email"))
-        if not EMAIL_PATTERN.fullmatch(email):
+        if not _is_valid_email(email):
             return jsonify(message="Enter a valid institutional email address."), 400
 
         if role == "student":
@@ -355,11 +404,27 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
             return jsonify(message="An account with this email or student role number already exists."), 409
 
         user["_id"] = user_id
+        session["user_id"] = str(user_id)
+        session["email"] = user["email"]
         return _session_response(user), 201
 
     @app.post("/api/v1/auth/login")
     def login():
         body = request.get_json(silent=True) or {}
+        if not body.get("role"):
+            try:
+                return jsonify(session_login_user(get_db(), body)), 200
+            except AuthServiceError as error:
+                return jsonify(error=error.message, message=error.message), error.status_code
+            except MongoConfigError:
+                message = "Database is unavailable."
+                return jsonify(error=message, message=message), 503
+            except PyMongoError as error:
+                if is_mongo_connection_error(error):
+                    message = format_mongo_error_message(error)
+                    return jsonify(error=message, message=message), 503
+                return jsonify(error="Database error occurred.", message="Database error occurred."), 500
+
         identifier = str(body.get("identifier") or body.get("email") or "").strip()
         role = _api_role(body.get("role"))
         if not identifier or role not in ALLOWED_ROLES:
@@ -416,6 +481,9 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
             if not isinstance(password, str) or not check_password_hash(user["password_hash"], password):
                 return jsonify(message="The account could not be authenticated."), 401
 
+        session.clear()
+        session["user_id"] = str(user["_id"])
+        session["email"] = user["email"]
         return _session_response(user)
 
     @app.post("/api/v1/auth/otp/request")
@@ -468,19 +536,36 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
         return jsonify(message="If this administrator account is eligible, a sign-in code has been sent."), 200
 
     @app.get("/api/v1/auth/me")
-    @auth_required
     def current_user():
-        return jsonify(user=_public_user(g.auth_user))
+        if request.headers.get("Authorization"):
+            @auth_required
+            def jwt_current_user():
+                return jsonify(user=_public_user(g.auth_user))
+
+            return jwt_current_user()
+
+        try:
+            return jsonify(user=serialize_public_user(get_session_user_doc(get_db())))
+        except AuthServiceError as error:
+            return jsonify(error=error.message, message=error.message), error.status_code
 
     @app.post("/api/v1/auth/logout")
-    @auth_required
     def logout():
-        database.revoked_tokens.insert_one(
-            {
-                "jti": g.auth_payload["jti"],
-                "expires_at": datetime.fromtimestamp(g.auth_payload["exp"], timezone.utc),
-            }
-        )
+        if request.headers.get("Authorization"):
+            @auth_required
+            def revoke_token():
+                database.revoked_tokens.insert_one(
+                    {
+                        "jti": g.auth_payload["jti"],
+                        "expires_at": datetime.fromtimestamp(g.auth_payload["exp"], timezone.utc),
+                    }
+                )
+                session.clear()
+                return jsonify(message="Signed out."), 200
+
+            return revoke_token()
+
+        session.clear()
         return jsonify(message="Signed out."), 200
 
     @app.post("/api/v1/admin/faculty")
@@ -494,7 +579,7 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
         email = _normalized_email(body.get("email"))
         faculty_id = str(body.get("faculty_id", "")).strip()
         password = body.get("password")
-        if not all((name, faculty_id)) or not EMAIL_PATTERN.fullmatch(email):
+        if not all((name, faculty_id)) or not _is_valid_email(email):
             return jsonify(message="Provide a faculty name, valid email, and faculty ID."), 400
         if not isinstance(password, str) or len(password) < 8:
             return jsonify(message="Password must be at least 8 characters long."), 400
@@ -529,6 +614,7 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
     def handle_request_too_large(_error):
         return jsonify(message="The request is too large."), 413
 
+    app.register_blueprint(auth_bp)
     return app
 
 

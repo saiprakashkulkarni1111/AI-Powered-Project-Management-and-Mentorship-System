@@ -6,6 +6,11 @@ import {
   Sparkles, 
   FileText, 
   CheckSquare, 
+  Users, 
+  ShieldCheck, 
+  Kanban, 
+  Calendar, 
+  Layers, 
   ArrowRight, 
   X,
   Cpu
@@ -18,6 +23,7 @@ export const CommandPalette = () => {
     setCommandPaletteOpen, 
     tasks, 
     documents, 
+    role,
     setActiveStudentView, 
     setAiDrawerOpen,
     setAiActiveTab,
@@ -92,7 +98,9 @@ export const CommandPalette = () => {
         icon: CheckSquare,
         accent: t.priority === 'P0' ? 'coral' : 'glacier',
         action: () => {
-          setActiveStudentView('kanban');
+          if (role === 'student') {
+            setActiveStudentView('kanban');
+          }
         }
       })),
       // Documents

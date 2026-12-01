@@ -6,10 +6,8 @@ import { Badge } from './Badge';
 
 export const ProfilePopover = ({ isOpen, onClose }) => {
   const { currentUser, logout } = useApp();
-
   const popoverRef = useRef(null);
 
-  // Close when clicking outside
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (popoverRef.current && !popoverRef.current.contains(e.target)) {
@@ -27,6 +25,13 @@ export const ProfilePopover = ({ isOpen, onClose }) => {
     onClose();
   };
 
+  const initials = (currentUser.name || 'U')
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0].toUpperCase())
+    .join('');
+
   return (
     <AnimatePresence>
       {isOpen && (
@@ -41,11 +46,17 @@ export const ProfilePopover = ({ isOpen, onClose }) => {
           {/* User Profile Header */}
           <div className="p-4 border-b border-white/[0.08] bg-white/[0.02]">
             <div className="flex items-center gap-3">
-              <img
-                src={currentUser.avatar}
-                alt={currentUser.name}
-                className="w-10 h-10 rounded-xl object-cover ring-2 ring-[#00F2FE] border border-[#00F2FE]/50 shadow-sm shadow-[#00F2FE]/30"
-              />
+              {currentUser.avatar ? (
+                <img
+                  src={currentUser.avatar}
+                  alt={currentUser.name}
+                  className="w-10 h-10 rounded-xl object-cover ring-2 ring-[#00F2FE] border border-[#00F2FE]/50"
+                />
+              ) : (
+                <div className="w-10 h-10 rounded-xl bg-[#00F2FE]/15 text-[#00F2FE] border border-[#00F2FE]/50 flex items-center justify-center text-sm font-mono-tabular font-bold shrink-0">
+                  {initials}
+                </div>
+              )}
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5">
                   <h4 className="text-xs font-bold text-white truncate">
@@ -61,12 +72,13 @@ export const ProfilePopover = ({ isOpen, onClose }) => {
               </div>
             </div>
 
-            <div className="flex items-center justify-between text-[10px] font-mono-tabular text-[#CBD5E1] pt-3 mt-3 border-t border-white/[0.04]">
-              <span className="flex items-center gap-1 text-[#14B8A6]">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#14B8A6] animate-pulse" />
-                Active Session: OAuth2 JWT
-              </span>
-              <span>86.4k TTL</span>
+            <div className="space-y-1.5 pt-3 mt-3 border-t border-white/[0.06] text-[11px] font-mono-tabular text-[#CBD5E1]">
+              <div className="flex items-center justify-between text-[10px] pt-1">
+                <span className="flex items-center gap-1 text-[#14B8A6]">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#14B8A6] animate-pulse" />
+                  Authenticated Session Active
+                </span>
+              </div>
             </div>
           </div>
 
@@ -77,7 +89,7 @@ export const ProfilePopover = ({ isOpen, onClose }) => {
               className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium text-[#FF2E93] hover:bg-[#FF007F]/10 transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>Log Out to Login Gateway</span>
+              <span>Sign Out</span>
             </button>
           </div>
         </motion.div>
