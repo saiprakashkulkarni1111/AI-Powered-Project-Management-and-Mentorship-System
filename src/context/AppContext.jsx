@@ -15,8 +15,24 @@ import { api } from '../services/api';
 const AppContext = createContext();
 
 export const AppProvider = ({ children }) => {
+  const storedUserJson =
+    sessionStorage.getItem('aetheris_user') ||
+    localStorage.getItem('aetheris_user');
+  const storedRole =
+    sessionStorage.getItem('aetheris_role') ||
+    localStorage.getItem('aetheris_role');
+  let storedUser = null;
+  try {
+    storedUser = storedUserJson ? JSON.parse(storedUserJson) : null;
+  } catch {
+    storedUser = null;
+  }
+
   // Current RBAC Role: 'student' | 'mentor' | 'admin'
-  const [role, setRole] = useState('student');
+  const [role, setRole] = useState(
+    ['student', 'mentor', 'admin'].includes(storedRole) ? storedRole : 'student'
+  );
+  const [authenticatedUser, setAuthenticatedUser] = useState(storedUser);
 
   // Simulated User Profile based on role
   const users = {
@@ -43,7 +59,7 @@ export const AppProvider = ({ children }) => {
     }
   };
 
-  const currentUser = users[role];
+  const currentUser = authenticatedUser || users[role];
 
   // Core Data States
   const [project, setProject] = useState(initialProject);
@@ -68,7 +84,7 @@ export const AppProvider = ({ children }) => {
 
   // UI Interactive States
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  const [showLoginPage, setShowLoginPage] = useState(false);
+  const [showLoginPage, setShowLoginPage] = useState(!storedUser);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const [aiActiveTab, setAiActiveTab] = useState('recommendations'); // 'recommendations' | 'roadmap' | 'risk'
   const [createTaskModalOpen, setCreateTaskModalOpen] = useState(false);
@@ -91,13 +107,79 @@ export const AppProvider = ({ children }) => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const loginAs = (newRole) => {
-    setRole(newRole);
+  const normalizeRole = (roleValue, fallbackRole) => {
+    const rawRole = String(roleValue || fallbackRole || '').toLowerCase();
+    if (rawRole === 'faculty' || rawRole === 'teacher' || rawRole === 'mentor') return 'mentor';
+    if (rawRole === 'department_admin' || rawRole === 'administrator' || rawRole === 'admin') return 'admin';
+    if (rawRole === 'student') return 'student';
+    throw new Error('The server returned an unsupported account role.');
+  };
+
+  const establishSession = (response, identifier, expectedRole, rememberMe) => {
+    const responseData = response?.data && typeof response.data === 'object' ? response.data : {};
+    const payload = { ...response, ...responseData };
+    const backendUser = payload.user || payload.account || {};
+    const rawRole = backendUser.role || payload.role;
+    const normalizedRole =
+      normalizeRole(rawRole, expectedRole);
+
+    if (rawRole && normalizeRole(rawRole) !== normalizeRole(expectedRole)) {
+      throw new Error('This account does not have access to the selected portal.');
+    }
+
+    const token = payload.accessToken || payload.access_token || payload.token;
+    if (!token) {
+      throw new Error('The server response did not include an access token.');
+    }
+
+    const profile = {
+      name: backendUser.name || backendUser.full_name || identifier,
+      email: backendUser.email || identifier,
+      title: backendUser.title || users[normalizedRole].title,
+      badge: backendUser.badge || users[normalizedRole].badge,
+      avatar: backendUser.avatar || users[normalizedRole].avatar
+    };
+
+    const storage = rememberMe ? localStorage : sessionStorage;
+    storage.setItem('aetheris_access_token', token);
+    storage.setItem('aetheris_user', JSON.stringify(profile));
+    storage.setItem('aetheris_role', normalizedRole);
+    setAuthenticatedUser(profile);
+    setRole(normalizedRole);
     setShowLoginPage(false);
-    logAudit('USER_AUTHENTICATED', `Logged in as ${users[newRole].name} (${users[newRole].badge})`, 'INFO', `Switched identity via Login Gateway`);
+    logAudit(
+      'USER_AUTHENTICATED',
+      `Logged in as ${profile.name} (${profile.badge})`,
+      'INFO',
+      'Authenticated through the Flask REST API'
+    );
+    return { ...payload, role: normalizedRole, user: profile, authenticated: true };
+  };
+
+  const login = async ({ identifier, password, otp, role: requestedRole, rememberMe }) => {
+    const response = await api.login({ identifier, password, otp, role: requestedRole });
+    return establishSession(response, identifier, requestedRole, rememberMe);
+  };
+
+  const register = async (account, rememberMe) => {
+    const response = await api.register(account);
+    const responseData = response?.data && typeof response.data === 'object' ? response.data : {};
+    const payload = { ...response, ...responseData };
+    const token = payload.accessToken || payload.access_token || payload.token;
+    if (token) {
+      const identifier = account.email || account.manager_email;
+      return establishSession(payload, identifier, account.role, rememberMe);
+    }
+    return { ...payload, authenticated: false };
+  };
+
+  const requestLoginOtp = async ({ identifier, role: requestedRole }) => {
+    return api.requestLoginOtp({ identifier, role: requestedRole });
   };
 
   const logout = () => {
+    api.logout();
+    setAuthenticatedUser(null);
     setShowLoginPage(true);
     logAudit('USER_LOGGED_OUT', currentUser.name, 'INFO', 'User signed out to Login Gateway');
   };
@@ -482,7 +564,9 @@ export const AppProvider = ({ children }) => {
         setAuthModalOpen,
         showLoginPage,
         setShowLoginPage,
-        loginAs,
+        login,
+        register,
+        requestLoginOtp,
         logout,
         searchQuery,
         setSearchQuery,

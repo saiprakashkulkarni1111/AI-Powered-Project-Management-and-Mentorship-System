@@ -1,14 +1,96 @@
 /**
  * AETHERIS REST API Adapter Service
  * Designed to seamlessly interface with a Python Flask REST API backend.
- * Uses realistic endpoints with simulated async latency.
+ * Authentication uses the configured Flask API; project and AI endpoints are simulated.
  */
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:5000/api/v1";
 
 const delay = (ms = 180) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const authHeaders = (extraHeaders = {}) => {
+  const token =
+    sessionStorage.getItem("aetheris_access_token") ||
+    localStorage.getItem("aetheris_access_token");
+  return {
+    "Content-Type": "application/json",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...extraHeaders
+  };
+};
+
+const parseResponse = async (response) => {
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.message || data.detail || "The authentication request failed.");
+  }
+  return data;
+};
+
+const requestAuth = async (path, options) => {
+  let response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, options);
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new Error(
+        `Cannot reach the authentication server at ${API_BASE_URL}. Start the Flask backend and verify VITE_API_URL and the backend CORS_ORIGINS setting.`
+      );
+    }
+    throw error;
+  }
+  return parseResponse(response);
+};
+
 export const api = {
+  login: async ({ identifier, password, otp, role }) => {
+    return requestAuth("/auth/login", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        identifier: identifier.trim(),
+        email: identifier.includes("@") ? identifier.trim() : undefined,
+        password,
+        otp,
+        role
+      })
+    });
+  },
+
+  register: async (account) => {
+    return requestAuth("/auth/register", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(account)
+    });
+  },
+
+  requestLoginOtp: async ({ identifier, role }) => {
+    return requestAuth("/auth/otp/request", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ identifier: identifier.trim(), role })
+    });
+  },
+
+  logout: async () => {
+    try {
+      await fetch(`${API_BASE_URL}/auth/logout`, {
+        method: "POST",
+        headers: authHeaders()
+      });
+    } catch {
+      // Local logout must still succeed if the server is unavailable.
+    } finally {
+      sessionStorage.removeItem("aetheris_access_token");
+      sessionStorage.removeItem("aetheris_user");
+      sessionStorage.removeItem("aetheris_role");
+      localStorage.removeItem("aetheris_access_token");
+      localStorage.removeItem("aetheris_user");
+      localStorage.removeItem("aetheris_role");
+    }
+  },
+
   // Project endpoints
   getProject: async (projectId = "proj_edge_ai_2026") => {
     await delay();

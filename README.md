@@ -145,7 +145,7 @@ The interface layers semi-transparent frosted-glass panels over a deep space gra
 | **Animation** | Framer Motion | 11.11.17 |
 | **Icons** | Lucide React (1.5px stroke) | 0.460.0 |
 | **Utilities** | clsx, tailwind-merge | latest |
-| **Backend (stub)** | Flask REST API adapter | — |
+| **Authentication API** | Flask, PyMongo, MongoDB | Python 3.10+ |
 
 ---
 
@@ -159,6 +159,11 @@ ai-powered-project-management/
 ├── postcss.config.js                 # Autoprefixer
 ├── package.json
 ├── README.md
+├── backend/
+│   ├── app.py                        # Flask authentication API and MongoDB persistence
+│   ├── requirements.txt              # Backend runtime dependencies
+│   ├── requirements-dev.txt          # Backend test dependencies
+│   └── tests/test_auth.py             # Authentication API tests
 │
 └── src/
     ├── main.jsx                      # React DOM root
@@ -223,6 +228,8 @@ ai-powered-project-management/
 
 - **Node.js** ≥ 18.x
 - **npm** ≥ 9.x
+- **Python** ≥ 3.10
+- **MongoDB** running locally or an accessible MongoDB connection URI
 
 ### Installation
 
@@ -236,11 +243,40 @@ cd AI-Powered-Project-Management-and-Mentorship-System
 # 3. Install dependencies
 npm install
 
-# 4. Start the development server
+# 4. Start the frontend development server
 npm run dev
 ```
 
 The app will be available at **[http://localhost:5173](http://localhost:5173)**
+
+### Start the authentication backend
+
+In a second terminal, configure and start the Flask API. The example configuration uses a local MongoDB server at `mongodb://127.0.0.1:27017`.
+
+```powershell
+Copy-Item backend\.env.example backend\.env
+```
+
+Edit `backend\.env` before starting the API:
+
+- Set `MONGODB_URI` to your MongoDB connection string.
+- Replace `JWT_SECRET` with a private random value of at least 32 characters.
+- Set `ADMIN_REGISTRATION_CODE` to the institution code administrators must enter during registration.
+- Keep `CORS_ORIGINS` aligned with the frontend's origin. The defaults include Vite's `http://localhost:5173` and `http://127.0.0.1:5173`.
+- Configure the `SMTP_*` settings if administrator email OTP sign-in is needed. Administrator password sign-in does not require SMTP.
+
+Then run the backend from the repository root:
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe app.py
+```
+
+The API listens at **http://127.0.0.1:5000/api/v1**. Confirm that MongoDB is connected at **http://127.0.0.1:5000/api/v1/health**. Start the frontend separately with `npm run dev`. To use another API URL, set `VITE_API_URL` in the frontend environment before starting Vite.
+
+Faculty accounts are created by an authenticated administrator through `POST /api/v1/admin/faculty`; faculty self-registration is not enabled. The endpoint requires the administrator's bearer token and `full_name`, `email`, `faculty_id`, and `password` fields.
 
 ### Build for Production
 
@@ -307,11 +343,28 @@ All AI panels show realistic shimmer skeleton loaders during the simulated gener
 
 ## 🔌 API Integration
 
-The file `src/services/api.js` is a **drop-in Flask REST API adapter**. All functions simulate async network latency (300–800ms) using `setTimeout` so the UI feels like a real networked application.
+The file `src/services/api.js` is a **Flask REST API adapter**. Authentication uses the MongoDB-backed Flask API; project and AI actions that are not yet integrated with the backend still simulate async latency using `setTimeout`.
 
-### Swapping to a Real Backend
+### Authentication and account access
 
-Replace the mock implementations in `api.js` with real `fetch` / `axios` calls to your Flask endpoints:
+The login gateway calls the Flask API; it does not store or validate passwords in the browser. Set `VITE_API_URL` to the API base URL (by default, `http://127.0.0.1:5000/api/v1`). The current authentication contract is:
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `POST` | `/auth/login` | Sign in with an identifier and password, or an administrator one-time code |
+| `POST` | `/auth/register` | Register a student or request an institution administrator account |
+| `POST` | `/auth/otp/request` | Send a one-time sign-in code to an eligible administrator |
+| `POST` | `/auth/logout` | End the server session |
+
+Login sends `identifier`, `role`, and either `password` or `otp`; it also sends `email` when the identifier is email-shaped for compatibility with the earlier login contract. Student registration sends `full_name`, `email`, `role_number`, `college_name`, `department`, `program`, `academic_year`, `phone`, `skills` (an array), and `password`. Administrator registration sends `college_name`, `college_code`, `college_address`, `manager_name`, `manager_email`, `manager_phone`, and `password`.
+
+The API returns an `access_token` and `user` object after successful registration or login. Student accounts can sign in with their institutional email or role number; faculty accounts can sign in with their institutional email or faculty ID. Faculty accounts must be provisioned by an administrator.
+
+The Flask backend validates credentials, checks the configured institution registration code, enforces portal roles, and authorizes protected endpoints. Administrator OTP delivery requires SMTP configuration. If registration or login cannot reach the API, verify the backend is running, the MongoDB health check succeeds, and `VITE_API_URL` and `CORS_ORIGINS` match the frontend.
+
+### Project and AI endpoints
+
+Project and AI actions are still mocked in `api.js`. Replace these implementations when the corresponding Flask endpoints are available:
 
 ```js
 // Current mock implementation

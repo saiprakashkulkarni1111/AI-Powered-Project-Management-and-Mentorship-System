@@ -6,7 +6,6 @@ import { CommandPalette } from './components/common/CommandPalette';
 import { AiDrawer } from './components/ai/AiDrawer';
 import { DocumentAnnotationModal } from './components/mentor/DocumentAnnotationModal';
 import { CreateTaskModal } from './components/student/CreateTaskModal';
-import { AuthModal } from './components/auth/AuthModal';
 import { LoginPage } from './components/auth/LoginPage';
 
 import { StudentDashboard } from './components/student/StudentDashboard';
@@ -42,7 +41,6 @@ const AppContent = () => {
       <AiDrawer />
       <DocumentAnnotationModal />
       <CreateTaskModal />
-      <AuthModal />
     </div>
   );
 };
