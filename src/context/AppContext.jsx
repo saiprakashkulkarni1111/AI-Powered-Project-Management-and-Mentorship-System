@@ -10,40 +10,56 @@ import {
   initialNotifications,
   aiRecommendations
 } from '../data/mockData';
-import { api, authApi } from '../services/api';
+import { api } from '../services/api';
 
 const AppContext = createContext();
 
 export const AppProvider = ({ children }) => {
-  // Current RBAC Role derived from authenticated MongoDB user: 'student' | 'mentor' | 'admin'
-  const [role, setRole] = useState('student');
-  const [authenticatedUser, setAuthenticatedUser] = useState(null);
-  const [authChecking, setAuthChecking] = useState(true);
-  const [authRedirectMessage, setAuthRedirectMessage] = useState('');
-  const [pendingReturnView, setPendingReturnView] = useState(null);
+  const storedUserJson =
+    sessionStorage.getItem('aetheris_user') ||
+    localStorage.getItem('aetheris_user');
+  const storedRole =
+    sessionStorage.getItem('aetheris_role') ||
+    localStorage.getItem('aetheris_role');
+  let storedUser = null;
+  try {
+    storedUser = storedUserJson ? JSON.parse(storedUserJson) : null;
+  } catch {
+    storedUser = null;
+  }
 
-  const currentUser = authenticatedUser
-    ? {
-        id: authenticatedUser.id,
-        name: authenticatedUser.name,
-        email: authenticatedUser.email,
-        role: authenticatedUser.role,
-        badge:
-          authenticatedUser.role === 'mentor'
-            ? 'Faculty Mentor'
-            : authenticatedUser.role === 'admin'
-            ? 'System Admin'
-            : 'Student',
-        title: 'Academic Researcher',
-      }
-    : {
-        id: null,
-        name: '',
-        email: '',
-        role: '',
-        badge: '',
-        title: '',
-      };
+  // Current RBAC Role: 'student' | 'mentor' | 'admin'
+  const [role, setRole] = useState(
+    ['student', 'mentor', 'admin'].includes(storedRole) ? storedRole : 'student'
+  );
+  const [authenticatedUser, setAuthenticatedUser] = useState(storedUser);
+
+  // Simulated User Profile based on role
+  const users = {
+    student: {
+      name: "Alex Mercer",
+      email: "alex.mercer@student.edu",
+      title: "Lead Architect & Student Researcher",
+      badge: "Student Lead",
+      avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80"
+    },
+    mentor: {
+      name: "Dr. Elena Vance",
+      email: "elena.vance@mit.edu",
+      title: "Associate Professor & Capstone Director",
+      badge: "Faculty Advisor",
+      avatar: "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80"
+    },
+    admin: {
+      name: "Marcus Thorne",
+      email: "marcus.thorne@admin.edu",
+      title: "Academic Systems Administrator",
+      badge: "System Admin",
+      avatar: "https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=150&auto=format&fit=crop&q=80"
+    }
+  };
+
+  const currentUser = authenticatedUser || users[role];
 
   // Core Data States
   const [project, setProject] = useState(initialProject);
@@ -56,10 +72,10 @@ export const AppProvider = ({ children }) => {
   const [notifications, setNotifications] = useState(initialNotifications);
   const [recommendations, setRecommendations] = useState(aiRecommendations);
   const [studentProfile, setStudentProfile] = useState({
-    name: '',
-    academicLevel: 'Undergraduate',
-    skills: [],
-    interests: ''
+    name: 'Alex Mercer',
+    academicLevel: 'Senior undergraduate',
+    skills: ['React', 'Python', 'Machine Learning'],
+    interests: 'Intelligent edge systems and applied AI'
   });
   const [projectBlueprint, setProjectBlueprint] = useState(null);
   const [blueprintGenerating, setBlueprintGenerating] = useState(false);
@@ -68,7 +84,7 @@ export const AppProvider = ({ children }) => {
 
   // UI Interactive States
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  const [showLoginPage, setShowLoginPage] = useState(true);
+  const [showLoginPage, setShowLoginPage] = useState(!storedUser);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const [aiActiveTab, setAiActiveTab] = useState('recommendations'); // 'recommendations' | 'roadmap' | 'risk'
   const [createTaskModalOpen, setCreateTaskModalOpen] = useState(false);
@@ -78,37 +94,6 @@ export const AppProvider = ({ children }) => {
   const [activeStudentView, setActiveStudentView] = useState('kanban'); // 'kanban' | 'timeline' | 'documents'
   const [activeMentorView, setActiveMentorView] = useState('teams'); // 'teams' | 'approvals' | 'analytics'
   const [activeAdminView, setActiveAdminView] = useState('matrix'); // 'matrix' | 'analytics' | 'audit'
-
-  // Hydrate authenticated Flask session on mount
-  useEffect(() => {
-    let active = true;
-    authApi
-      .me()
-      .then((res) => {
-        if (!active || !res?.user) return;
-        const rawRole = (res.user.role || 'student').toLowerCase();
-        const mappedRole =
-          rawRole === 'faculty' || rawRole === 'mentor'
-            ? 'mentor'
-            : rawRole === 'admin'
-            ? 'admin'
-            : 'student';
-        setAuthenticatedUser(res.user);
-        setRole(mappedRole);
-        setShowLoginPage(false);
-      })
-      .catch(() => {
-        if (!active) return;
-        setAuthenticatedUser(null);
-        setShowLoginPage(true);
-      })
-      .finally(() => {
-        if (active) setAuthChecking(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   // Global Keyboard listener for Cmd+K / Ctrl+K
   useEffect(() => {
@@ -122,47 +107,90 @@ export const AppProvider = ({ children }) => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const loginWithBackendUser = (user) => {
-    if (!user) return;
-    const rawRole = (user.role || 'student').toLowerCase();
-    const mappedRole =
-      rawRole === 'faculty' || rawRole === 'mentor'
-        ? 'mentor'
-        : rawRole === 'admin'
-        ? 'admin'
-        : 'student';
+  const normalizeRole = (roleValue, fallbackRole) => {
+    const rawRole = String(roleValue || fallbackRole || '').toLowerCase();
+    if (rawRole === 'faculty' || rawRole === 'teacher' || rawRole === 'mentor') return 'mentor';
+    if (rawRole === 'department_admin' || rawRole === 'administrator' || rawRole === 'admin') return 'admin';
+    if (rawRole === 'student') return 'student';
+    throw new Error('The server returned an unsupported account role.');
+  };
 
-    setAuthenticatedUser(user);
-    setRole(mappedRole);
-    setAuthRedirectMessage('');
-    setShowLoginPage(false);
+  const establishSession = (response, identifier, expectedRole, rememberMe) => {
+    const responseData = response?.data && typeof response.data === 'object' ? response.data : {};
+    const payload = { ...response, ...responseData };
+    const backendUser = payload.user || payload.account || {};
+    const rawRole = backendUser.role || payload.role;
+    const normalizedRole =
+      normalizeRole(rawRole, expectedRole);
 
-    if (pendingReturnView) {
-      if (mappedRole === 'mentor' && pendingReturnView.mentorView) {
-        setActiveMentorView(pendingReturnView.mentorView);
-      } else if (mappedRole === 'student' && pendingReturnView.studentView) {
-        setActiveStudentView(pendingReturnView.studentView);
-      }
-      setPendingReturnView(null);
+    if (rawRole && normalizeRole(rawRole) !== normalizeRole(expectedRole)) {
+      throw new Error('This account does not have access to the selected portal.');
     }
 
-    logAudit('USER_AUTHENTICATED', `Authenticated as ${user.name} (${user.email})`, 'INFO', 'Signed in via MongoDB authentication gateway');
+    const token = payload.accessToken || payload.access_token || payload.token;
+    if (!token) {
+      throw new Error('The server response did not include an access token.');
+    }
+
+    const profile = {
+      name: backendUser.name || backendUser.full_name || identifier,
+      email: backendUser.email || identifier,
+      title: backendUser.title || users[normalizedRole].title,
+      badge: backendUser.badge || users[normalizedRole].badge,
+      avatar: backendUser.avatar || users[normalizedRole].avatar
+    };
+
+    const storage = rememberMe ? localStorage : sessionStorage;
+    storage.setItem('aetheris_access_token', token);
+    storage.setItem('aetheris_user', JSON.stringify(profile));
+    storage.setItem('aetheris_role', normalizedRole);
+    setAuthenticatedUser(profile);
+    setRole(normalizedRole);
+    setShowLoginPage(false);
+    logAudit(
+      'USER_AUTHENTICATED',
+      `Logged in as ${profile.name} (${profile.badge})`,
+      'INFO',
+      'Authenticated through the Flask REST API'
+    );
+    return { ...payload, role: normalizedRole, user: profile, authenticated: true };
+  };
+
+  const login = async ({ identifier, password, otp, role: requestedRole, rememberMe }) => {
+    const response = await api.login({ identifier, password, otp, role: requestedRole });
+    return establishSession(response, identifier, requestedRole, rememberMe);
+  };
+
+  const register = async (account, rememberMe) => {
+    const response = await api.register(account);
+    const responseData = response?.data && typeof response.data === 'object' ? response.data : {};
+    const payload = { ...response, ...responseData };
+    const token = payload.accessToken || payload.access_token || payload.token;
+    if (token) {
+      const identifier = account.email || account.manager_email;
+      return establishSession(payload, identifier, account.role, rememberMe);
+    }
+    return { ...payload, authenticated: false };
+  };
+
+  const requestLoginOtp = async ({ identifier, role: requestedRole }) => {
+    return api.requestLoginOtp({ identifier, role: requestedRole });
+  };
+
+  const logout = () => {
+    api.logout();
+    setAuthenticatedUser(null);
+    setShowLoginPage(true);
+    logAudit('USER_LOGGED_OUT', currentUser.name, 'INFO', 'User signed out to Login Gateway');
   };
 
   const handleSessionExpired = () => {
     setAuthenticatedUser(null);
-    setAuthRedirectMessage('Your session expired. Please sign in again.');
-    setPendingReturnView(null);
     setShowLoginPage(true);
-  };
-
-  const logout = () => {
-    authApi.logout().catch(() => {});
-    setAuthenticatedUser(null);
-    setAuthRedirectMessage('');
-    setPendingReturnView(null);
-    setShowLoginPage(true);
-    logAudit('USER_LOGGED_OUT', currentUser.name || 'User', 'INFO', 'User signed out');
+    ['aetheris_access_token', 'aetheris_user', 'aetheris_role'].forEach((key) => {
+      sessionStorage.removeItem(key);
+      localStorage.removeItem(key);
+    });
   };
 
   // Helper to log audit actions
@@ -489,30 +517,13 @@ export const AppProvider = ({ children }) => {
     setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
   };
 
-  const syncDeadlineNotifications = (alerts = [], projectTitle = 'Project') => {
-    setNotifications((prev) => {
-      const nonDeadline = prev.filter((n) => !String(n.id).startsWith('deadline-alert-'));
-      const mapped = alerts.map((alert) => ({
-        id: `deadline-alert-${alert.id}`,
-        title: alert.severity === 'overdue' ? `Overdue Deadline (${projectTitle})` : `Upcoming Deadline (${projectTitle})`,
-        message: alert.message,
-        time: alert.due_date || 'Due soon',
-        type: alert.severity === 'overdue' ? 'risk' : 'milestone',
-        unread: true,
-      }));
-      return [...mapped, ...nonDeadline];
-    });
-  };
-
   return (
     <AppContext.Provider
       value={{
         role,
+        setRole,
         currentUser,
-        authenticatedUser,
-        authChecking,
-        authRedirectMessage,
-        setAuthRedirectMessage,
+        users,
         project,
         setProject,
         tasks,
@@ -547,7 +558,6 @@ export const AppProvider = ({ children }) => {
         notifications,
         markNotificationRead,
         markAllNotificationsRead,
-        syncDeadlineNotifications,
         recommendations,
         applyRecommendationToBoard,
         // UI Navigation & Modals
@@ -563,9 +573,10 @@ export const AppProvider = ({ children }) => {
         setAuthModalOpen,
         showLoginPage,
         setShowLoginPage,
-        loginWithBackendUser,
+        login,
+        register,
+        requestLoginOtp,
         handleSessionExpired,
-        setAuthenticatedUser,
         logout,
         searchQuery,
         setSearchQuery,

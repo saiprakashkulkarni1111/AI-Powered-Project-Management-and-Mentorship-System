@@ -3,7 +3,7 @@
 from io import BytesIO
 from functools import wraps
 
-from flask import Blueprint, jsonify, request, send_file, session
+from flask import Blueprint, g, jsonify, request, send_file, session
 from pymongo.errors import PyMongoError
 
 from db.mongo import (
@@ -79,10 +79,15 @@ def handle_agent_errors(fn):
 
 
 def _require_authenticated_user(db):
+    auth_user = getattr(g, "auth_user", None)
     return get_authenticated_user(
         db,
-        session.get("user_id"),
-        session_email=session.get("email") or session.get("user_email"),
+        auth_user.get("_id") if auth_user else session.get("user_id"),
+        session_email=(
+            auth_user.get("email")
+            if auth_user
+            else session.get("email") or session.get("user_email")
+        ),
     )
 
 

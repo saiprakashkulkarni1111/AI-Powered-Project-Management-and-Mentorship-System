@@ -14,7 +14,7 @@ import { MentorDashboard } from './components/mentor/MentorDashboard';
 import { AdminDashboard } from './components/admin/AdminDashboard';
 
 const AppContent = () => {
-  const { role, showLoginPage, authenticatedUser, authChecking } = useApp();
+  const { role, showLoginPage, authenticatedUser } = useApp();
   const isLoggedIn = Boolean(authenticatedUser) && !showLoginPage;
 
   return (
@@ -22,16 +22,7 @@ const AppContent = () => {
       {/* Tactile Frosted Obsidian Canvas Background & Mesh Lighting */}
       <AmbientBackground />
 
-      {authChecking ? (
-        <div className="flex-1 flex items-center justify-center p-6">
-          <div className="glass-panel rounded-2xl px-8 py-6 text-center border-white/[0.08]">
-            <div className="w-6 h-6 border-2 border-[#00F2FE] border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-            <p className="text-xs font-mono-tabular text-[#CBD5E1]">
-              Verifying authenticated session...
-            </p>
-          </div>
-        </div>
-      ) : !isLoggedIn ? (
+      {!isLoggedIn ? (
         <LoginPage />
       ) : (
         <>

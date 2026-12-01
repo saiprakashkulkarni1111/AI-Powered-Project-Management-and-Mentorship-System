@@ -23,7 +23,7 @@ class Config:
     DB_USER = os.getenv("DB_USER", "root")
     DB_PASSWORD = os.getenv("DB_PASSWORD", "")
     DB_NAME = os.getenv("DB_NAME", "aetheris")
-    MONGO_URI = os.getenv("MONGO_URI", "")
+    MONGO_URI = os.getenv("MONGO_URI") or os.getenv("MONGODB_URI", "")
     MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "aetheris")
     MONGO_SERVER_SELECTION_TIMEOUT_MS = int(os.getenv("MONGO_SERVER_SELECTION_TIMEOUT_MS", "20000"))
     MONGO_CONNECT_TIMEOUT_MS = int(os.getenv("MONGO_CONNECT_TIMEOUT_MS", "20000"))
