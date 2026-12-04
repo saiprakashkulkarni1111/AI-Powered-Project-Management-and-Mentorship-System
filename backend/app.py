@@ -238,7 +238,7 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
     if mongo_client is None and not app.config["MONGODB_URI"]:
         raise RuntimeError("Set MONGODB_URI to your MongoDB connection string.")
 
-    client = mongo_client or MongoClient(app.config["MONGODB_URI"])
+    client = mongo_client or MongoClient(app.config["MONGODB_URI"],tlsCAFile=certifi.where(),)
     database = client[app.config["MONGODB_DATABASE"]]
     if mongo_client is None:
         try:
