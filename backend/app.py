@@ -258,6 +258,9 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
     ]
     CORS(app, resources={r"/api/v1/*": {"origins": origins}})
 
+    from routes.skill_assessment import skill_assessment_bp
+    app.register_blueprint(skill_assessment_bp)
+
     @app.get("/api/v1/health")
     def health():
         try:
