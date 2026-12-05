@@ -14,27 +14,8 @@ import {
 import { Badge } from '../common/Badge';
 
 export const DocumentManager = () => {
-  const { documents, uploadDocument, setSelectedDocument } = useApp();
+  const { documents, setSelectedDocument, setActiveStudentView } = useApp();
   const [dragOver, setDragOver] = useState(false);
-  const [uploading, setUploading] = useState(false);
-
-  const handleSimulateDrop = (e) => {
-    e.preventDefault();
-    setDragOver(false);
-    setUploading(true);
-
-    setTimeout(() => {
-      uploadDocument({
-        name: "Telemetry_Field_Validation_Log_v1.0.pdf",
-        category: "Field Telemetry",
-        size: "3.8 MB",
-        version: "v1.0",
-        summary: "Empirical test logs from Broadway & 4th Street sensor junction node.",
-        contentPreview: `SECTION 1: ON-SITE TELEMETRY LOGS\n\nRun timestamp: 2026-11-17 18:30:00 PST\nAmbient Temp: 28.4°C\nTotal Packets Broadcast: 48,200\nPacket Delivery Ratio: 99.4%\nAverage Latency: 14.1ms`
-      });
-      setUploading(false);
-    }, 800);
-  };
 
   return (
     <div className="space-y-6">
@@ -45,9 +26,9 @@ export const DocumentManager = () => {
           setDragOver(true);
         }}
         onDragLeave={() => setDragOver(false)}
-        onDrop={handleSimulateDrop}
-        onClick={() => {
-          if (!uploading) handleSimulateDrop({ preventDefault: () => {} });
+        onDrop={(event) => {
+          event.preventDefault();
+          setDragOver(false);
         }}
         className={`p-8 rounded-2xl border-2 border-dashed transition-all cursor-pointer text-center glass-panel ${
           dragOver 
@@ -61,17 +42,18 @@ export const DocumentManager = () => {
           </div>
           <div>
             <h4 className="text-sm font-semibold text-[#F1F5F9]">
-              {uploading ? "Parsing and registering document metadata..." : "Drop research deliverables or papers here"}
+              Generate saved project documents from the AI Project Blueprint.
             </h4>
             <p className="text-xs text-[#94A3B8] mt-1">
-              Supports PDF, DOCX, LaTeX .tex, PPTX up to 100MB. Auto-registers SHA-256 for academic audit integrity.
+              Generated documents are stored with the selected MongoDB project.
             </p>
           </div>
           <button
             type="button"
+            onClick={() => setActiveStudentView('blueprint')}
             className="px-3.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-xs font-medium text-[#F1F5F9] border border-white/[0.08] transition-colors"
           >
-            Browse Local File
+            Open Documentation Studio
           </button>
         </div>
       </div>

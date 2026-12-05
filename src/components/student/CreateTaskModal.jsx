@@ -12,10 +12,8 @@ export const CreateTaskModal = () => {
   const [priority, setPriority] = useState('P1');
   const [milestone, setMilestone] = useState(milestones[2]?.title || 'M3: Sub-20ms Edge Inference');
   const [tagInput, setTagInput] = useState('');
-  const [tags, setTags] = useState(['Edge-AI', 'CUDA']);
-  const [subtasks, setSubtasks] = useState([
-    { id: 'st-temp-1', title: 'Write initial unit test', done: false }
-  ]);
+  const [tags, setTags] = useState([]);
+  const [subtasks, setSubtasks] = useState([]);
   const [subtaskInput, setSubtaskInput] = useState('');
 
   if (!createTaskModalOpen) return null;

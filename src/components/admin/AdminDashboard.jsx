@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { RBACMatrix } from './RBACMatrix';
 import { SystemAnalytics } from './SystemAnalytics';
@@ -16,7 +16,34 @@ import {
 import { Badge } from '../common/Badge';
 
 export const AdminDashboard = () => {
-  const { activeAdminView, setActiveAdminView } = useApp();
+  const { activeAdminView, setActiveAdminView, dashboardSummary, provisionFaculty, currentUser } = useApp();
+  const [faculty, setFaculty] = useState({
+    full_name: '',
+    email: '',
+    faculty_id: '',
+    department: '',
+    password: ''
+  });
+  const [provisioning, setProvisioning] = useState(false);
+  const [formMessage, setFormMessage] = useState('');
+  const [formError, setFormError] = useState('');
+  const metrics = dashboardSummary?.metrics || {};
+
+  const handleProvisionFaculty = async (event) => {
+    event.preventDefault();
+    setProvisioning(true);
+    setFormMessage('');
+    setFormError('');
+    try {
+      await provisionFaculty(faculty);
+      setFaculty({ full_name: '', email: '', faculty_id: '', department: '', password: '' });
+      setFormMessage('Faculty account provisioned.');
+    } catch (error) {
+      setFormError(error.message);
+    } finally {
+      setProvisioning(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -30,7 +57,7 @@ export const AdminDashboard = () => {
                 GOVERNANCE & SYSTEM SECURITY CONSOLE
               </Badge>
               <span className="text-xs text-[#94A3B8]">
-                School of Computing
+                {currentUser?.profile?.college_name || 'Institutional workspace'}
               </span>
             </div>
             <h1 className="text-xl sm:text-2xl font-bold text-[#F1F5F9] tracking-tight">
@@ -41,30 +68,26 @@ export const AdminDashboard = () => {
             </p>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-5 mt-5 border-t border-white/[0.06] text-xs font-mono-tabular">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-5 mt-5 border-t border-white/[0.06] text-xs font-mono-tabular">
             <div>
-              <span className="text-[10px] text-[#94A3B8] block">Policy Engine</span>
-              <span className="font-semibold text-emerald-400">
-                Active (Zero-Trust)
-              </span>
+              <span className="text-[10px] text-[#94A3B8] block">Institution Users</span>
+              <span className="font-semibold text-[#38BDF8]">{metrics.institution_users || 0}</span>
             </div>
             <div>
-              <span className="text-[10px] text-[#94A3B8] block">RBAC Roles</span>
-              <span className="font-semibold text-[#F1F5F9]">
-                5 Defined Personas
-              </span>
+              <span className="text-[10px] text-[#94A3B8] block">Total Projects</span>
+              <span className="font-semibold text-[#F1F5F9]">{metrics.total_projects || 0}</span>
             </div>
             <div>
-              <span className="text-[10px] text-[#94A3B8] block">Total Monitored Users</span>
-              <span className="font-semibold text-[#38BDF8]">
-                222 Registered
-              </span>
+              <span className="text-[10px] text-[#94A3B8] block">Average Feasibility</span>
+              <span className="font-semibold text-emerald-400">{metrics.average_feasibility || 0}%</span>
             </div>
             <div>
-              <span className="text-[10px] text-[#94A3B8] block">Audit Integrity</span>
-              <span className="font-semibold text-emerald-400">
-                SHA-256 Validated
-              </span>
+              <span className="text-[10px] text-[#94A3B8] block">Delayed Projects</span>
+              <span className="font-semibold text-[#F43F5E]">{metrics.delayed_projects || 0}</span>
+            </div>
+            <div>
+              <span className="text-[10px] text-[#94A3B8] block">High-risk Projects</span>
+              <span className="font-semibold text-[#F43F5E]">{metrics.high_risk_projects || 0}</span>
             </div>
           </div>
         </div>
@@ -83,21 +106,21 @@ export const AdminDashboard = () => {
 
           <div className="p-3.5 rounded-xl bg-black/20 border border-white/[0.04] space-y-2 text-xs font-mono-tabular my-2">
             <div className="flex justify-between">
-              <span className="text-[#94A3B8]">CORS Policy:</span>
-              <span className="text-emerald-400">Strict (Origin Whitelist)</span>
+              <span className="text-[#94A3B8]">Total projects:</span>
+              <span className="text-[#F1F5F9]">{metrics.total_projects || 0}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-[#94A3B8]">JWT Secret Expiry:</span>
-              <span className="text-[#F1F5F9]">86,400s (Rolling)</span>
+              <span className="text-[#94A3B8]">Delayed projects:</span>
+              <span className="text-[#F1F5F9]">{metrics.delayed_projects || 0}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-[#94A3B8]">Audit Merkle Depth:</span>
-              <span className="text-[#38BDF8]">Level 16 Tree</span>
+              <span className="text-[#94A3B8]">High-risk projects:</span>
+              <span className="text-[#F43F5E]">{metrics.high_risk_projects || 0}</span>
             </div>
           </div>
 
           <div className="text-[11px] font-mono-tabular text-[#94A3B8] text-center pt-1">
-            System uptime: 99.98% • Latency: 24ms p99
+            Live MongoDB dashboard metrics
           </div>
         </div>
       </div>
@@ -132,6 +155,39 @@ export const AdminDashboard = () => {
       {activeAdminView === 'matrix' && <RBACMatrix />}
       {activeAdminView === 'analytics' && <SystemAnalytics />}
       {activeAdminView === 'audit' && <AuditLogsViewer />}
+
+      <section className="glass-panel rounded-2xl p-5 border-white/[0.08] space-y-4">
+        <div>
+          <h3 className="text-sm font-semibold text-[#F1F5F9]">Provision Faculty Account</h3>
+          <p className="text-xs text-[#94A3B8] mt-1">Create a faculty login using the institution’s API.</p>
+        </div>
+        <form onSubmit={handleProvisionFaculty} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          {[
+            ['full_name', 'Full name', 'text'],
+            ['email', 'Email', 'email'],
+            ['faculty_id', 'Faculty ID', 'text'],
+            ['department', 'Department', 'text'],
+            ['password', 'Temporary password', 'password']
+          ].map(([key, label, type]) => (
+            <label key={key} className="space-y-1">
+              <span className="text-[11px] text-[#94A3B8]">{label}</span>
+              <input
+                type={type}
+                value={faculty[key]}
+                onChange={(event) => setFaculty((current) => ({ ...current, [key]: event.target.value }))}
+                required
+                minLength={key === 'password' ? 8 : undefined}
+                className="w-full text-xs px-3 py-2 rounded-lg glass-input"
+              />
+            </label>
+          ))}
+          <button disabled={provisioning} className="self-end px-4 py-2 rounded-lg btn-neon-cyan text-xs font-semibold disabled:opacity-50">
+            {provisioning ? 'Provisioning…' : 'Provision account'}
+          </button>
+        </form>
+        {formMessage && <p role="status" className="text-xs text-emerald-400">{formMessage}</p>}
+        {formError && <p role="alert" className="text-xs text-[#F43F5E]">{formError}</p>}
+      </section>
 
     </div>
   );

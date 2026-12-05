@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { api } from '../../services/api';
 import {
   Bot,
   CheckCircle2,
@@ -20,48 +21,87 @@ const agentStages = [
   'Risk Assessment Agent'
 ];
 
+const toLines = (value) =>
+  value.split('\n').map((line) => line.trim()).filter(Boolean);
+
 export const ProjectBlueprint = () => {
   const {
+    currentUser,
     studentProfile,
     saveStudentProfile,
-    projectBlueprint,
+    activeProject,
+    projectDetails,
+    createProject,
+    updateProjectMilestone,
     blueprintGenerating,
-    generateProjectBlueprint,
-    mentorMessages,
-    sendMentorMessage,
-    generatedReports,
-    generateProjectReport
+    submitProjectCheckin,
+    generateProjectDocument,
+    workspaceError
   } = useApp();
-
-  const [idea, setIdea] = useState(projectBlueprint?.idea || '');
-  const [profile, setProfile] = useState(studentProfile);
-  const [mentorInput, setMentorInput] = useState('');
+  const [title, setTitle] = useState('');
+  const [domain, setDomain] = useState('');
+  const [duration, setDuration] = useState(12);
+  const [teamSize, setTeamSize] = useState(1);
+  const [skills, setSkills] = useState((currentUser.profile?.skills || []).join(', '));
+  const [problemStatement, setProblemStatement] = useState('');
+  const [samples, setSamples] = useState([]);
+  const [sampleError, setSampleError] = useState('');
   const [activeStage, setActiveStage] = useState(null);
   const [error, setError] = useState('');
+  const [completedTasks, setCompletedTasks] = useState('');
+  const [blockers, setBlockers] = useState('');
+  const [delayDays, setDelayDays] = useState(0);
+  const [studentMessage, setStudentMessage] = useState('');
+  const [submittingCheckin, setSubmittingCheckin] = useState(false);
+  const [generatingType, setGeneratingType] = useState('');
+  const [selectedDocumentId, setSelectedDocumentId] = useState('');
 
-  const updateProfile = (key, value) => {
-    setProfile((current) => ({ ...current, [key]: value }));
+  useEffect(() => {
+    let active = true;
+    api.getProjectSamples()
+      .then((items) => {
+        if (active) setSamples(items);
+      })
+      .catch((loadError) => {
+        if (active) setSampleError(loadError.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const documents = projectDetails?.documents || [];
+  const selectedDocument =
+    documents.find((document) => document.id === selectedDocumentId) ||
+    documents[0] ||
+    null;
+
+  const useSample = (sample) => {
+    setTitle(sample.title);
+    setDomain(sample.domain);
+    setProblemStatement(sample.problem_statement);
   };
 
   const handleGenerate = async (event) => {
     event.preventDefault();
     setError('');
-    if (!idea.trim()) {
-      setError('Enter a two- or three-line project idea before starting the pipeline.');
+    if (!title.trim() || !domain.trim() || !problemStatement.trim()) {
+      setError('Enter a project title, domain, and problem statement.');
       return;
     }
 
-    const updatedProfile = {
-      ...profile,
-      skills: profile.skills
-        .map((skill) => skill.trim())
-        .filter(Boolean)
-    };
-    saveStudentProfile(updatedProfile);
+    const studentSkills = skills.split(',').map((skill) => skill.trim()).filter(Boolean);
+    saveStudentProfile({ ...studentProfile, skills: studentSkills });
     setActiveStage(0);
-
     try {
-      await generateProjectBlueprint(idea, updatedProfile);
+      await createProject({
+        title: title.trim(),
+        domain: domain.trim(),
+        target_duration_weeks: Number(duration),
+        team_size: Number(teamSize),
+        student_skills: studentSkills,
+        problem_statement: problemStatement.trim()
+      });
       setActiveStage(agentStages.length);
     } catch (generationError) {
       setError(generationError.message);
@@ -69,33 +109,68 @@ export const ProjectBlueprint = () => {
     }
   };
 
-  const handleMentorMessage = async (event) => {
+  const handleCheckin = async (event) => {
     event.preventDefault();
-    if (!mentorInput.trim()) return;
+    if (!studentMessage.trim()) return;
     setError('');
+    setSubmittingCheckin(true);
     try {
-      await sendMentorMessage(mentorInput);
-      setMentorInput('');
-    } catch (messageError) {
-      setError(messageError.message);
+      await submitProjectCheckin({
+        completed_tasks: toLines(completedTasks),
+        blockers: toLines(blockers),
+        delay_days: Number(delayDays),
+        student_message: studentMessage.trim()
+      });
+      setStudentMessage('');
+      setCompletedTasks('');
+      setBlockers('');
+      setDelayDays(0);
+    } catch (checkinError) {
+      setError(checkinError.message);
+    } finally {
+      setSubmittingCheckin(false);
     }
   };
 
-  const handleReport = async (type) => {
+  const handleDocument = async (docType) => {
     setError('');
+    setGeneratingType(docType);
     try {
-      const report = await generateProjectReport(type);
-      const blob = new Blob([report.content], { type: 'text/plain;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = report.name;
-      anchor.click();
-      URL.revokeObjectURL(url);
-    } catch (reportError) {
-      setError(reportError.message);
+      const document = await generateProjectDocument(docType);
+      setSelectedDocumentId(document.id);
+    } catch (documentError) {
+      setError(documentError.message);
+    } finally {
+      setGeneratingType('');
     }
   };
+
+  const downloadDocument = () => {
+    if (!selectedDocument) return;
+    const blob = new Blob([selectedDocument.full_markdown], {
+      type: 'text/markdown;charset=utf-8'
+    });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `${selectedDocument.title.replace(/[^a-z0-9-_]+/gi, '-')}.md`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const copyDocument = async () => {
+    if (!selectedDocument) return;
+    try {
+      await navigator.clipboard.writeText(selectedDocument.full_markdown);
+    } catch (copyError) {
+      setError(`Unable to copy the document: ${copyError.message}`);
+    }
+  };
+
+  const feasibility = activeProject?.feasibility;
+  const planWeeks = activeProject?.timeline?.weeks || [];
+  const risks = activeProject?.risk_assessment?.risks || [];
+  const checkins = projectDetails?.checkins || [];
 
   return (
     <div className="space-y-6">
@@ -107,54 +182,56 @@ export const ProjectBlueprint = () => {
               Turn a rough idea into an actionable academic plan
             </h3>
             <p className="text-xs text-[#94A3B8] mt-1 max-w-2xl">
-              Complete your profile and submit a two- or three-line idea. The planning pipeline evaluates feasibility, defines scope, recommends technology, creates a week-wise plan, and flags risks.
+              Submit a project idea to run the feasibility, scope, technology, milestone, and risk agents.
             </p>
           </div>
           <Bot className="w-7 h-7 text-[#F59E0B]" strokeWidth={1.5} />
         </div>
 
         <form onSubmit={handleGenerate} className="space-y-4">
+          <div className="space-y-2">
+            <span className="text-xs font-medium text-[#94A3B8]">Try a sample idea</span>
+            <div className="flex flex-wrap gap-2">
+              {samples.map((sample) => (
+                <button
+                  type="button"
+                  key={sample.title}
+                  onClick={() => useSample(sample)}
+                  className="px-3 py-1.5 rounded-full glass-input text-[11px] text-[#CBD5E1]"
+                >
+                  Try: {sample.title}
+                </button>
+              ))}
+            </div>
+            {sampleError && <p role="alert" className="text-xs text-[#F43F5E]">{sampleError}</p>}
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <label className="space-y-1.5">
-              <span className="text-xs font-medium text-[#94A3B8]">Academic level</span>
-              <input
-                value={profile.academicLevel}
-                onChange={(event) => updateProfile('academicLevel', event.target.value)}
-                className="w-full text-xs px-3 py-2 rounded-lg glass-input"
-              />
+              <span className="text-xs font-medium text-[#94A3B8]">Project title</span>
+              <input value={title} onChange={(event) => setTitle(event.target.value)} required className="w-full text-xs px-3 py-2 rounded-lg glass-input" />
             </label>
             <label className="space-y-1.5">
-              <span className="text-xs font-medium text-[#94A3B8]">Skills (comma separated)</span>
-              <input
-                value={profile.skills.join(', ')}
-                onChange={(event) => updateProfile('skills', event.target.value.split(','))}
-                className="w-full text-xs px-3 py-2 rounded-lg glass-input"
-              />
+              <span className="text-xs font-medium text-[#94A3B8]">Domain</span>
+              <input value={domain} onChange={(event) => setDomain(event.target.value)} required className="w-full text-xs px-3 py-2 rounded-lg glass-input" />
+            </label>
+            <label className="space-y-1.5">
+              <span className="text-xs font-medium text-[#94A3B8]">Target duration (weeks)</span>
+              <input type="number" min="1" max="52" value={duration} onChange={(event) => setDuration(event.target.value)} required className="w-full text-xs px-3 py-2 rounded-lg glass-input" />
+            </label>
+            <label className="space-y-1.5">
+              <span className="text-xs font-medium text-[#94A3B8]">Team size</span>
+              <input type="number" min="1" max="20" value={teamSize} onChange={(event) => setTeamSize(event.target.value)} required className="w-full text-xs px-3 py-2 rounded-lg glass-input" />
+            </label>
+            <label className="md:col-span-2 space-y-1.5">
+              <span className="text-xs font-medium text-[#94A3B8]">Student skills (comma separated)</span>
+              <input value={skills} onChange={(event) => setSkills(event.target.value)} placeholder="Python, data analysis..." className="w-full text-xs px-3 py-2 rounded-lg glass-input" />
             </label>
           </div>
           <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-[#94A3B8]">Project interests</span>
-            <input
-              value={profile.interests}
-              onChange={(event) => updateProfile('interests', event.target.value)}
-              className="w-full text-xs px-3 py-2 rounded-lg glass-input"
-            />
+            <span className="text-xs font-medium text-[#94A3B8]">Problem statement *</span>
+            <textarea rows={3} value={problemStatement} onChange={(event) => setProblemStatement(event.target.value)} placeholder="Describe the problem, intended users, and expected outcome..." className="w-full text-xs px-3 py-2 rounded-lg glass-input resize-none" />
           </label>
-          <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-[#94A3B8]">Rough project idea *</span>
-            <textarea
-              rows={3}
-              value={idea}
-              onChange={(event) => setIdea(event.target.value)}
-              placeholder="Describe the problem, intended users, and expected outcome in 2-3 lines..."
-              className="w-full text-xs px-3 py-2 rounded-lg glass-input resize-none"
-            />
-          </label>
-          <button
-            type="submit"
-            disabled={blueprintGenerating}
-            className="px-4 py-2 rounded-xl bg-[#F59E0B] text-[#0B0D12] text-xs font-bold disabled:opacity-60 flex items-center gap-2"
-          >
+          <button type="submit" disabled={blueprintGenerating} className="px-4 py-2 rounded-xl bg-[#F59E0B] text-[#0B0D12] text-xs font-bold disabled:opacity-60 flex items-center gap-2">
             <Sparkles className="w-4 h-4" />
             {blueprintGenerating ? 'Running planning agents...' : 'Generate complete blueprint'}
           </button>
@@ -176,11 +253,10 @@ export const ProjectBlueprint = () => {
             })}
           </div>
         )}
-
-        {error && <p className="text-xs text-[#F43F5E]">{error}</p>}
+        {(error || workspaceError) && <p role="alert" className="text-xs text-[#F43F5E]">{error || workspaceError}</p>}
       </div>
 
-      {projectBlueprint && (
+      {activeProject && (
         <>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <section className="glass-panel rounded-2xl p-5 space-y-3">
@@ -188,14 +264,16 @@ export const ProjectBlueprint = () => {
                 <Target className="w-4 h-4 text-[#38BDF8]" /> Feasibility & Scope
               </h4>
               <div className="flex items-center gap-2">
-                <span className="text-2xl font-bold font-mono-tabular text-emerald-400">{projectBlueprint.feasibility.score}</span>
-                <Badge variant="emerald" size="xs">{projectBlueprint.feasibility.verdict}</Badge>
+                <span className="text-2xl font-bold font-mono-tabular text-emerald-400">{feasibility?.feasibility_score ?? '—'}</span>
+                <Badge variant="emerald" size="xs">{feasibility?.summary_verdict || 'No assessment'}</Badge>
               </div>
-              <p className="text-xs text-[#94A3B8]">{projectBlueprint.feasibility.reasoning}</p>
-              <p className="text-xs text-[#F1F5F9]">{projectBlueprint.scope.objective}</p>
+              <p className="text-xs text-[#94A3B8]">Technical: {feasibility?.technical_feasibility}</p>
+              <p className="text-xs text-[#94A3B8]">Time: {feasibility?.time_feasibility}</p>
+              <p className="text-xs text-[#94A3B8]">Resources: {feasibility?.resource_feasibility}</p>
+              <p className="text-xs text-[#F1F5F9]">{feasibility?.objective}</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div><span className="text-emerald-400 block mb-1">In scope</span>{projectBlueprint.scope.inScope.map((item) => <p key={item} className="text-[#94A3B8] mb-1">• {item}</p>)}</div>
-                <div><span className="text-[#F43F5E] block mb-1">Guardrails</span>{projectBlueprint.scope.outOfScope.map((item) => <p key={item} className="text-[#94A3B8] mb-1">• {item}</p>)}</div>
+                <div><span className="text-emerald-400 block mb-1">In scope</span>{(feasibility?.in_scope || []).map((item) => <p key={item} className="text-[#94A3B8] mb-1">• {item}</p>)}</div>
+                <div><span className="text-[#F43F5E] block mb-1">Out of scope</span>{(feasibility?.out_of_scope || []).map((item) => <p key={item} className="text-[#94A3B8] mb-1">• {item}</p>)}</div>
               </div>
             </section>
 
@@ -203,11 +281,13 @@ export const ProjectBlueprint = () => {
               <h4 className="text-sm font-semibold text-[#F1F5F9] flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-[#F59E0B]" /> Recommended Technology Stack
               </h4>
-              {projectBlueprint.technologyStack.map((item) => (
-                <div key={item.category} className="p-2.5 rounded-lg bg-white/[0.03] border border-white/[0.05]">
-                  <span className="text-[10px] text-[#F59E0B] font-mono-tabular">{item.category}</span>
-                  <p className="text-xs text-[#F1F5F9] font-semibold">{item.recommendation}</p>
+              {(activeProject.tech_stack?.recommendations || []).map((item) => (
+                <div key={`${item.layer}-${item.chosen_tech}`} className="p-2.5 rounded-lg bg-white/[0.03] border border-white/[0.05]">
+                  <span className="text-[10px] text-[#F59E0B] font-mono-tabular">{item.layer}</span>
+                  <p className="text-xs text-[#F1F5F9] font-semibold">{item.chosen_tech}</p>
                   <p className="text-[11px] text-[#94A3B8]">{item.reasoning}</p>
+                  <p className="text-[10px] text-[#94A3B8]">Learning curve: {item.learning_curve}</p>
+                  <p className="text-[10px] text-[#94A3B8]">Alternatives: {(item.rejected_alternatives || []).join(', ')}</p>
                 </div>
               ))}
             </section>
@@ -216,25 +296,51 @@ export const ProjectBlueprint = () => {
           <section className="glass-panel rounded-2xl p-5 space-y-4">
             <h4 className="text-sm font-semibold text-[#F1F5F9]">Week-wise Milestone Plan</h4>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              {projectBlueprint.weeklyPlan.map((week) => (
-                <div key={week.week} className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.06]">
-                  <span className="text-[10px] text-[#38BDF8] font-mono-tabular">WEEK {week.week}</span>
-                  <p className="text-xs text-[#F1F5F9] font-semibold mt-1">{week.title}</p>
-                  <p className="text-[11px] text-[#94A3B8] mt-1">{week.outcome}</p>
+              {planWeeks.map((week) => (
+                <div key={week.week_number} className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.06] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-[#38BDF8] font-mono-tabular">WEEK {week.week_number}</span>
+                    <select
+                      value={week.status}
+                      onChange={async (event) => {
+                        try {
+                          await updateProjectMilestone(week.week_number, { status: event.target.value });
+                        } catch (updateError) {
+                          setError(updateError.message);
+                        }
+                      }}
+                      className="text-[10px] px-2 py-1 rounded-lg glass-input"
+                    >
+                      {['pending', 'in_progress', 'completed', 'adjusted'].map((status) => <option key={status} value={status}>{status.replace('_', ' ')}</option>)}
+                    </select>
+                  </div>
+                  <p className="text-xs text-[#F1F5F9] font-semibold">{week.phase_name}</p>
+                  <p className="text-[11px] text-[#94A3B8]">{(week.objectives || []).join(' ')}</p>
+                  <p className="text-[11px] text-[#94A3B8]">Deliverables: {(week.deliverables || []).join(' • ')}</p>
+                  <p className="text-[10px] text-[#94A3B8]">Verify: {(week.verification_criteria || []).join(' • ')}</p>
+                  <p className="text-[10px] text-[#94A3B8]">{week.estimated_hours} hours estimated</p>
                 </div>
               ))}
             </div>
+            {(activeProject.plan_revisions || []).map((revision, index) => (
+              <div key={`${revision.created_at}-${index}`} className="text-xs text-[#F59E0B]">
+                Plan revision: {revision.summary}
+              </div>
+            ))}
           </section>
 
           <section className="glass-panel rounded-2xl p-5 space-y-3">
             <h4 className="text-sm font-semibold text-[#F1F5F9] flex items-center gap-2">
               <TriangleAlert className="w-4 h-4 text-[#F43F5E]" /> Risks & Mitigation
             </h4>
-            {projectBlueprint.risks.map((risk) => (
-              <div key={risk.risk} className="flex flex-col sm:flex-row sm:items-center gap-2 p-2.5 rounded-lg bg-white/[0.03] border border-white/[0.05] text-xs">
-                <Badge variant={risk.level === 'High' ? 'coral' : 'amber'} size="xs">{risk.level}</Badge>
-                <span className="text-[#F1F5F9] font-medium">{risk.risk}</span>
-                <span className="text-[#94A3B8] sm:ml-auto">{risk.mitigation}</span>
+            {risks.map((risk, index) => (
+              <div key={`${risk.title}-${index}`} className="flex flex-col sm:flex-row sm:items-center gap-2 p-2.5 rounded-lg bg-white/[0.03] border border-white/[0.05] text-xs">
+                <Badge variant={risk.severity?.toLowerCase() === 'high' ? 'coral' : 'amber'} size="xs">{risk.severity}</Badge>
+                <span className="text-[#F1F5F9] font-medium">{risk.title}</span>
+                <span className="text-[#94A3B8]">{risk.category} • {Math.round((risk.probability || 0) * 100)}%</span>
+                <span className="text-[#94A3B8] sm:ml-auto">{risk.early_warning_sign}</span>
+                <span className="text-[#94A3B8]">{(risk.mitigation_steps || []).join(' • ')}</span>
+                <span className="text-[#94A3B8]">Fallback: {risk.fallback_plan}</span>
               </div>
             ))}
           </section>
@@ -242,20 +348,26 @@ export const ProjectBlueprint = () => {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <section className="glass-panel rounded-2xl p-5 space-y-3">
               <h4 className="text-sm font-semibold text-[#F1F5F9] flex items-center gap-2">
-                <MessageSquare className="w-4 h-4 text-[#38BDF8]" /> Conversational Mentor
+                <MessageSquare className="w-4 h-4 text-[#38BDF8]" /> Conversational Mentor & Weekly Check-in
               </h4>
               <div className="max-h-48 overflow-y-auto space-y-2">
-                {mentorMessages.length === 0 && <p className="text-xs text-[#94A3B8]">Ask for guidance on your next milestone, blocker, or documentation section.</p>}
-                {mentorMessages.map((message) => (
-                  <div key={message.id} className={`p-2.5 rounded-lg text-xs ${message.role === 'mentor' ? 'bg-[#38BDF8]/10 text-[#F1F5F9]' : 'bg-white/[0.04] text-[#CBD5E1]'}`}>
-                    <span className="text-[10px] font-mono-tabular text-[#94A3B8] block mb-1">{message.role === 'mentor' ? 'AI Mentor' : 'You'}</span>
-                    {message.content}
+                {checkins.length === 0 && <p className="text-xs text-[#94A3B8]">Submit a weekly check-in to receive mentor guidance.</p>}
+                {checkins.map((checkin) => (
+                  <div key={checkin.id} className="p-2.5 rounded-lg bg-[#38BDF8]/10 text-xs text-[#F1F5F9]">
+                    <p className="text-[10px] text-[#94A3B8]">{checkin.progress_assessment} • {new Date(checkin.created_at).toLocaleString()}</p>
+                    <p className="mt-1">{checkin.mentor_response?.mentor_reply}</p>
+                    {(checkin.action_items || []).map((item) => <p key={item} className="mt-1 text-[#CBD5E1]">• {item}</p>)}
                   </div>
                 ))}
               </div>
-              <form onSubmit={handleMentorMessage} className="flex gap-2">
-                <input value={mentorInput} onChange={(event) => setMentorInput(event.target.value)} placeholder="Ask your mentor..." className="flex-1 text-xs px-3 py-2 rounded-lg glass-input" />
-                <button className="px-3 rounded-lg bg-[#38BDF8] text-[#0B0D12]" aria-label="Send mentor message"><Send className="w-4 h-4" /></button>
+              <form onSubmit={handleCheckin} className="space-y-2">
+                <textarea rows={2} value={completedTasks} onChange={(event) => setCompletedTasks(event.target.value)} placeholder="Completed tasks (one per line)" className="w-full text-xs px-3 py-2 rounded-lg glass-input resize-none" />
+                <textarea rows={2} value={blockers} onChange={(event) => setBlockers(event.target.value)} placeholder="Blockers (one per line)" className="w-full text-xs px-3 py-2 rounded-lg glass-input resize-none" />
+                <input type="number" min="0" value={delayDays} onChange={(event) => setDelayDays(event.target.value)} placeholder="Delay days" className="w-full text-xs px-3 py-2 rounded-lg glass-input" />
+                <div className="flex gap-2">
+                  <input required value={studentMessage} onChange={(event) => setStudentMessage(event.target.value)} placeholder="Message for your mentor..." className="flex-1 text-xs px-3 py-2 rounded-lg glass-input" />
+                  <button disabled={submittingCheckin} className="px-3 rounded-lg bg-[#38BDF8] text-[#0B0D12] disabled:opacity-50" aria-label="Send weekly check-in"><Send className="w-4 h-4" /></button>
+                </div>
               </form>
             </section>
 
@@ -263,15 +375,31 @@ export const ProjectBlueprint = () => {
               <h4 className="text-sm font-semibold text-[#F1F5F9] flex items-center gap-2">
                 <FileText className="w-4 h-4 text-emerald-400" /> On-demand Documentation
               </h4>
-              <p className="text-xs text-[#94A3B8]">Generate reusable project artifacts from the current blueprint.</p>
+              <p className="text-xs text-[#94A3B8]">Generate project documents from the saved plan and check-ins.</p>
               <div className="flex flex-wrap gap-2">
-                {['synopsis', 'methodology', 'progress'].map((type) => (
-                  <button key={type} onClick={() => handleReport(type)} className="px-3 py-1.5 rounded-lg bg-white/[0.05] border border-white/[0.08] text-xs text-[#F1F5F9] hover:border-[#38BDF8]/40">
-                    Generate {type}
+                {['synopsis', 'methodology', 'progress_report'].map((type) => (
+                  <button key={type} onClick={() => handleDocument(type)} disabled={Boolean(generatingType)} className="px-3 py-1.5 rounded-lg bg-white/[0.05] border border-white/[0.08] text-xs text-[#F1F5F9] hover:border-[#38BDF8]/40 disabled:opacity-50">
+                    {generatingType === type ? 'Generating…' : `Generate ${type.replace('_', ' ')}`}
                   </button>
                 ))}
               </div>
-              {generatedReports.length > 0 && <p className="text-[11px] text-emerald-400">{generatedReports.length} report(s) generated and downloaded.</p>}
+              {documents.length > 0 && (
+                <>
+                  <select value={selectedDocument?.id || ''} onChange={(event) => setSelectedDocumentId(event.target.value)} className="w-full text-xs px-3 py-2 rounded-lg glass-input">
+                    {documents.map((document) => <option key={document.id} value={document.id}>{document.title}</option>)}
+                  </select>
+                  {selectedDocument && (
+                    <>
+                      <p className="text-xs text-[#F1F5F9] font-semibold">{selectedDocument.title}</p>
+                      <pre className="max-h-64 overflow-auto whitespace-pre-wrap text-[11px] text-[#CBD5E1] p-3 rounded-lg bg-black/20">{selectedDocument.full_markdown}</pre>
+                      <div className="flex gap-2">
+                        <button onClick={copyDocument} className="px-3 py-1.5 rounded-lg glass-input text-xs">Copy to Clipboard</button>
+                        <button onClick={downloadDocument} className="px-3 py-1.5 rounded-lg glass-input text-xs">Download .md</button>
+                      </div>
+                    </>
+                  )}
+                </>
+              )}
             </section>
           </div>
         </>

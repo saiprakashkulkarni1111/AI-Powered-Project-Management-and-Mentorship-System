@@ -26,82 +26,60 @@ export const AiDrawer = () => {
     aiActiveTab, 
     setAiActiveTab,
     recommendations,
-    applyRecommendationToBoard,
-    addTask
+    activeProject,
+    milestones,
+    submitProjectCheckin,
+    setActiveStudentView,
+    refreshWorkspace
   } = useApp();
 
   const [generatingRoadmap, setGeneratingRoadmap] = useState(false);
   const [roadmapOutput, setRoadmapOutput] = useState(null);
-  const [analyzingRisk, setAnalyzingRisk] = useState(false);
-  const [riskScanDone, setRiskScanDone] = useState(false);
-  const [appliedRecIds, setAppliedRecIds] = useState(new Set());
   const [customPrompt, setCustomPrompt] = useState('');
   const [streamingResponse, setStreamingResponse] = useState('');
+  const [sendingPrompt, setSendingPrompt] = useState(false);
+  const [actionError, setActionError] = useState('');
 
-  // Handle Apply to Board
-  const handleApply = async (recId) => {
-    setAppliedRecIds((prev) => new Set(prev).add(recId));
-    await applyRecommendationToBoard(recId);
+  const handleApply = () => {
+    setActiveStudentView('blueprint');
+    setAiDrawerOpen(false);
   };
 
-  // Simulate Roadmap Generation
   const handleGenerateRoadmap = () => {
+    if (!activeProject) return;
     setGeneratingRoadmap(true);
-    setRoadmapOutput(null);
-    setTimeout(() => {
-      setRoadmapOutput({
-        title: "Sprint 5 & 6 Synthetic Acceleration Roadmap",
-        generatedAt: "2026-11-17T21:40:00Z",
-        targetVelocity: "42 pts / sprint",
-        phases: [
-          {
-            sprint: "Sprint 5 (Weeks 1-2)",
-            focus: "Thermal Mitigations & Quantized INT8 Stress Test",
-            items: [
-              "Deploy PID duty-cycle daemon to tegrastats daemon",
-              "Execute 10,000-frame Cityscapes night-vision inference validation",
-              "Verify thermal dissipation maintains junction <= 82°C under 45°C ambient"
-            ]
-          },
-          {
-            sprint: "Sprint 6 (Weeks 3-4)",
-            focus: "V2X Preemption Broadcast & IEEE Thesis Polish",
-            items: [
-              "Deploy Nakagami-m fading protocol to roadside DSRC radio unit",
-              "Execute zero-copy EGLImage camera frame bridge benchmark",
-              "Compile IEEE 12-page camera-ready manuscript with vector figures"
-            ]
-          }
-        ]
+    setRoadmapOutput({
+      title: `${activeProject.title} — Milestone Roadmap`,
+      generatedAt: activeProject.updated_at || activeProject.created_at,
+      targetVelocity: `${activeProject.target_duration_weeks} weeks`,
+      phases: (activeProject.timeline?.weeks || []).map((week) => ({
+        sprint: `Week ${week.week_number}: ${week.phase_name}`,
+        focus: (week.objectives || []).join(' '),
+        items: week.deliverables || []
+      }))
+    });
+    setGeneratingRoadmap(false);
+  };
+
+  const handleSendPrompt = async (event) => {
+    event?.preventDefault();
+    if (!customPrompt.trim() || !activeProject) return;
+    setActionError('');
+    setSendingPrompt(true);
+    try {
+      const response = await submitProjectCheckin({
+        completed_tasks: [],
+        blockers: [],
+        delay_days: 0,
+        student_message: customPrompt.trim()
       });
-      setGeneratingRoadmap(false);
-    }, 1400);
-  };
-
-  // Simulate Risk Analyzer
-  const handleRunRiskScan = () => {
-    setAnalyzingRisk(true);
-    setRiskScanDone(false);
-    setTimeout(() => {
-      setAnalyzingRisk(false);
-      setRiskScanDone(true);
-    }, 1200);
-  };
-
-  // Simulate Custom AI Query
-  const handleSendPrompt = () => {
-    if (!customPrompt.trim()) return;
-    const promptText = customPrompt;
-    setCustomPrompt('');
-    setStreamingResponse('Analyzing Capstone context, codebase telemetry, and IEEE requirements...');
-    setTimeout(() => {
-      setStreamingResponse(
-        `Based on your current TensorRT 8.6 pipeline in branch main:\n\n` +
-        `1. Recommendation: Utilize CUDA streams to decouple CSI frame ingestion from INT8 inference. This will recover ~3.2ms per frame.\n` +
-        `2. Thermal Safeguard: Add a tegrastats monitor threshold at 80°C to drop non-critical secondary bounding box overlays before the OS forces frequency throttling.\n` +
-        `3. Academic Reference: Cite 'TensorRT Embedded Optimization Patterns for Autonomous Roadway Nodes (IEEE Micro 2025)'.`
-      );
-    }, 1200);
+      setStreamingResponse(response.checkin.mentor_response?.mentor_reply || '');
+      setCustomPrompt('');
+    } catch (error) {
+      setActionError(error.message);
+    } finally {
+      setSendingPrompt(false);
+    }
   };
 
   return (
@@ -157,6 +135,7 @@ export const AiDrawer = () => {
                 { id: 'recommendations', label: 'Tasks Engine', icon: Zap },
                 { id: 'roadmap', label: 'Roadmap Gen', icon: Map },
                 { id: 'risk', label: 'Risk Telemetry', icon: ShieldAlert },
+                { id: 'mentor', label: 'Ask AI', icon: Sparkles },
               ].map((tab) => {
                 const Icon = tab.icon;
                 const isActive = aiActiveTab === tab.id;
@@ -206,9 +185,7 @@ export const AiDrawer = () => {
                       </p>
                     </div>
                   ) : (
-                    recommendations.map((rec) => {
-                      const isApplied = appliedRecIds.has(rec.id);
-                      return (
+                    recommendations.map((rec) => (
                         <div
                           key={rec.id}
                           className="p-4 rounded-xl glass-panel space-y-3 relative group border-white/[0.08] hover:border-[#F59E0B]/40 transition-all"
@@ -247,30 +224,15 @@ export const AiDrawer = () => {
                             </div>
 
                             <button
-                              onClick={() => handleApply(rec.id)}
-                              disabled={isApplied}
-                              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                                isApplied
-                                  ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                                  : 'bg-[#F59E0B]/20 hover:bg-[#F59E0B]/30 text-[#F59E0B] border border-[#F59E0B]/40 shadow-sm'
-                              }`}
+                              onClick={handleApply}
+                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all bg-[#F59E0B]/20 hover:bg-[#F59E0B]/30 text-[#F59E0B] border border-[#F59E0B]/40 shadow-sm"
                             >
-                              {isApplied ? (
-                                <>
-                                  <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
-                                  <span>Applied to Board</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
-                                  <span>Apply to Board</span>
-                                </>
-                              )}
+                              <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+                              <span>Review Plan</span>
                             </button>
                           </div>
                         </div>
-                      );
-                    })
+                    ))
                   )}
                 </div>
               )}
@@ -283,7 +245,7 @@ export const AiDrawer = () => {
                       Project Roadmap Generator
                     </h4>
                     <p className="text-[11px] text-[#94A3B8]">
-                      Synthesizes remaining sprint goals based on project thesis specifications
+                      Live milestone plan and revisions from the selected project
                     </p>
                   </div>
 
@@ -300,7 +262,7 @@ export const AiDrawer = () => {
                     </div>
                     <button
                       onClick={handleGenerateRoadmap}
-                      disabled={generatingRoadmap}
+                      disabled={generatingRoadmap || !activeProject}
                       className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-[#F59E0B]/20 hover:bg-[#F59E0B]/30 text-[#F59E0B] border border-[#F59E0B]/40 text-xs font-medium transition-all shadow-sm"
                     >
                       {generatingRoadmap ? (
@@ -311,7 +273,7 @@ export const AiDrawer = () => {
                       ) : (
                         <>
                           <Sparkles className="w-3.5 h-3.5" strokeWidth={1.5} />
-                          <span>Generate Dynamic Roadmap</span>
+                          <span>{activeProject ? 'View Current Roadmap' : 'Select a project first'}</span>
                         </>
                       )}
                     </button>
@@ -341,7 +303,7 @@ export const AiDrawer = () => {
                           </span>
                         </div>
                         <Badge variant="amber" size="xs">
-                          Validated
+                          Live plan
                         </Badge>
                       </div>
 
@@ -382,7 +344,7 @@ export const AiDrawer = () => {
                       Automated Risk & Telemetry Analyzer
                     </h4>
                     <p className="text-[11px] text-[#94A3B8]">
-                      Deep scan across git commit velocity, hardware thermals & milestone buffer
+                      Risk assessment and mitigation data saved with the selected project
                     </p>
                   </div>
 
@@ -392,18 +354,18 @@ export const AiDrawer = () => {
                         System Risk Index
                       </span>
                       <div className="text-xl font-bold font-mono-tabular text-emerald-400 mt-1">
-                        14 / 100
+                        {(activeProject?.risk_assessment?.risks || []).length}
                       </div>
-                      <span className="text-[10px] text-[#94A3B8]">Nominal (Low Risk)</span>
+                      <span className="text-[10px] text-[#94A3B8]">Recorded risks</span>
                     </div>
                     <div className="p-3.5 rounded-xl glass-panel text-center">
                       <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
                         Milestone Buffer
                       </span>
                       <div className="text-xl font-bold font-mono-tabular text-[#38BDF8] mt-1">
-                        +4.2 Days
+                        {activeProject?.plan_revisions?.length || 0}
                       </div>
-                      <span className="text-[10px] text-[#94A3B8]">Ahead of schedule</span>
+                      <span className="text-[10px] text-[#94A3B8]">Plan revisions</span>
                     </div>
                   </div>
 
@@ -412,48 +374,57 @@ export const AiDrawer = () => {
                       <div className="flex items-center gap-2">
                         <AlertTriangle className="w-4 h-4 text-[#F59E0B]" strokeWidth={1.5} />
                         <h5 className="text-xs font-semibold text-[#F1F5F9]">
-                          Detected Bottlenecks (1)
+                          Detected Risks ({(activeProject?.risk_assessment?.risks || []).length})
                         </h5>
                       </div>
-                      <Badge variant="amber" size="xs">
-                        Monitor
+                      <Badge
+                        variant={(activeProject?.risk_assessment?.risks || []).some((risk) => risk.severity?.toLowerCase() === 'high') ? 'coral' : 'amber'}
+                        size="xs"
+                      >
+                        {(activeProject?.risk_assessment?.risks || []).some((risk) => risk.severity?.toLowerCase() === 'high') ? 'High risk' : 'Assessment'}
                       </Badge>
                     </div>
 
-                    <p className="text-xs text-[#94A3B8] leading-relaxed">
-                      Jetson Orin Nano telemetry logs indicate junction temperature peaks at 78.4°C during 50-batch continuous inference. Without duty cycling, hardware thermal throttle could trigger during outdoor roadside testing.
-                    </p>
-
+                    {(activeProject?.risk_assessment?.risks || []).map((risk, index) => (
+                      <div key={`${risk.title}-${index}`} className="p-3 rounded-lg bg-white/[0.03] border border-white/[0.06] space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-[#F1F5F9]">{risk.title}</span>
+                          <Badge variant={risk.severity?.toLowerCase() === 'high' ? 'coral' : 'amber'} size="xs">{risk.severity}</Badge>
+                        </div>
+                        <p className="text-[11px] text-[#94A3B8]">{risk.early_warning_sign}</p>
+                        <p className="text-[11px] text-[#CBD5E1]">{(risk.mitigation_steps || []).join(' • ')}</p>
+                      </div>
+                    ))}
+                    {(activeProject?.risk_assessment?.risks || []).length === 0 && (
+                      <p className="text-xs text-[#94A3B8]">No risk records are available for this project.</p>
+                    )}
                     <button
-                      onClick={handleRunRiskScan}
-                      disabled={analyzingRisk}
+                      onClick={() => refreshWorkspace().catch((error) => setActionError(error.message))}
                       className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-xs font-medium text-[#F1F5F9] border border-white/[0.08] transition-all"
                     >
-                      {analyzingRisk ? (
-                        <>
-                          <RefreshCw className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
-                          <span>Querying Hardware Telemetry...</span>
-                        </>
-                      ) : (
-                        <>
-                          <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
-                          <span>Re-scan Telemetry Nodes</span>
-                        </>
-                      )}
+                      <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      <span>Refresh project data</span>
                     </button>
-
-                    {riskScanDone && (
-                      <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-400 flex items-center gap-2">
-                        <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.5} />
-                        <span>Telemetry updated: Fan duty cycle healthy at 65%.</span>
-                      </div>
-                    )}
                   </div>
                 </div>
               )}
 
+              {aiActiveTab === 'mentor' && (
+                <div className="space-y-3">
+                  <h4 className="text-xs font-semibold text-[#F1F5F9]">Ask AI Mentorship Assistant</h4>
+                  <p className="text-[11px] text-[#94A3B8]">
+                    Questions submitted here are saved as project check-ins and answered against the live plan.
+                  </p>
+                  {(activeProject?.plan_revisions || []).map((revision, index) => (
+                    <div key={`${revision.created_at}-${index}`} className="p-3 rounded-lg bg-white/[0.03] border border-white/[0.06] text-xs text-[#CBD5E1]">
+                      Plan revision: {revision.summary}
+                    </div>
+                  ))}
+                </div>
+              )}
+
               {/* Interactive Ask AI Assistant Prompt Box */}
-              <div className="pt-2 border-t border-white/[0.06] space-y-2">
+              <form onSubmit={handleSendPrompt} className="pt-2 border-t border-white/[0.06] space-y-2">
                 <label className="text-[11px] font-semibold text-[#F1F5F9] flex items-center gap-1.5">
                   <Sparkles className="w-3 h-3 text-[#F59E0B]" strokeWidth={1.5} />
                   Ask AI Mentorship Assistant
@@ -461,20 +432,21 @@ export const AiDrawer = () => {
                 <div className="flex gap-2">
                   <input
                     type="text"
-                    placeholder="e.g. How to structure section 4.2 in LaTeX?"
+                    placeholder="Ask about your project or current milestone..."
                     value={customPrompt}
                     onChange={(e) => setCustomPrompt(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && handleSendPrompt()}
                     className="flex-1 text-xs px-3 py-2 rounded-lg glass-input text-[#F1F5F9]"
                   />
                   <button
-                    onClick={handleSendPrompt}
-                    className="px-3 py-2 rounded-lg bg-[#F59E0B]/20 hover:bg-[#F59E0B]/30 text-[#F59E0B] border border-[#F59E0B]/40 text-xs font-medium transition-all"
+                    type="submit"
+                    disabled={sendingPrompt || !activeProject}
+                    className="px-3 py-2 rounded-lg bg-[#F59E0B]/20 hover:bg-[#F59E0B]/30 text-[#F59E0B] border border-[#F59E0B]/40 text-xs font-medium transition-all disabled:opacity-50"
                   >
-                    Ask
+                    {sendingPrompt ? 'Sending…' : 'Ask'}
                   </button>
                 </div>
 
+                {actionError && <p role="alert" className="text-xs text-[#F43F5E]">{actionError}</p>}
                 {streamingResponse && (
                   <motion.div
                     initial={{ opacity: 0 }}
@@ -484,7 +456,7 @@ export const AiDrawer = () => {
                     {streamingResponse}
                   </motion.div>
                 )}
-              </div>
+              </form>
 
             </div>
 

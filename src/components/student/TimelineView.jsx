@@ -12,7 +12,8 @@ import {
 import { Badge } from '../common/Badge';
 
 export const TimelineView = () => {
-  const { milestones } = useApp();
+  const { milestones, activeProject } = useApp();
+  const activeWeek = milestones.find((milestone) => milestone.status === 'in_progress');
 
   return (
     <div className="glass-panel rounded-2xl p-6 space-y-6 border-white/[0.08]">
@@ -27,16 +28,19 @@ export const TimelineView = () => {
         </div>
         <div className="flex items-center gap-2">
           <Badge variant="glacier" size="sm">
-            Sprint 4 Active
+            {activeWeek ? `Week ${activeWeek.weekNumber} Active` : `${milestones.length} milestones`}
           </Badge>
         </div>
       </div>
 
       {/* Milestones Sequence */}
       <div className="space-y-4">
+        {!activeProject && (
+          <p className="text-xs text-[#94A3B8]">Select or create a project to view its milestones.</p>
+        )}
         {milestones.map((milestone, idx) => {
-          const isApproved = milestone.status === 'approved';
-          const isPending = milestone.status === 'pending_approval';
+          const isApproved = milestone.status === 'approved' || milestone.status === 'completed';
+          const isPending = milestone.status === 'pending_approval' || milestone.status === 'pending';
           const isInProgress = milestone.status === 'in_progress';
 
           return (

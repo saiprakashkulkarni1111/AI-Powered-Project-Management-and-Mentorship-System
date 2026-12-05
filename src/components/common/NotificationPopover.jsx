@@ -116,10 +116,10 @@ export const NotificationPopover = ({ isOpen, onClose }) => {
 
           {/* Footer */}
           <div className="px-4 py-2 border-t border-white/[0.06] bg-white/[0.01] flex items-center justify-between text-[11px] text-[#94A3B8]">
-            <span className="font-mono-tabular">Real-time Telemetry Push</span>
+            <span className="font-mono-tabular">Saved project activity</span>
             <span className="text-emerald-400 flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              Connected
+              Live data
             </span>
           </div>
         </motion.div>

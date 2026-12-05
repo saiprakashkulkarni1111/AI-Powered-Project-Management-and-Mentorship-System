@@ -14,12 +14,13 @@ import {
 import { Badge } from '../common/Badge';
 
 export const MilestoneApprovalCenter = () => {
-  const { milestones, approveMilestone, requestRevision, setSelectedDocument, documents } = useApp();
+  const { milestones, approveMilestone, requestRevision, setSelectedDocument, documents, activeProject } = useApp();
+  const projectDocuments = documents.filter((document) => document.project_id === activeProject?.id);
   const [feedbackNotes, setFeedbackNotes] = useState('');
   const [approvingId, setApprovingId] = useState(null);
 
-  const pendingMilestones = milestones.filter(m => m.status === 'pending_approval');
-  const approvedMilestones = milestones.filter(m => m.status === 'approved');
+  const pendingMilestones = milestones.filter(m => ['pending_approval', 'adjusted'].includes(m.status));
+  const approvedMilestones = milestones.filter(m => ['approved', 'completed'].includes(m.status));
 
   const handleApprove = async (mId) => {
     setApprovingId(mId);
@@ -95,16 +96,17 @@ export const MilestoneApprovalCenter = () => {
                   <FileText className="w-4 h-4 text-[#38BDF8]" strokeWidth={1.5} />
                   <div>
                     <span className="font-semibold text-[#F1F5F9]">
-                      System_Architecture_Spec_v2.4.pdf
+                      {projectDocuments[0]?.name || 'No generated document linked'}
                     </span>
                     <span className="block text-[10px] text-[#94A3B8] font-mono-tabular">
-                      DeepStream buffer allocations & thermal mitigation graph
+                      {projectDocuments[0]?.summary || 'No generated document is linked to this project.'}
                     </span>
                   </div>
                 </div>
 
                 <button
-                  onClick={() => setSelectedDocument(documents[0])}
+                  onClick={() => setSelectedDocument(projectDocuments[0] || null)}
+                  disabled={!projectDocuments[0]}
                   className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-xs font-medium text-[#F1F5F9] border border-white/[0.08] inline-flex items-center gap-1.5 transition-colors"
                 >
                   <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -140,7 +142,7 @@ export const MilestoneApprovalCenter = () => {
                     ) : (
                       <>
                         <Check className="w-3.5 h-3.5" strokeWidth={2} />
-                        <span>One-Click Approve (Grade: 96 / 100 A)</span>
+                        <span>Approve Milestone</span>
                       </>
                     )}
                   </button>
@@ -164,7 +166,7 @@ export const MilestoneApprovalCenter = () => {
               <div>
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-semibold text-[#F1F5F9]">{m.title}</span>
-                  <Badge variant="emerald" size="xs">Grade: {m.grade}</Badge>
+                  {m.grade && <Badge variant="emerald" size="xs">Grade: {m.grade}</Badge>}
                 </div>
                 <p className="text-xs text-[#94A3B8] mt-0.5">
                   Signed off by {m.reviewedBy} on {new Date(m.approvedAt).toLocaleDateString()}

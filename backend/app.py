@@ -9,6 +9,7 @@ from email.message import EmailMessage
 from functools import wraps
 from typing import Any
 
+import certifi
 import jwt
 from bson import ObjectId
 from flask import Flask, current_app, g, jsonify, request
@@ -18,6 +19,8 @@ from pymongo import ASCENDING, DESCENDING, MongoClient
 from pymongo.errors import DuplicateKeyError, PyMongoError
 from werkzeug.security import check_password_hash, generate_password_hash
 
+
+load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 ALLOWED_ROLES = {"student", "faculty", "administrator"}
@@ -209,8 +212,6 @@ def _create_indexes(db) -> None:
 
 
 def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> Flask:
-    load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
-
     app = Flask(__name__)
     app.config.from_mapping(
         MONGODB_URI=os.getenv("MONGODB_URI", ""),
@@ -250,6 +251,7 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
     _create_indexes(database)
     app.extensions["aetheris_mongo_client"] = client
     app.extensions["aetheris_db"] = database
+    app.extensions["auth_required"] = auth_required
 
     origins = [
         origin.strip()
@@ -259,7 +261,10 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
     CORS(app, resources={r"/api/v1/*": {"origins": origins}})
 
     from routes.skill_assessment import skill_assessment_bp
+    from routes.project_agents import project_agents_bp
+
     app.register_blueprint(skill_assessment_bp)
+    app.register_blueprint(project_agents_bp)
 
     @app.get("/api/v1/health")
     def health():
@@ -535,7 +540,8 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
     return app
 
 
-app = create_app()
-
 if __name__ == "__main__":
+    app = create_app()
     app.run(host="127.0.0.1", port=5000, debug=False)
+elif os.getenv("MONGODB_URI"):
+    app = create_app()

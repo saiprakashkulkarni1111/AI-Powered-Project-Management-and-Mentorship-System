@@ -38,8 +38,8 @@ export const RBACMatrix = () => {
             Granular capability matrix enforced at API gateway boundary for Flask REST endpoints
           </p>
         </div>
-        <Badge variant="emerald" size="xs">
-          Enforcement: Active
+        <Badge variant="neutral" size="xs">
+          No live matrix data
         </Badge>
       </div>
 
@@ -57,6 +57,13 @@ export const RBACMatrix = () => {
             </tr>
           </thead>
           <tbody className="divide-y divide-white/[0.04]">
+            {rbacMatrix.length === 0 && (
+              <tr>
+                <td colSpan={permissionsList.length + 1} className="py-8 px-4 text-center text-xs text-[#94A3B8]">
+                  The backend does not currently provide a live permissions matrix.
+                </td>
+              </tr>
+            )}
             {rbacMatrix.map((role) => (
               <tr key={role.id} className="hover:bg-white/[0.02] transition-colors">
                 <td className="py-3.5 px-4">
@@ -104,10 +111,10 @@ export const RBACMatrix = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#94A3B8] pt-2">
         <span className="flex items-center gap-1.5 font-mono-tabular text-[11px]">
           <span className="w-2 h-2 rounded-full bg-[#38BDF8]" />
-          Mutations immediately propagate to Redis Token Revocation Cache & Flask Auth Middleware
+          Permission changes are unavailable until a backend matrix endpoint is configured
         </span>
         <span className="font-mono-tabular text-[11px]">
-          5 Roles • 40 Granular Rule Nodes
+          {rbacMatrix.length} live roles
         </span>
       </div>
     </div>

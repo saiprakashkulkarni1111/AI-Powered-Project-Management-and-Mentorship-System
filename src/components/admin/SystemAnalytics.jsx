@@ -10,50 +10,60 @@ import {
   Layers 
 } from 'lucide-react';
 import { Badge } from '../common/Badge';
+import { useApp } from '../../context/AppContext';
 
 export const SystemAnalytics = () => {
+  const { dashboardSummary } = useApp();
+  const metrics = dashboardSummary?.metrics || {};
+  const projects = dashboardSummary?.projects || [];
+  const domains = dashboardSummary?.domains || [];
+  const totalProjects = metrics.total_projects || 0;
+  const progressCounts = projects.reduce(
+    (counts, project) => {
+      const state = project.progress_assessment || 'On Track';
+      if (state === 'Delayed' || state === 'At Risk') counts.atRisk += 1;
+      else counts.onTrack += 1;
+      return counts;
+    },
+    { onTrack: 0, atRisk: 0 }
+  );
+  const domainColors = ['bg-[#38BDF8]', 'bg-[#F59E0B]', 'bg-emerald-400', 'bg-[#94A3B8]'];
+  const stats = [
+    {
+      title: 'Institution Users',
+      value: metrics.institution_users || 0,
+      meta: 'Registered MongoDB accounts',
+      icon: Layers,
+      accent: 'glacier'
+    },
+    {
+      title: 'Total Projects',
+      value: totalProjects,
+      meta: 'Saved student project plans',
+      icon: TrendingUp,
+      accent: 'glacier'
+    },
+    {
+      title: 'Average Feasibility',
+      value: `${metrics.average_feasibility || 0}%`,
+      meta: 'Across saved project assessments',
+      icon: Award,
+      accent: 'emerald'
+    },
+    {
+      title: 'High-risk Projects',
+      value: metrics.high_risk_projects || 0,
+      meta: 'Projects with high-severity risks',
+      icon: AlertTriangle,
+      accent: 'coral'
+    }
+  ];
+
   return (
     <div className="space-y-6">
       {/* Top Aggregate Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {[
-          {
-            title: "Active Capstone Teams",
-            value: "48",
-            meta: "192 Senior Researchers",
-            change: "+8% YoY",
-            positive: true,
-            icon: Layers,
-            accent: "glacier"
-          },
-          {
-            title: "At-Risk Flagged Projects",
-            value: "3",
-            meta: "6.2% of cohort (Hardware delays)",
-            change: "-2 from last sprint",
-            positive: true,
-            icon: AlertTriangle,
-            accent: "coral"
-          },
-          {
-            title: "Faculty Review SLA",
-            value: "14.2h",
-            meta: "Target benchmark: <24h",
-            change: "Ahead by 9.8h",
-            positive: true,
-            icon: Clock,
-            accent: "emerald"
-          },
-          {
-            title: "AI Token Allocation",
-            value: "1.42M",
-            meta: "Gemini Pro / Claude 3.5 Sonnet",
-            change: "68% of monthly pool",
-            positive: false,
-            icon: Sparkles,
-            accent: "amber"
-          }
-        ].map((stat, idx) => {
+        {stats.map((stat, idx) => {
           const Icon = stat.icon;
           return (
             <div key={idx} className="glass-panel rounded-2xl p-5 border-white/[0.08] space-y-3">
@@ -78,10 +88,8 @@ export const SystemAnalytics = () => {
                 </span>
               </div>
 
-              <div className="pt-2 border-t border-white/[0.04] text-[11px] font-mono-tabular">
-                <span className={stat.positive ? "text-emerald-400" : "text-[#F59E0B]"}>
-                  {stat.change}
-                </span>
+              <div className="pt-2 border-t border-white/[0.04] text-[11px] font-mono-tabular text-[#94A3B8]">
+                Current database summary
               </div>
             </div>
           );
@@ -101,26 +109,27 @@ export const SystemAnalytics = () => {
                 Distribution across department research specializations
               </p>
             </div>
-            <span className="text-xs font-mono-tabular text-[#94A3B8]">Cohort 2026-F</span>
+            <span className="text-xs font-mono-tabular text-[#94A3B8]">{totalProjects} projects</span>
           </div>
 
           <div className="space-y-3 text-xs">
-            {[
-              { name: "Intelligent Cyber-Physical & Edge Systems", count: 18, pct: 37.5, color: "bg-[#38BDF8]" },
-              { name: "Distributed AI & Autonomous Robotics", count: 16, pct: 33.3, color: "bg-[#F59E0B]" },
-              { name: "Post-Quantum Cryptography & Privacy Vaults", count: 8, pct: 16.7, color: "bg-emerald-400" },
-              { name: "High-Throughput Bio-Inference Computing", count: 6, pct: 12.5, color: "bg-[#94A3B8]" },
-            ].map((domain, i) => (
+            {domains.map((domain, i) => {
+              const percentage = totalProjects
+                ? Math.round((domain.count / totalProjects) * 1000) / 10
+                : 0;
+              return (
               <div key={i} className="space-y-1">
                 <div className="flex items-center justify-between font-mono-tabular">
                   <span className="text-[#F1F5F9]">{domain.name}</span>
-                  <span className="text-[#94A3B8]">{domain.count} teams ({domain.pct}%)</span>
+                  <span className="text-[#94A3B8]">{domain.count} projects ({percentage}%)</span>
                 </div>
                 <div className="w-full h-2 bg-white/[0.06] rounded-full overflow-hidden">
-                  <div className={`h-full ${domain.color}`} style={{ width: `${domain.pct}%` }} />
+                  <div className={`h-full ${domainColors[i % domainColors.length]}`} style={{ width: `${percentage}%` }} />
                 </div>
               </div>
-            ))}
+              );
+            })}
+            {domains.length === 0 && <p className="text-xs text-[#94A3B8]">No project domains are available yet.</p>}
           </div>
         </div>
 
@@ -135,28 +144,28 @@ export const SystemAnalytics = () => {
                 Cohort tracking against scheduled IEEE review dates
               </p>
             </div>
-            <Badge variant="emerald" size="xs">94.2%</Badge>
+            <Badge variant="emerald" size="xs">{metrics.average_feasibility || 0}% feasible</Badge>
           </div>
 
           <div className="space-y-4">
             <div className="p-4 rounded-xl bg-black/20 border border-white/[0.04] space-y-2">
               <div className="flex justify-between text-xs font-mono-tabular">
-                <span className="text-[#38BDF8]">Ahead of Schedule</span>
-                <span className="text-[#F1F5F9] font-bold">20 Teams (41.7%)</span>
+                <span className="text-[#38BDF8]">On Track</span>
+                <span className="text-[#F1F5F9] font-bold">{progressCounts.onTrack} Projects</span>
               </div>
               <div className="flex justify-between text-xs font-mono-tabular">
-                <span className="text-emerald-400">On Track / Nominal</span>
-                <span className="text-[#F1F5F9] font-bold">25 Teams (52.1%)</span>
+                <span className="text-emerald-400">Delayed Projects</span>
+                <span className="text-[#F1F5F9] font-bold">{metrics.delayed_projects || 0} Projects</span>
               </div>
               <div className="flex justify-between text-xs font-mono-tabular">
-                <span className="text-[#F43F5E]">Pending Revision / Overdue</span>
-                <span className="text-[#F43F5E] font-bold">3 Teams (6.2%)</span>
+                <span className="text-[#F43F5E]">At Risk</span>
+                <span className="text-[#F43F5E] font-bold">{progressCounts.atRisk} Projects</span>
               </div>
             </div>
 
             <div className="p-3.5 rounded-xl bg-white/[0.02] border border-white/[0.06] text-xs text-[#94A3B8] leading-relaxed">
-              <span className="text-[#F1F5F9] font-medium block mb-1">Audit Policy Verification:</span>
-              All 48 teams have cryptographic SHA-256 commit verification enabled. Faculty review response SLA is running 40% faster than Fall 2025 semester benchmark.
+              <span className="text-[#F1F5F9] font-medium block mb-1">Live project data:</span>
+              Milestone status and risk summaries are calculated from the saved project plans in MongoDB.
             </div>
           </div>
         </div>

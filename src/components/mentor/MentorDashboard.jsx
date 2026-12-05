@@ -20,6 +20,9 @@ import { Badge } from '../common/Badge';
 export const MentorDashboard = () => {
   const { 
     teams, 
+    currentUser,
+    dashboardSummary,
+    selectProject,
     activeMentorView, 
     setActiveMentorView, 
     setSelectedDocument, 
@@ -36,7 +39,10 @@ export const MentorDashboard = () => {
   });
 
   const highRiskCount = teams.filter(t => t.status === 'high_risk').length;
-  const pendingApprovalsCount = teams.reduce((acc, t) => acc + t.pendingDeliverables, 0);
+  const metrics = dashboardSummary?.metrics || {};
+  const urgentRisk = dashboardSummary?.high_risks?.[0];
+  const documentsByProject = (projectId) =>
+    documents.filter((document) => document.project_id === projectId);
 
   return (
     <div className="space-y-6">
@@ -48,17 +54,17 @@ export const MentorDashboard = () => {
           <div className="space-y-2">
             <div className="flex items-center gap-2">
               <Badge variant="glacier" size="xs">
-                FACULTY SUPERVISORY COHORT 2026
+                LIVE PROJECT OVERSIGHT
               </Badge>
               <span className="text-xs text-[#94A3B8]">
-                Department of Computer Science
+                {currentUser?.profile?.department || 'Institutional workspace'}
               </span>
             </div>
             <h1 className="text-xl sm:text-2xl font-bold text-[#F1F5F9] tracking-tight">
               Capstone Supervision & Multi-Team Health Matrix
             </h1>
             <p className="text-xs text-[#94A3B8] max-w-2xl leading-relaxed">
-              Real-time oversight across 4 autonomous capstone engineering clusters. Track hardware burn-in telemetry, milestone delivery SLA, and peer-reviewed thesis drafts.
+              Review saved student projects, AI-generated milestone plans, risk assessments, and mentor check-ins.
             </p>
           </div>
 
@@ -66,26 +72,26 @@ export const MentorDashboard = () => {
             <div>
               <span className="text-[10px] text-[#94A3B8] block">Monitored Teams</span>
               <span className="font-semibold text-[#F1F5F9]">
-                4 Engineering Pods
+                {metrics.total_projects || 0} projects
               </span>
             </div>
             <div>
               <span className="text-[10px] text-[#94A3B8] block">High Risk / Blocked</span>
               <span className="font-semibold text-[#F43F5E] flex items-center gap-1">
                 <AlertTriangle className="w-3.5 h-3.5" />
-                {highRiskCount} Team At Risk
+                {metrics.high_risk_projects || highRiskCount} projects at risk
               </span>
             </div>
             <div>
-              <span className="text-[10px] text-[#94A3B8] block">Pending Sign-offs</span>
+              <span className="text-[10px] text-[#94A3B8] block">Delayed Projects</span>
               <span className="font-semibold text-[#F59E0B]">
-                {pendingApprovalsCount} Deliverables
+                {metrics.delayed_projects || 0}
               </span>
             </div>
             <div>
               <span className="text-[10px] text-[#94A3B8] block">Mean Review SLA</span>
               <span className="font-semibold text-emerald-400">
-                14.2 Hours Avg
+                {metrics.average_feasibility || 0}% average feasibility
               </span>
             </div>
           </div>
@@ -98,17 +104,19 @@ export const MentorDashboard = () => {
               <ShieldAlert className="w-4 h-4 text-[#F43F5E]" strokeWidth={1.5} />
               AI Risk Alert Flag
             </span>
-            <Badge variant="coral" size="xs">
-              Urgent
+            <Badge variant={urgentRisk ? 'coral' : 'emerald'} size="xs">
+              {urgentRisk ? 'Urgent' : 'Clear'}
             </Badge>
           </div>
 
           <div className="p-3 rounded-xl bg-coral-500/10 border border-coral-500/20 text-xs text-[#F1F5F9] space-y-1.5 my-2">
             <span className="font-bold text-[#F43F5E] block">
-              Team Beta: Cryocooler License Expired
+              {urgentRisk?.project_title || 'No high-severity risks'}
             </span>
             <p className="text-[11px] text-[#94A3B8] leading-relaxed">
-              Commit velocity dropped to 4 commits/wk. Milestone 2 is overdue by 8 days. Suggest immediate intervention.
+              {urgentRisk
+                ? `${urgentRisk.title}: ${urgentRisk.early_warning_sign}`
+                : 'No high-severity risks are currently recorded.'}
             </p>
           </div>
 
@@ -198,11 +206,9 @@ export const MentorDashboard = () => {
                 {/* Team Header */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <img
-                      src={tm.avatar}
-                      alt={tm.lead}
-                      className="w-10 h-10 rounded-xl object-cover border border-white/[0.12]"
-                    />
+                    <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-[#38BDF8]/10 border border-white/[0.12] text-sm font-semibold text-[#38BDF8]">
+                      {(tm.lead || tm.name || 'P').slice(0, 1).toUpperCase()}
+                    </div>
                     <div>
                       <div className="flex items-center gap-2">
                         <h3 className="text-sm font-semibold text-[#F1F5F9]">
@@ -271,9 +277,9 @@ export const MentorDashboard = () => {
                     AI Mentor Summary
                   </span>
                   <p className="text-[11px] text-[#CBD5E1] leading-relaxed mt-1">
-                    {isHighRisk
-                      ? `${tm.name} requires intervention: ${tm.riskFactors?.[0] || 'execution risk detected'}. Review the next milestone and mitigation plan.`
-                      : `${tm.name} is ${tm.health >= 85 ? 'healthy and on track' : 'progressing with monitoring required'} at ${tm.milestoneProgress}% of its current milestone.`}
+                    {tm.latestCheckin?.mentor_response?.mentor_reply ||
+                      tm.latestCheckin?.mentor_reply ||
+                      'No mentor check-in has been submitted for this project.'}
                   </p>
                 </div>
 
@@ -300,14 +306,22 @@ export const MentorDashboard = () => {
                   <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
                     Last activity: {tm.lastActivity}
                   </span>
-
-                  <button
-                    onClick={() => setSelectedDocument(documents[0])}
-                    className="px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-xs font-medium text-[#F1F5F9] hover:text-[#38BDF8] border border-white/[0.08] flex items-center gap-1.5 transition-colors"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" strokeWidth={1.5} />
-                    <span>Review Submissions</span>
-                  </button>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => selectProject(tm.id)}
+                      className="px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-xs font-medium text-[#F1F5F9] hover:text-[#38BDF8] border border-white/[0.08] transition-colors"
+                    >
+                      View Project
+                    </button>
+                    <button
+                      onClick={() => setSelectedDocument(documentsByProject(tm.id)[0] || null)}
+                      disabled={documentsByProject(tm.id).length === 0}
+                      className="px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-xs font-medium text-[#F1F5F9] hover:text-[#38BDF8] border border-white/[0.08] flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      <span>Review Documents ({documentsByProject(tm.id).length})</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             );
