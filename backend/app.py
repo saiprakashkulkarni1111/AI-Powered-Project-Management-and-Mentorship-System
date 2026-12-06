@@ -12,9 +12,9 @@ from typing import Any
 import certifi
 import jwt
 from bson import ObjectId
+from dotenv import load_dotenv
 from flask import Flask, current_app, g, jsonify, request
 from flask_cors import CORS
-from dotenv import load_dotenv
 from pymongo import ASCENDING, DESCENDING, MongoClient
 from pymongo.errors import DuplicateKeyError, PyMongoError
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -28,6 +28,8 @@ OTP_LENGTH = 6
 OTP_LIFETIME = timedelta(minutes=5)
 OTP_RESEND_DELAY = timedelta(seconds=60)
 OTP_MAX_ATTEMPTS = 5
+
+app = Flask(__name__)
 
 
 def _utc_now() -> datetime:
@@ -211,9 +213,12 @@ def _create_indexes(db) -> None:
     )
 
 
-def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> Flask:
-    app = Flask(__name__)
-    app.config.from_mapping(
+def init_app(
+    flask_app: Flask,
+    test_config: dict[str, Any] | None = None,
+    mongo_client=None,
+) -> Flask:
+    flask_app.config.from_mapping(
         MONGODB_URI=os.getenv("MONGODB_URI", ""),
         MONGODB_DATABASE=os.getenv("MONGODB_DATABASE", "aetheris"),
         JWT_SECRET=os.getenv("JWT_SECRET", ""),
@@ -232,15 +237,18 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
         MAX_CONTENT_LENGTH=64 * 1024,
     )
     if test_config:
-        app.config.update(test_config)
+        flask_app.config.update(test_config)
 
-    if len(app.config["JWT_SECRET"]) < 32:
+    if len(flask_app.config["JWT_SECRET"]) < 32:
         raise RuntimeError("Set JWT_SECRET to a random value at least 32 characters long.")
-    if mongo_client is None and not app.config["MONGODB_URI"]:
+    if mongo_client is None and not flask_app.config["MONGODB_URI"]:
         raise RuntimeError("Set MONGODB_URI to your MongoDB connection string.")
 
-    client = mongo_client or MongoClient(app.config["MONGODB_URI"],tlsCAFile=certifi.where(),)
-    database = client[app.config["MONGODB_DATABASE"]]
+    client = mongo_client or MongoClient(
+        flask_app.config["MONGODB_URI"],
+        tlsCAFile=certifi.where(),
+    )
+    database = client[flask_app.config["MONGODB_DATABASE"]]
     if mongo_client is None:
         try:
             client.admin.command("ping")
@@ -249,24 +257,26 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
             raise RuntimeError("Could not connect to MongoDB. Check MONGODB_URI and database access.") from error
 
     _create_indexes(database)
-    app.extensions["aetheris_mongo_client"] = client
-    app.extensions["aetheris_db"] = database
-    app.extensions["auth_required"] = auth_required
+    flask_app.extensions["aetheris_mongo_client"] = client
+    flask_app.extensions["aetheris_db"] = database
+    flask_app.extensions["auth_required"] = auth_required
 
     origins = [
         origin.strip()
-        for origin in app.config["CORS_ORIGINS"].split(",")
+        for origin in flask_app.config["CORS_ORIGINS"].split(",")
         if origin.strip()
     ]
-    CORS(app, resources={r"/api/v1/*": {"origins": origins}})
+    CORS(flask_app, resources={r"/api/v1/*": {"origins": origins}})
 
     from routes.skill_assessment import skill_assessment_bp
     from routes.project_agents import project_agents_bp
 
-    app.register_blueprint(skill_assessment_bp)
-    app.register_blueprint(project_agents_bp)
+    if "skill_assessment" not in flask_app.blueprints:
+        flask_app.register_blueprint(skill_assessment_bp)
+    if "project_agents" not in flask_app.blueprints:
+        flask_app.register_blueprint(project_agents_bp)
 
-    @app.get("/api/v1/health")
+    @flask_app.get("/api/v1/health")
     def health():
         try:
             database.command("ping")
@@ -275,7 +285,7 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
             return jsonify(status="error", database="unavailable"), 503
         return jsonify(status="ok", database="connected")
 
-    @app.post("/api/v1/auth/register")
+    @flask_app.post("/api/v1/auth/register")
     def register():
         body = request.get_json(silent=True) or {}
         role = _api_role(body.get("role"))
@@ -365,7 +375,7 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
         user["_id"] = user_id
         return _session_response(user), 201
 
-    @app.post("/api/v1/auth/login")
+    @flask_app.post("/api/v1/auth/login")
     def login():
         body = request.get_json(silent=True) or {}
         identifier = str(body.get("identifier") or body.get("email") or "").strip()
@@ -426,7 +436,7 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
 
         return _session_response(user)
 
-    @app.post("/api/v1/auth/otp/request")
+    @flask_app.post("/api/v1/auth/otp/request")
     def request_otp():
         body = request.get_json(silent=True) or {}
         identifier = str(body.get("identifier") or "").strip()
@@ -475,12 +485,12 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
 
         return jsonify(message="If this administrator account is eligible, a sign-in code has been sent."), 200
 
-    @app.get("/api/v1/auth/me")
+    @flask_app.get("/api/v1/auth/me")
     @auth_required
     def current_user():
         return jsonify(user=_public_user(g.auth_user))
 
-    @app.post("/api/v1/auth/logout")
+    @flask_app.post("/api/v1/auth/logout")
     @auth_required
     def logout():
         database.revoked_tokens.insert_one(
@@ -491,7 +501,7 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
         )
         return jsonify(message="Signed out."), 200
 
-    @app.post("/api/v1/admin/faculty")
+    @flask_app.post("/api/v1/admin/faculty")
     @auth_required
     def provision_faculty():
         if g.auth_user["role"] != "administrator":
@@ -522,26 +532,34 @@ def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> 
             "created_at": _utc_now(),
         }
         try:
-            faculty_id = database.users.insert_one(faculty).inserted_id
+            inserted_id = database.users.insert_one(faculty).inserted_id
         except DuplicateKeyError:
             return jsonify(message="A user with this email or faculty ID already exists."), 409
-        faculty["_id"] = faculty_id
+        faculty["_id"] = inserted_id
         return jsonify(user=_public_user(faculty)), 201
 
-    @app.errorhandler(PyMongoError)
+    @flask_app.errorhandler(PyMongoError)
     def handle_database_error(error):
         current_app.logger.exception("MongoDB request failed")
         return jsonify(message="The database is temporarily unavailable. Please try again."), 503
 
-    @app.errorhandler(413)
+    @flask_app.errorhandler(413)
     def handle_request_too_large(_error):
         return jsonify(message="The request is too large."), 413
 
-    return app
+    return flask_app
+
+
+def create_app(test_config: dict[str, Any] | None = None, mongo_client=None) -> Flask:
+    instance = Flask(__name__)
+    return init_app(instance, test_config=test_config, mongo_client=mongo_client)
+
+
+if os.getenv("MONGODB_URI") and len(os.getenv("JWT_SECRET", "")) >= 32:
+    init_app(app)
 
 
 if __name__ == "__main__":
-    app = create_app()
+    if "aetheris_db" not in app.extensions:
+        init_app(app)
     app.run(host="127.0.0.1", port=5000, debug=False)
-elif os.getenv("MONGODB_URI"):
-    app = create_app()
