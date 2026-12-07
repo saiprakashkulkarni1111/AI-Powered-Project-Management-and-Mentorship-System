@@ -15,8 +15,9 @@ from bson import ObjectId
 from dotenv import load_dotenv
 from flask import Flask, current_app, g, jsonify, request
 from flask_cors import CORS
-from pymongo import ASCENDING, DESCENDING, MongoClient
+from pymongo import ASCENDING, DESCENDING, MongoClient, ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
+from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
 
 
@@ -24,6 +25,7 @@ load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 ALLOWED_ROLES = {"student", "faculty", "administrator"}
+ALLOWED_ACCENTS = {"cyan", "emerald", "amber", "violet", "pink"}
 OTP_LENGTH = 6
 OTP_LIFETIME = timedelta(minutes=5)
 OTP_RESEND_DELAY = timedelta(seconds=60)
@@ -65,15 +67,23 @@ def _public_user(user: dict[str, Any]) -> dict[str, Any]:
         "faculty": "Faculty / Mentor",
         "administrator": "System Admin",
     }
+    created_at = user.get("created_at")
+    created_at_iso = (
+        created_at.isoformat() if isinstance(created_at, datetime) else str(created_at or "")
+    )
     return {
         "id": str(user["_id"]),
         "name": user.get("name", ""),
         "full_name": user.get("name", ""),
         "email": user["email"],
         "role": user["role"],
-        "title": user.get("title", role_titles[user["role"]]),
-        "badge": user.get("badge", role_badges[user["role"]]),
+        "role_number": user.get("role_number", ""),
+        "faculty_id": user.get("faculty_id", ""),
+        "admin_id": user.get("admin_id", ""),
+        "title": user.get("title", role_titles.get(user["role"], "Academic User")),
+        "badge": user.get("badge", role_badges.get(user["role"], "Member")),
         "profile": user.get("profile", {}),
+        "created_at": created_at_iso,
     }
 
 
@@ -334,6 +344,7 @@ def init_app(
                     "academic_year": academic_year,
                     "phone": str(body.get("phone", "")).strip(),
                     "skills": [skill.strip() for skill in skills if skill.strip()],
+                    "avatar_accent": "cyan",
                 },
                 "created_at": _utc_now(),
             }
@@ -363,6 +374,7 @@ def init_app(
                     "college_name": college_name,
                     "college_address": college_address,
                     "phone": str(body.get("manager_phone", "")).strip(),
+                    "avatar_accent": "cyan",
                 },
                 "created_at": _utc_now(),
             }
@@ -490,6 +502,105 @@ def init_app(
     def current_user():
         return jsonify(user=_public_user(g.auth_user))
 
+    @flask_app.patch("/api/v1/auth/profile")
+    @auth_required
+    def update_profile():
+        body = request.get_json(silent=True) or {}
+        role = g.auth_user["role"]
+        update_doc: dict[str, Any] = {"updated_at": _utc_now()}
+
+        if "full_name" in body:
+            full_name = str(body.get("full_name") or "").strip()
+            if len(full_name) < 2 or len(full_name) > 120:
+                return jsonify(message="Full name must be between 2 and 120 characters."), 400
+            update_doc["name"] = full_name
+
+        common_string_limits = {
+            "phone": 30,
+            "bio": 400,
+            "github_url": 200,
+            "linkedin_url": 200,
+            "portfolio_url": 200,
+        }
+        for field, max_len in common_string_limits.items():
+            if field in body:
+                val = str(body.get(field) or "").strip()
+                if len(val) > max_len:
+                    return jsonify(message=f"{field} exceeds maximum length of {max_len} characters."), 400
+                update_doc[f"profile.{field}"] = val
+
+        if "avatar_accent" in body:
+            accent = str(body.get("avatar_accent") or "").strip().lower()
+            if accent not in ALLOWED_ACCENTS:
+                return jsonify(message="Invalid avatar accent color."), 400
+            update_doc["profile.avatar_accent"] = accent
+
+        if role == "student":
+            student_fields = {
+                "department": 120,
+                "program": 120,
+                "academic_year": 30,
+                "specialization": 120,
+            }
+            for field, max_len in student_fields.items():
+                if field in body:
+                    val = str(body.get(field) or "").strip()
+                    if len(val) > max_len:
+                        return jsonify(message=f"{field} exceeds maximum length of {max_len} characters."), 400
+                    update_doc[f"profile.{field}"] = val
+
+            if "skills" in body:
+                raw_skills = body.get("skills")
+                if not isinstance(raw_skills, list):
+                    return jsonify(message="Skills must be provided as a list."), 400
+                cleaned_skills = [str(s).strip() for s in raw_skills if str(s).strip()]
+                if len(cleaned_skills) > 50 or any(len(s) > 100 for s in cleaned_skills):
+                    return jsonify(message="Provide up to 50 skills, each under 100 characters."), 400
+                update_doc["profile.skills"] = cleaned_skills
+
+        elif role == "faculty":
+            faculty_fields = {
+                "department": 120,
+                "designation": 120,
+            }
+            for field, max_len in faculty_fields.items():
+                if field in body:
+                    val = str(body.get(field) or "").strip()
+                    if len(val) > max_len:
+                        return jsonify(message=f"{field} exceeds maximum length of {max_len} characters."), 400
+                    update_doc[f"profile.{field}"] = val
+
+            if "research_areas" in body:
+                raw_areas = body.get("research_areas")
+                if not isinstance(raw_areas, list):
+                    return jsonify(message="Research areas must be provided as a list."), 400
+                cleaned_areas = [str(a).strip() for a in raw_areas if str(a).strip()]
+                if len(cleaned_areas) > 25 or any(len(a) > 100 for a in cleaned_areas):
+                    return jsonify(message="Provide up to 25 research areas, each under 100 characters."), 400
+                update_doc["profile.research_areas"] = cleaned_areas
+
+        elif role == "administrator":
+            admin_fields = {
+                "college_address": 500,
+                "designation": 120,
+            }
+            for field, max_len in admin_fields.items():
+                if field in body:
+                    val = str(body.get(field) or "").strip()
+                    if len(val) > max_len:
+                        return jsonify(message=f"{field} exceeds maximum length of {max_len} characters."), 400
+                    update_doc[f"profile.{field}"] = val
+
+        updated_user = database.users.find_one_and_update(
+            {"_id": g.auth_user["_id"]},
+            {"$set": update_doc},
+            return_document=ReturnDocument.AFTER,
+        )
+        if not updated_user:
+            return jsonify(message="User account not found."), 404
+
+        return jsonify(user=_public_user(updated_user), message="Profile updated."), 200
+
     @flask_app.post("/api/v1/auth/logout")
     @auth_required
     def logout():
@@ -528,6 +639,7 @@ def init_app(
             "profile": {
                 "department": str(body.get("department", "")).strip(),
                 "college_name": g.auth_user.get("profile", {}).get("college_name", ""),
+                "avatar_accent": "emerald",
             },
             "created_at": _utc_now(),
         }
@@ -546,6 +658,16 @@ def init_app(
     @flask_app.errorhandler(413)
     def handle_request_too_large(_error):
         return jsonify(message="The request is too large."), 413
+
+    @flask_app.errorhandler(Exception)
+    def handle_unexpected_error(error):
+        if isinstance(error, HTTPException):
+            return jsonify(message=error.description or str(error)), error.code or 500
+        current_app.logger.exception("Unhandled API error")
+        return jsonify(
+            message=f"{type(error).__name__}: {error}",
+            error=type(error).__name__,
+        ), 500
 
     return flask_app
 
