@@ -1,55 +1,33 @@
-import json
 import os
-from typing import TypeVar
+import time
+from google.genai.errors import APIError
 
-from google import genai
-from pydantic import BaseModel, ValidationError
+def generate_with_fallback(client, contents, config=None):
+    primary = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    fallbacks = [
+        m.strip()
+        for m in os.getenv(
+            "GEMINI_FALLBACK_MODELS",
+            "gemini-2.5-flash,gemini-2.5-flash-lite,gemini-3.5-flash-lite",
+        ).split(",")
+        if m.strip()
+    ]
+    models_to_try = list(dict.fromkeys([primary, *fallbacks]))
+    last_error = None
 
+    for model_name in models_to_try:
+        for attempt in range(2):
+            try:
+                return client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=config,
+                )
+            except APIError as err:
+                last_error = err
+                if getattr(err, "code", None) in (429, 500, 502, 503, 504):
+                    time.sleep(1.2 * (attempt + 1))
+                    continue
+                raise
 
-ModelT = TypeVar("ModelT", bound=BaseModel)
-DEFAULT_MODEL = "gemini-3.5-flash-lite"
-
-
-def run_structured_agent(
-    instruction: str,
-    context: dict,
-    output_model: type[ModelT],
-    model_override: str | None = None,
-) -> dict:
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key:
-        raise RuntimeError("GEMINI_API_KEY is required to run project agents.")
-
-    model = model_override or os.getenv("GEMINI_MODEL", DEFAULT_MODEL)
-    client = genai.Client(api_key=api_key)
-    response = client.models.generate_content(
-        model=model,
-        contents=(
-            f"{instruction}\n\n"
-            "Return only data matching the requested JSON schema.\n"
-            f"Context:\n{json.dumps(context, ensure_ascii=False, default=str)}"
-        ),
-        config={
-            "response_mime_type": "application/json",
-            "response_json_schema": output_model.model_json_schema(),
-        },
-    )
-
-    parsed = getattr(response, "parsed", None)
-    if isinstance(parsed, output_model):
-        return parsed.model_dump()
-    if isinstance(parsed, BaseModel):
-        parsed = parsed.model_dump()
-    if parsed is None:
-        text = getattr(response, "text", None)
-        if not text:
-            raise RuntimeError("Gemini returned an empty structured response.")
-        try:
-            parsed = json.loads(text)
-        except json.JSONDecodeError as error:
-            raise RuntimeError("Gemini returned invalid JSON.") from error
-
-    try:
-        return output_model.model_validate(parsed).model_dump()
-    except (ValidationError, TypeError) as error:
-        raise RuntimeError("Gemini response did not match the required schema.") from error
+    raise last_error
