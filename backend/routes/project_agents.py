@@ -74,7 +74,6 @@ def _project_summary(project, latest_checkin=None):
     completed = sum(week.get("status") == "completed" for week in weeks)
     progress = round(completed / len(weeks) * 100) if weeks else 0
     feasibility = project.get("feasibility", {})
-    risks = project.get("risk_assessment", {}).get("risks", [])
     return {
         "id": str(project["_id"]),
         "title": project.get("title", ""),
@@ -133,18 +132,24 @@ def bootstrap_project():
     title = str(body.get("title", "")).strip()
     problem_statement = str(body.get("problem_statement", "")).strip()
     domain = str(body.get("domain", "")).strip()
-    duration = body.get("target_duration_weeks")
-    team_size = body.get("team_size")
     skills = body.get("student_skills", [])
+    if isinstance(skills, str):
+        skills = [s.strip() for s in skills.split(",") if s.strip()]
+
+    try:
+        duration = int(body.get("target_duration_weeks"))
+        team_size = int(body.get("team_size"))
+    except (TypeError, ValueError):
+        return jsonify(message="Target duration and team size must be valid numbers."), 400
+
     if (
         not title
         or not problem_statement
         or not domain
-        or type(duration) is not int
         or not 1 <= duration <= 52
-        or type(team_size) is not int
         or not 1 <= team_size <= 20
         or not isinstance(skills, list)
+        or not skills
         or not all(isinstance(skill, str) and skill.strip() for skill in skills)
     ):
         return jsonify(message="Provide a title, problem statement, domain, valid duration, team size, and student skills."), 400
@@ -159,9 +164,9 @@ def bootstrap_project():
     }
     try:
         plan = generate_project_plan(payload)
-    except RuntimeError as error:
+    except Exception as error:
         current_app.logger.exception("Project planning agent failed")
-        return jsonify(message=str(error)), 502
+        return jsonify(message=f"{type(error).__name__}: {error}"), 502
 
     now = datetime.now(timezone.utc)
     project = {
@@ -329,9 +334,9 @@ def submit_checkin(project_id):
                 "trigger": "weekly_checkin",
             }
             project.setdefault("plan_revisions", []).insert(0, revision)
-    except RuntimeError as error:
+    except Exception as error:
         current_app.logger.exception("Mentor check-in agent failed")
-        return jsonify(message=str(error)), 502
+        return jsonify(message=f"{type(error).__name__}: {error}"), 502
 
     now = datetime.now(timezone.utc)
     checkin = {
@@ -390,9 +395,9 @@ def create_document(project_id):
                 "recent_checkins": _json_value(checkins),
             }
         )
-    except RuntimeError as error:
+    except Exception as error:
         current_app.logger.exception("Project document agent failed")
-        return jsonify(message=str(error)), 502
+        return jsonify(message=f"{type(error).__name__}: {error}"), 502
 
     now = datetime.now(timezone.utc)
     document.update(
