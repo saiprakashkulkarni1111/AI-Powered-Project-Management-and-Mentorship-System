@@ -32,7 +32,23 @@ async function request(endpoint, options = {}) {
     });
     clearTimeout(timeoutId);
 
-    const data = await response.json().catch(() => ({}));
+    const contentType = response.headers.get('content-type') || '';
+    const isJson = contentType.toLowerCase().includes('application/json');
+    let data = {};
+
+    if (isJson) {
+      data = await response.json().catch(() => ({}));
+    } else {
+      const textBody = await response.text().catch(() => '');
+      if (response.ok) {
+        throw new Error(
+          import.meta.env.PROD
+            ? 'Received an unexpected non-JSON response from the API. Verify that VITE_API_URL points to the deployed Flask backend.'
+            : 'Received an unexpected non-JSON response from the backend proxy. Ensure Flask is running on port 5000.'
+        );
+      }
+      data = { error: textBody && textBody.length < 200 ? textBody : `Backend returned non-JSON status ${response.status}` };
+    }
 
     if (!response.ok) {
       const errorMsg = data.error || data.message || `Backend returned status ${response.status}`;
@@ -50,7 +66,14 @@ async function request(endpoint, options = {}) {
       const seconds = Math.round(timeoutMs / 1000);
       throw new Error(`Request timed out after ${seconds}s. The analysis took longer than the allocated deadline. Please try again or refine the project description.`);
     }
-    if (err.name === 'TypeError' && err.message.includes('fetch')) {
+    if (err.name === 'TypeError' && err.message.toLowerCase().includes('fetch')) {
+      if (import.meta.env.PROD) {
+        throw new Error(
+          API_BASE_URL
+            ? `Cannot reach backend API at ${API_BASE_URL}. Please verify the backend service status and CORS settings.`
+            : 'Backend API URL (VITE_API_URL) is not configured for this production deployment.'
+        );
+      }
       throw new Error(`Cannot reach Flask backend at ${API_BASE_URL || 'localhost:5000'}. Ensure Flask is running on port 5000.`);
     }
     throw err;

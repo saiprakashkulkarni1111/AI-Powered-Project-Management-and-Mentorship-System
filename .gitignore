@@ -7,10 +7,12 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# Node / Frontend build artifacts
 node_modules
 dist
 dist-ssr
 *.local
+*.tsbuildinfo
 
 # Editor directories and files
 .vscode/*
@@ -23,15 +25,31 @@ dist-ssr
 *.sln
 *.sw?
 
-# Environment variables
+# Environment variables (keep example templates tracked)
 .env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
 .env.production
 .env.local
 .env.*.local
 
-# Python generated files
+# Python virtual environments & caches
 __pycache__/
 *.py[cod]
+*$py.class
 venv/
 .venv/
+env/
+backend/venv/
+backend/.venv/
 .pytest_cache/
+backend/.pytest_cache/
+
+# Local SQLite database artifacts (sensitive user records)
+*.db
+*.sqlite
+*.sqlite3
+backend/data/*.db

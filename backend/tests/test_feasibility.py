@@ -441,6 +441,8 @@ class TestFlaskEndpoints(unittest.TestCase):
         self.assertIn("scoring_weights", data)
 
     def test_missing_fields_post(self):
+        with self.client.session_transaction() as sess:
+            sess["user_id"] = "std_101"
         res = self.client.post(
             "/api/feasibility/analyze",
             json={
@@ -455,6 +457,8 @@ class TestFlaskEndpoints(unittest.TestCase):
 
     @patch("routes.feasibility.feasibility_service.analyze_and_store")
     def test_successful_analyze_post(self, mock_analyze):
+        with self.client.session_transaction() as sess:
+            sess["user_id"] = "alex"
         mock_analyze.return_value = {
             "report_id": "feas_mock_123",
             "cached": False,
@@ -478,6 +482,8 @@ class TestFlaskEndpoints(unittest.TestCase):
 
     @patch("routes.feasibility.feasibility_service.get_latest_student_report")
     def test_get_student_latest_endpoint(self, mock_latest):
+        with self.client.session_transaction() as sess:
+            sess["user_id"] = "std_101"
         mock_latest.return_value = {
             "report_id": "feas_std_latest",
             "student_id": "std_101",
@@ -486,7 +492,7 @@ class TestFlaskEndpoints(unittest.TestCase):
             "report_version": 2,
             "feasibility_score": 8.5
         }
-        res = self.client.get("/api/student/feasibility/latest?student_id=std_101")
+        res = self.client.get("/api/student/feasibility/latest")
         self.assertEqual(res.status_code, 200)
         data = json.loads(res.data)
         self.assertTrue(data["success"])
@@ -495,11 +501,13 @@ class TestFlaskEndpoints(unittest.TestCase):
 
     @patch("routes.feasibility.feasibility_service.get_student_history")
     def test_get_student_history_endpoint(self, mock_hist):
+        with self.client.session_transaction() as sess:
+            sess["user_id"] = "std_101"
         mock_hist.return_value = [
             {"report_id": "feas_v2", "report_version": 2},
             {"report_id": "feas_v1", "report_version": 1}
         ]
-        res = self.client.get("/api/student/feasibility/history?student_id=std_101&limit=5")
+        res = self.client.get("/api/student/feasibility/history?limit=5")
         self.assertEqual(res.status_code, 200)
         data = json.loads(res.data)
         self.assertTrue(data["success"])

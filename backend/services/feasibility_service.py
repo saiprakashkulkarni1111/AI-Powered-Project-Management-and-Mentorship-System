@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Dict, Any, Optional, List
 
-from config import Config
+from config import Config, sanitize_sensitive_text
 from schemas.feasibility_schema import (
     FeasibilityAnalysisInput,
     StoredFeasibilityDocument,
@@ -75,7 +75,7 @@ class FeasibilityService:
                     },
                 }
         except Exception as db_err:
-            logger.warning(f"Duplicate check skipped due to DB error: {db_err}")
+            logger.warning(f"Duplicate check skipped due to DB error: {sanitize_sensitive_text(str(db_err))}")
 
         # Resolve predecessor context for re-analysis
         predecessor_report = None
@@ -149,11 +149,12 @@ class FeasibilityService:
             self.repository.insert_report(record_dict)
             db_saved = True
         except Exception as db_error:
-            logger.error(f"Failed to persist feasibility report to MongoDB: {db_error}")
-            # If MongoDB fails in live mode, we must not silently swallow it as successful persistence!
+            safe_err = sanitize_sensitive_text(str(db_error))
+            logger.error(f"Failed to persist feasibility report to MongoDB: {safe_err}")
+            # Never expose raw connection strings/credentials or chain raw driver exceptions to HTTP layer
             raise RuntimeError(
-                f"Failed to persist report to MongoDB. Please ensure MongoDB is running at {Config.MONGODB_URI}. Error: {db_error}"
-            )
+                "Failed to persist feasibility report to MongoDB. Database service is temporarily unavailable."
+            ) from None
 
         # Prepare downstream scope contract
         can_proceed = report.verdict in [

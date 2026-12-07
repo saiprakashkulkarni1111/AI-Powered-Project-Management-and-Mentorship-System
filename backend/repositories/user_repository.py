@@ -9,7 +9,7 @@ import sqlite3
 import logging
 from typing import Optional, Dict, Any, List
 from datetime import datetime, timezone
-from config import Config
+from config import Config, sanitize_sensitive_text
 from services.mongodb_service import get_mongo_db, serialize_mongo_doc
 
 logger = logging.getLogger(__name__)
@@ -27,17 +27,17 @@ class UserRepository:
         return db[Config.MONGODB_COLLECTION_USERS]
 
     def find_by_email(self, email: str) -> Optional[Dict[str, Any]]:
-        """Finds user by email (case-insensitive)."""
+        """Finds user by email (case-insensitive). Raises RuntimeError if DB is unavailable."""
         clean_email = email.strip().lower()
         try:
             doc = self.collection.find_one({"email": clean_email})
             return serialize_mongo_doc(doc)
         except Exception as exc:
-            logger.error(f"Error querying user by email '{clean_email}': {exc}")
-            return None
+            logger.error(f"Error querying user by email: {sanitize_sensitive_text(str(exc))}")
+            raise RuntimeError("Authentication database is unavailable.") from None
 
     def find_by_id(self, user_id: Any) -> Optional[Dict[str, Any]]:
-        """Finds user by their unique ID (string or numeric)."""
+        """Finds user by their unique ID (string or numeric). Raises RuntimeError if DB is unavailable."""
         str_id = str(user_id).strip()
         try:
             doc = self.collection.find_one({
@@ -48,8 +48,8 @@ class UserRepository:
             })
             return serialize_mongo_doc(doc)
         except Exception as exc:
-            logger.error(f"Error querying user by id '{str_id}': {exc}")
-            return None
+            logger.error(f"Error querying user by id: {sanitize_sensitive_text(str(exc))}")
+            raise RuntimeError("Authentication database is unavailable.") from None
 
     def create_user(
         self,

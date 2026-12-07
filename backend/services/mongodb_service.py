@@ -7,7 +7,7 @@ Atlas URI compatibility, and safe BSON/ObjectId serialization.
 import logging
 from typing import Optional, Dict, Any
 from datetime import datetime, timezone
-from config import Config
+from config import Config, sanitize_sensitive_text
 
 logger = logging.getLogger(__name__)
 
@@ -30,19 +30,25 @@ def get_mongo_client(uri: Optional[str] = None):
         from pymongo import MongoClient
         connection_uri = uri or Config.MONGODB_URI
         timeout_ms = getattr(Config, "MONGODB_TIMEOUT_MS", 15000)
-        _mongo_client = MongoClient(
-            connection_uri,
-            serverSelectionTimeoutMS=timeout_ms,
-            connectTimeoutMS=timeout_ms,
-            socketTimeoutMS=timeout_ms,
-            appname="AetherisAcademicMentor"
-        )
+        client_kwargs = {
+            "serverSelectionTimeoutMS": timeout_ms,
+            "connectTimeoutMS": timeout_ms,
+            "socketTimeoutMS": timeout_ms,
+            "appname": "AetherisAcademicMentor",
+        }
+        if str(connection_uri).startswith("mongodb+srv://"):
+            try:
+                import certifi
+                client_kwargs["tlsCAFile"] = certifi.where()
+            except ImportError:
+                pass
+        _mongo_client = MongoClient(connection_uri, **client_kwargs)
         return _mongo_client
     except ImportError:
         logger.error("PyMongo is not installed. Please run: pip install pymongo")
         return None
     except Exception as exc:
-        logger.error(f"Failed to initialize PyMongo client: {exc}")
+        logger.error(f"Failed to initialize PyMongo client: {sanitize_sensitive_text(str(exc))}")
         return None
 
 
@@ -104,7 +110,7 @@ def verify_mongo_connection() -> Dict[str, Any]:
             "error": None
         }
     except Exception as exc:
-        error_msg = str(exc)
+        error_msg = sanitize_sensitive_text(str(exc))
         logger.warning(f"MongoDB connection verification failed: {error_msg}")
         return {
             "connected": False,
@@ -149,19 +155,19 @@ def init_mongo_indexes():
 
         # 4. Documents Collection
         doc_col = db[Config.MONGODB_COLLECTION_DOCUMENTS]
-        doc_col.create_index("document_id", unique=True, background=True)
+        doc_col.create_index("id", unique=True, background=True)
         doc_col.create_index([("project_id", 1), ("student_id", 1)], background=True)
 
         # 5. Tasks Collection
         task_col = db[Config.MONGODB_COLLECTION_TASKS]
-        task_col.create_index("task_id", unique=True, background=True)
+        task_col.create_index("id", unique=True, background=True)
         task_col.create_index([("project_id", 1), ("status", 1)], background=True)
         task_col.create_index([("student_id", 1), ("updated_at", -1)], background=True)
 
         logger.info("MongoDB Atlas indexes initialized successfully on academic_mentor collections.")
         return True
     except Exception as exc:
-        logger.warning(f"Failed to create MongoDB indexes: {exc}")
+        logger.warning(f"Failed to create MongoDB indexes: {sanitize_sensitive_text(str(exc))}")
         return False
 
 

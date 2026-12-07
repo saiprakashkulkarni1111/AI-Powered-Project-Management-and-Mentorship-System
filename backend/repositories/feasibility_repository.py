@@ -10,7 +10,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
 
-from config import Config
+from config import Config, sanitize_sensitive_text
 from services.mongodb_service import get_mongo_db, serialize_mongo_doc, init_mongo_indexes
 
 logger = logging.getLogger(__name__)
@@ -58,7 +58,7 @@ class FeasibilityRepository:
         database = self.db
         if database is None:
             raise ConnectionError(
-                f"MongoDB connection is not available. Check that MongoDB is running on {Config.MONGODB_URI}"
+                "MongoDB connection is not available. Please verify database connectivity and configuration."
             )
         return database[Config.MONGODB_COLLECTION_FEASIBILITY]
 

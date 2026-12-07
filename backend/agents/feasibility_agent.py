@@ -24,6 +24,7 @@ from schemas.feasibility_schema import (
 from services.gemini_service import (
     generate_structured_completion,
     GeminiServiceError,
+    GeminiTimeoutError,
     GeminiUnavailableError,
     GeminiRateLimitError,
     GeminiAuthError,
@@ -321,6 +322,8 @@ class FeasibilityAgent:
         6. Emits sanitized execution telemetry and returns validated FeasibilityReport.
         """
         total_t0 = time.time()
+        overall_deadline_s = getattr(Config, "FEASIBILITY_ANALYSIS_TIMEOUT", 240)
+        deadline_ts = total_t0 + overall_deadline_s
 
         if Config.DEMO_MODE:
             logger.info("DEMO_MODE=True: Returning deterministic mock feasibility analysis.")
@@ -339,6 +342,13 @@ class FeasibilityAgent:
 
         # Schema validation loop: At most 2 attempts (1 initial + 1 corrective retry for schema issues)
         for attempt in range(1, 3):
+            remaining_budget = deadline_ts - time.time()
+            if attempt > 1 and remaining_budget < 10.0:
+                logger.warning(
+                    f"Skipping corrective retry: insufficient deadline budget ({remaining_budget:.1f}s left)."
+                )
+                break
+
             logger.info(
                 f"Executing Feasibility Agent (Attempt {attempt}/2, "
                 f"Mode: {'Re-analysis (v' + str(report_version) + ')' if validated_input.is_reanalysis else 'Initial'})..."
@@ -356,16 +366,17 @@ class FeasibilityAgent:
                     )
                     break
                 except GeminiUnavailableError as unavail_err:
-                    if api_try < api_attempts:
+                    remaining_after_err = deadline_ts - time.time()
+                    if api_try < api_attempts and remaining_after_err >= 10.0:
                         logger.warning(
                             f"Gemini unavailable on attempt {api_try}. Applying 1.5s backoff before single retry..."
                         )
                         time.sleep(1.5)
                     else:
-                        logger.error(f"Gemini service unavailable after backoff: {unavail_err}")
+                        logger.error(f"Gemini service unavailable (or deadline budget exhausted): {unavail_err}")
                         raise
-                except (GeminiRateLimitError, GeminiAuthError, GeminiServiceError):
-                    # Non-retryable API service errors fail fast
+                except (GeminiTimeoutError, GeminiRateLimitError, GeminiAuthError, GeminiServiceError):
+                    # Non-retryable or timed-out API service errors fail fast without breaching deadline
                     raise
 
             # Process returned text

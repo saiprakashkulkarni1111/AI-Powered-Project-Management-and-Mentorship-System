@@ -24,11 +24,14 @@ class DocumentRepository:
         return db[Config.MONGODB_COLLECTION_DOCUMENTS]
 
     @classmethod
-    def get_documents_by_project(cls, project_id: str) -> List[Dict[str, Any]]:
-        """Retrieve all documents belonging to a project."""
+    def get_documents_by_project(cls, project_id: str, student_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Retrieve all documents belonging to a project (optionally scoped to student_id)."""
         try:
             col = cls._collection()
-            cursor = col.find({"project_id": project_id}, {"_id": 0}).sort("created_at", -1)
+            query: Dict[str, Any] = {"project_id": project_id}
+            if student_id is not None:
+                query["student_id"] = str(student_id)
+            cursor = col.find(query, {"_id": 0}).sort("created_at", -1)
             return list(cursor)
         except Exception as e:
             logger.error(f"Error fetching documents for project {project_id}: {e}")

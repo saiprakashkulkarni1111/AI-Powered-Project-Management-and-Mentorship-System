@@ -781,9 +781,18 @@ class TestAuthAndSecurityIntegration(unittest.TestCase):
     """
 
     def setUp(self):
+        import mongomock
+        from services.mongodb_service import set_custom_mongo_db
+        self._set_custom_mongo_db = set_custom_mongo_db
+        self._mock_client = mongomock.MongoClient()
+        set_custom_mongo_db(self._mock_client["test_15_projects_db"])
+
         from app import app
         self.app = app
         self.client = app.test_client()
+
+    def tearDown(self):
+        self._set_custom_mongo_db(None)
 
     def test_registration_and_duplicate_rejection(self):
         import time
