@@ -12,18 +12,21 @@ else:
 
 class Config:
     SECRET_KEY = os.getenv("SECRET_KEY", "aetheris-development-key")
-    GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-    GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
+
+    # Groq AI Provider Configuration (Primary AI Engine)
+    GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+    GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+    GROQ_FALLBACK_MODELS = os.getenv("GROQ_FALLBACK_MODELS", "llama-3.1-8b-instant")
+    GROQ_HTTP_TIMEOUT = int(os.getenv("GROQ_HTTP_TIMEOUT", "180"))  # Seconds
+    GROQ_RETRY_ATTEMPTS = int(os.getenv("GROQ_RETRY_ATTEMPTS", "2"))
+    GROQ_BACKOFF_BASE_SECONDS = float(os.getenv("GROQ_BACKOFF_BASE_SECONDS", "1.0"))
+    GROQ_TIMEOUT_SECONDS = float(os.getenv("GROQ_TIMEOUT_SECONDS", "90"))
+
     DEMO_MODE = os.getenv("DEMO_MODE", "false").lower() in ("true", "1", "yes")
 
     # Timeouts (configurable via env)
-    GEMINI_HTTP_TIMEOUT = int(os.getenv("GEMINI_HTTP_TIMEOUT", "180"))  # Seconds
     FEASIBILITY_ANALYSIS_TIMEOUT = int(os.getenv("FEASIBILITY_ANALYSIS_TIMEOUT", "240"))  # Seconds
     MONGODB_TIMEOUT_MS = int(os.getenv("MONGODB_TIMEOUT_MS", "15000"))  # Milliseconds
-    GEMINI_FALLBACK_MODELS = os.getenv("GEMINI_FALLBACK_MODELS", "")
-    GEMINI_RETRY_ATTEMPTS = int(os.getenv("GEMINI_RETRY_ATTEMPTS", "2"))
-    GEMINI_BACKOFF_BASE_SECONDS = float(os.getenv("GEMINI_BACKOFF_BASE_SECONDS", "1.0"))
-    GEMINI_TIMEOUT_SECONDS = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "90"))
 
     # MongoDB Atlas Configuration (Exclusively used database)
     MONGODB_URI = os.getenv("MONGODB_URI", "mongodb://localhost:27017")
@@ -50,6 +53,7 @@ class Config:
     MONGODB_COLLECTION_DEADLINE_ALERTS = os.getenv("MONGODB_COLLECTION_DEADLINE_ALERTS", "deadline_alerts")
     MONGODB_COLLECTION_AI_PROPOSALS = os.getenv("MONGODB_COLLECTION_AI_PROPOSALS", "ai_planning_proposals")
     MONGODB_COLLECTION_TEAMS = os.getenv("MONGODB_COLLECTION_TEAMS", "teams")
+    MONGODB_COLLECTION_AI_TOKEN_USAGE = os.getenv("MONGODB_COLLECTION_AI_TOKEN_USAGE", "ai_token_usage")
 
     # Upload limits (16 MB max per file)
     MAX_UPLOAD_SIZE_BYTES = int(os.getenv("MAX_UPLOAD_SIZE_BYTES", str(16 * 1024 * 1024)))

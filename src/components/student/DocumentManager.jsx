@@ -185,7 +185,7 @@ export const DocumentManager = () => {
                   : 'Drop project files here or click to browse'}
               </h4>
               <p className="text-xs text-[#94A3B8] mt-1">
-                PDF, DOCX, TXT, LaTeX, MD, PPTX, CSV, PNG/JPG up to 16 MB. Stored permanently in MongoDB GridFS. Private uploads are never sent to Gemini automatically.
+                PDF, DOCX, TXT, LaTeX, MD, PPTX, CSV, PNG/JPG up to 16 MB. Stored permanently in MongoDB GridFS. Private uploads are never sent to external AI providers automatically.
               </p>
             </div>
             <button

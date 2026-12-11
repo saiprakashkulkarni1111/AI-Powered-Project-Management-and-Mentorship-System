@@ -19,11 +19,13 @@ from pydantic import ValidationError
 
 from config import Config
 from services.scope_service import ScopeService
-from services.gemini_service import (
-    GeminiTimeoutError,
-    GeminiUnavailableError,
-    GeminiRateLimitError,
-    GeminiAuthError,
+from services.groq_service import (
+    GroqTimeoutError,
+    GroqUnavailableError,
+    GroqRateLimitError,
+    GroqAuthError,
+    GroqServiceError,
+    get_groq_model_name,
 )
 
 logger = logging.getLogger(__name__)
@@ -78,14 +80,16 @@ def generate_scope_endpoint():
             "error": "Invalid scope generation request payload.",
             "details": val_err.errors()
         }), 422
-    except GeminiTimeoutError as timeout_err:
+    except GroqTimeoutError as timeout_err:
         return jsonify({"success": False, "error": str(timeout_err)}), 504
-    except GeminiRateLimitError as rate_err:
+    except GroqRateLimitError as rate_err:
         return jsonify({"success": False, "error": str(rate_err)}), 429
-    except GeminiUnavailableError as unavail_err:
+    except GroqUnavailableError as unavail_err:
         return jsonify({"success": False, "error": str(unavail_err)}), 503
-    except GeminiAuthError as auth_err:
-        return jsonify({"success": False, "error": str(auth_err)}), 500
+    except GroqAuthError as auth_err:
+        return jsonify({"success": False, "error": str(auth_err)}), 401
+    except GroqServiceError as groq_err:
+        return jsonify({"success": False, "error": str(groq_err)}), groq_err.status_code
     except Exception as exc:
         logger.error(f"Scope endpoint error: {exc}", exc_info=True)
         return jsonify({"success": False, "error": f"Scope generation failed: {str(exc)}"}), 500
@@ -232,6 +236,7 @@ def scope_health_endpoint():
     """Health check for Integrated Academic Scope Definition Agent."""
     return jsonify({
         "status": "healthy",
-        "agent": "Integrated Academic Scope Definition Agent (Reusable_AI_Scope_Agent + Gemini)",
-        "model": Config.GEMINI_MODEL
+        "provider": "groq",
+        "agent": "Integrated Academic Scope Definition Agent (Reusable_AI_Scope_Agent + Groq)",
+        "model": get_groq_model_name()
     }), 200

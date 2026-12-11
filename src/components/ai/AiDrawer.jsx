@@ -493,7 +493,7 @@ export const AiDrawer = () => {
               <span>Tokens: 1,420,891 used</span>
               <span className="text-[#F59E0B] flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B] animate-pulse" />
-                Model: Gemini 1.5 Pro Edge
+                Model: Groq Llama 3.3 70B
               </span>
             </div>
           </motion.aside>

@@ -179,12 +179,13 @@ def test_phishing_project_full_e2e_integration_and_isolation(unified_mock_db, mo
 
     monkeypatch.setattr("agents.academic_scope_agent.generate_structured_completion", _mock_gemini_scope_completion)
 
-    def _mock_planning_gemini_client():
-        def _generate_content(model=None, contents="", config=None, **_kwargs):
-            captured_prompts.append(("milestone_planner", str(contents)))
+    def _mock_planning_groq_client():
+        def _create(model=None, messages=None, temperature=None, **_kwargs):
+            contents = " ".join(str(m.get("content", "")) for m in (messages or []))
+            captured_prompts.append(("milestone_planner", contents))
             # Extract real member id from prompt line `- id: <id> |`
             member_ids = []
-            for line in str(contents).splitlines():
+            for line in contents.splitlines():
                 if line.strip().startswith("- id: "):
                     member_ids.append(line.split("- id: ")[1].split("|")[0].strip())
             assignee = member_ids[0] if member_ids else "unknown"
@@ -248,12 +249,16 @@ def test_phishing_project_full_e2e_integration_and_isolation(unified_mock_db, mo
                     },
                 ],
             }
-            return SimpleNamespace(text=json.dumps(payload))
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))],
+                usage=SimpleNamespace(prompt_tokens=220, completion_tokens=180, total_tokens=400),
+            )
 
-        return SimpleNamespace(models=SimpleNamespace(generate_content=_generate_content))
+        return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=_create)))
 
-    monkeypatch.setattr("services.planning_agent_service.get_planning_gemini_client", _mock_planning_gemini_client)
-    monkeypatch.setenv("GEMINI_API_KEY", "test-e2e-key")
+    monkeypatch.setattr("services.groq_service.get_groq_client", _mock_planning_groq_client)
+    monkeypatch.setenv("GROQ_API_KEY", "test-e2e-key")
+    monkeypatch.setenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
     with flask_app.test_client() as client_a:
         student_a = _register_and_login(client_a, "Alice Security", "alice.sec@gmail.com")

@@ -72,8 +72,8 @@ function mapFeasibilityDoc(doc, projDoc = null) {
     generatedAt: doc.created_at,
     isRestoredFromDb: true,
     metadata: {
+      ai_model: doc.ai_model || doc.gemini_model_name,
       execution_mode: doc.execution_mode || 'live',
-      gemini_model: doc.gemini_model_name,
       created_at: doc.created_at,
       report_version: doc.report_version || 1
     },

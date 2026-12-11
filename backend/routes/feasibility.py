@@ -13,12 +13,14 @@ from flask import Blueprint, request, jsonify, session
 from pydantic import ValidationError
 
 from services.feasibility_service import FeasibilityService
-from services.gemini_service import (
-    GeminiServiceError,
-    GeminiTimeoutError,
-    GeminiUnavailableError,
-    GeminiRateLimitError,
-    GeminiAuthError,
+from services.groq_service import (
+    GroqServiceError,
+    GroqTimeoutError,
+    GroqUnavailableError,
+    GroqRateLimitError,
+    GroqAuthError,
+    get_groq_api_key,
+    get_groq_model_name,
 )
 from services.mongodb_service import verify_mongo_connection
 from config import Config
@@ -109,45 +111,45 @@ def analyze_feasibility_endpoint():
             "details": val_err.errors()
         }), 422
 
-    except GeminiTimeoutError as timeout_err:
-        logger.error(f"Gemini timeout (504): {timeout_err}")
+    except GroqTimeoutError as timeout_err:
+        logger.error(f"Groq timeout (504): {timeout_err}")
         return jsonify({
             "success": False,
             "error": str(timeout_err),
-            "code": "GEMINI_TIMEOUT"
+            "code": "GROQ_TIMEOUT"
         }), 504
 
-    except GeminiUnavailableError as unavail_err:
-        logger.error(f"Gemini unavailable (503): {unavail_err}")
+    except GroqUnavailableError as unavail_err:
+        logger.error(f"Groq unavailable (503): {unavail_err}")
         return jsonify({
             "success": False,
             "error": str(unavail_err),
-            "code": "GEMINI_SERVICE_UNAVAILABLE"
+            "code": "GROQ_SERVICE_UNAVAILABLE"
         }), 503
 
-    except GeminiRateLimitError as rate_err:
-        logger.error(f"Gemini rate limit (429): {rate_err}")
+    except GroqRateLimitError as rate_err:
+        logger.error(f"Groq rate limit (429): {rate_err}")
         return jsonify({
             "success": False,
             "error": str(rate_err),
-            "code": "GEMINI_RATE_LIMIT"
+            "code": "GROQ_RATE_LIMIT"
         }), 429
 
-    except GeminiAuthError as auth_err:
-        logger.error(f"Gemini authentication error: {auth_err}")
+    except GroqAuthError as auth_err:
+        logger.error(f"Groq authentication error: {auth_err}")
         return jsonify({
             "success": False,
             "error": str(auth_err),
-            "code": "GEMINI_AUTH_ERROR"
+            "code": "GROQ_AUTH_ERROR"
         }), 401
 
-    except GeminiServiceError as gemini_err:
-        logger.error(f"Gemini service error: {gemini_err}")
+    except GroqServiceError as groq_err:
+        logger.error(f"Groq service error: {groq_err}")
         return jsonify({
             "success": False,
-            "error": str(gemini_err),
-            "code": "GEMINI_SERVICE_ERROR"
-        }), gemini_err.status_code
+            "error": str(groq_err),
+            "code": "GROQ_SERVICE_ERROR"
+        }), groq_err.status_code
 
     except ValueError as val_err:
         logger.error(f"Feasibility evaluation error: {val_err}")
@@ -315,18 +317,20 @@ def get_student_feasibility_history_endpoint():
 @feasibility_bp.route("/api/feasibility/health", methods=["GET"])
 @feasibility_bp.route("/api/v1/feasibility/health", methods=["GET"])
 def feasibility_health_endpoint():
-    """Health check verifying MongoDB connectivity and Gemini configuration."""
+    """Health check verifying MongoDB connectivity and Groq AI configuration."""
     mongo_status = verify_mongo_connection()
-    gemini_configured = bool(Config.GEMINI_API_KEY)
+    groq_configured = bool(get_groq_api_key())
+    groq_model = get_groq_model_name()
 
-    status = "healthy" if (mongo_status["connected"] and (gemini_configured or Config.DEMO_MODE)) else "degraded"
+    status = "healthy" if (mongo_status["connected"] and (groq_configured or Config.DEMO_MODE)) else "degraded"
 
     return jsonify({
         "status": status,
+        "provider": "groq",
         "mongodb": mongo_status,
-        "gemini": {
-            "configured": gemini_configured,
-            "model": Config.GEMINI_MODEL,
+        "groq": {
+            "configured": groq_configured,
+            "model": groq_model,
             "demo_mode": Config.DEMO_MODE
         },
         "scoring_weights": {

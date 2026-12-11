@@ -373,7 +373,7 @@ export const api = {
           workflow_id: workflowId,
           feasibility_report_id: reportId,
           scope_report_id: scopeDoc.scope_report_id,
-          gemini_model: feasDoc.gemini_model_name,
+          ai_model: feasDoc.ai_model || feasDoc.gemini_model_name,
           execution_mode: feasDoc.execution_mode || "live",
           created_at: feasDoc.created_at
         },
@@ -679,6 +679,41 @@ export const api = {
 
   getMentorHistory: async (projectId) => {
     return await request(`/api/v1/projects/${projectId}/mentor/history`);
+  },
+
+  // ============================================================
+  // AI Token Usage Analytics (MongoDB Atlas Backed)
+  // ============================================================
+
+  getTokenUsageSummary: async ({ projectId = null, agent = null, limit = 50, offset = 0 } = {}) => {
+    const params = new URLSearchParams();
+    if (projectId) params.set('project_id', projectId);
+    if (agent) params.set('agent', agent);
+    params.set('limit', String(limit));
+    params.set('offset', String(offset));
+    return await request(`/api/v1/token-usage/summary?${params.toString()}`);
+  },
+
+  getTokenUsageByAgent: async ({ projectId = null } = {}) => {
+    const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+    return await request(`/api/v1/token-usage/by-agent${query}`);
+  },
+
+  getProjectTokenUsage: async (projectId, { agent = null, limit = 50, offset = 0 } = {}) => {
+    const params = new URLSearchParams();
+    if (agent) params.set('agent', agent);
+    params.set('limit', String(limit));
+    params.set('offset', String(offset));
+    return await request(`/api/v1/token-usage/projects/${encodeURIComponent(projectId)}?${params.toString()}`);
+  },
+
+  getTokenUsageHistory: async ({ projectId = null, agent = null, limit = 50, offset = 0 } = {}) => {
+    const params = new URLSearchParams();
+    if (projectId) params.set('project_id', projectId);
+    if (agent) params.set('agent', agent);
+    params.set('limit', String(limit));
+    params.set('offset', String(offset));
+    return await request(`/api/v1/token-usage/history?${params.toString()}`);
   }
 };
 

@@ -99,24 +99,28 @@ def test_ai_missing_key_and_malformed_json_error_handling(ai_project_setup, monk
     client = ai_project_setup["client"]
     pid = ai_project_setup["project_id"]
 
-    # Missing GEMINI_API_KEY returns 503 gracefully
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.setattr("services.planning_agent_service.Config.GEMINI_API_KEY", "")
+    # Missing GROQ_API_KEY returns 503 gracefully
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.setattr("services.groq_service.Config.GROQ_API_KEY", "")
     res = client.post(
         f"/api/v1/milestone-agent/projects/{pid}/ai/plan",
         json={"title": "Test Project", "duration_weeks": 4},
     )
     assert res.status_code == 503
 
-    # Malformed JSON from Gemini returns 502 without corrupting MongoDB
-    class _BrokenModels:
-        def generate_content(self, **_kwargs):
-            return SimpleNamespace(text="{not-valid-json")
+    # Malformed JSON from Groq returns 502 without corrupting MongoDB
+    class _BrokenCompletions:
+        def create(self, **_kwargs):
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content="{not-valid-json"))],
+                usage=SimpleNamespace(prompt_tokens=15, completion_tokens=5, total_tokens=20),
+            )
 
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.setenv("GROQ_RETRY_ATTEMPTS", "0")
     monkeypatch.setattr(
-        "services.planning_agent_service.get_planning_gemini_client",
-        lambda: SimpleNamespace(models=_BrokenModels()),
+        "services.groq_service.get_groq_client",
+        lambda: SimpleNamespace(chat=SimpleNamespace(completions=_BrokenCompletions())),
     )
     bad = client.post(
         f"/api/v1/milestone-agent/projects/{pid}/ai/plan",
@@ -242,12 +246,16 @@ def test_complete_ai_planning_approval_progress_and_adaptive_workflow(
             ],
             "updated_weekly_guidance": ["Focus Week 2 on clearing the rescheduled dashboard task."],
         }
-        return SimpleNamespace(text=json.dumps(payload))
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))],
+            usage=SimpleNamespace(prompt_tokens=200, completion_tokens=120, total_tokens=320),
+        )
 
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.setenv("GROQ_RETRY_ATTEMPTS", "0")
     monkeypatch.setattr(
-        "services.planning_agent_service.get_planning_gemini_client",
-        lambda: SimpleNamespace(models=SimpleNamespace(generate_content=_mock_generate_content)),
+        "services.groq_service.get_groq_client",
+        lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=_mock_generate_content))),
     )
 
     # 1. Student input -> AI planning (staged only, saved plans must remain untouched)
@@ -389,19 +397,21 @@ def test_focused_milestone_workflow_project_team_solo_fallback_and_no_duplicates
         else:
             _real_sleep(d)
 
-    monkeypatch.setattr("services.planning_agent_service.time.sleep", _record_main_sleep)
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.8-flash")
-    monkeypatch.setenv("GEMINI_RETRY_ATTEMPTS", "3")
-    monkeypatch.setenv("GEMINI_BACKOFF_BASE_SECONDS", "0.1")
+    monkeypatch.setattr("services.groq_service.time.sleep", _record_main_sleep)
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.setenv("GROQ_MODEL", "openai/gpt-oss-120b")
+    monkeypatch.setenv("GROQ_FALLBACK_MODELS", "llama-3.1-8b-instant")
+    monkeypatch.setenv("GROQ_RETRY_ATTEMPTS", "3")
+    monkeypatch.setenv("GROQ_BACKOFF_BASE_SECONDS", "0.1")
 
     class _Http503(Exception):
         code = 503
+        status_code = 503
 
     def _mock_interactions(**kwargs):
-        if kwargs["model"] == "gemini-3.8-flash":
+        if kwargs["model"] == "openai/gpt-oss-120b":
             raise _Http503("503 Service Unavailable")
-        prompt_text = kwargs.get("input", "")
+        prompt_text = " ".join(str(m.get("content", "")) for m in (kwargs.get("messages") or []))
         if "Adaptive Project Planning Agent" in prompt_text:
             # Intentionally try to reschedule T1 (already Completed) alongside delayed T2
             return SimpleNamespace(
@@ -506,23 +516,24 @@ def test_focused_milestone_workflow_project_team_solo_fallback_and_no_duplicates
     # Replace placeholders dynamically in adaptive response using task IDs in prompt
     def _mock_interactions_smart(**kwargs):
         res = _mock_interactions(**kwargs)
-        if res.id == "inter-adapt":
-            prompt_text = kwargs.get("input", "")
+        raw = res.output_text
+        if getattr(res, "id", "") == "inter-adapt":
             tasks = list(mongo_ai_db["tasks"].find({}))
             t1_doc = next(t for t in tasks if "Flask" in t["title"])
             t2_doc = next(t for t in tasks if "React" in t["title"])
-            txt = res.output_text.replace("__T1__", str(t1_doc["_id"])).replace("__T2__", str(t2_doc["_id"]))
-            res.output_text = txt
-        return res
+            raw = raw.replace("__T1__", str(t1_doc["_id"])).replace("__T2__", str(t2_doc["_id"]))
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=raw))],
+            usage=SimpleNamespace(prompt_tokens=240, completion_tokens=160, total_tokens=400),
+        )
 
     fake_client = SimpleNamespace(
-        interactions=SimpleNamespace(create=_mock_interactions_smart),
+        chat=SimpleNamespace(completions=SimpleNamespace(create=_mock_interactions_smart)),
         models=SimpleNamespace(
-            list=lambda: [SimpleNamespace(name="models/gemini-3.5-flash", supported_actions=["generateContent"])],
-            get=lambda model: SimpleNamespace(name=f"models/{model}", supported_actions=["generateContent"]),
+            list=lambda: SimpleNamespace(data=[SimpleNamespace(id="llama-3.1-8b-instant")]),
         ),
     )
-    monkeypatch.setattr("services.planning_agent_service.get_planning_gemini_client", lambda: fake_client)
+    monkeypatch.setattr("services.groq_service.get_groq_client", lambda: fake_client)
 
     flask_app.config["TESTING"] = True
     with flask_app.test_client() as c:
@@ -572,13 +583,13 @@ def test_focused_milestone_workflow_project_team_solo_fallback_and_no_duplicates
         assert len(team_res.get_json()["members"]) == 2
         assert mongo_ai_db["users"].count_documents({}) == 1
 
-        # 3. Generate plan via Gemini (triggers 503 x3 backoff then verified fallback)
+        # 3. Generate plan via Groq (triggers 503 x3 backoff then verified fallback)
         plan_res = c.post(
             f"/api/v1/milestone-agent/projects/{pid}/ai/plan",
             json={"duration_weeks": 4, "mode": "full"},
         )
         assert plan_res.status_code == 201
-        assert plan_res.get_json()["model_used"] == "gemini-3.5-flash"
+        assert plan_res.get_json()["model_used"] == "llama-3.1-8b-instant"
         assert plan_res.get_json()["fallback_used"] is True
         assert sleep_delays == [0.1, 0.2, 0.4]
         prop_id = plan_res.get_json()["proposal"]["id"]
@@ -663,4 +674,278 @@ def test_focused_milestone_workflow_project_team_solo_fallback_and_no_duplicates
         assert len(ov["project"]["members"]) == 2
         assert len(ov["milestones"]) == 2
         assert len(ov["reports"]) == 1
+
+
+def test_planning_schema_corrective_retry_and_optional_nulls(ai_project_setup, monkeypatch):
+    """If Groq omits executive_summary on attempt 1, a bounded corrective retry recovers and merges token usage; optional nulls succeed safely."""
+    from datetime import date, timedelta
+
+    client = ai_project_setup["client"]
+    pid = ai_project_setup["project_id"]
+    uid = ai_project_setup["lead_id"]
+    db = ai_project_setup["db"]
+    today = date.today()
+    calls = {"n": 0}
+
+    def _mock_create(**_kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            # Missing required top-level `executive_summary` + nested `weekly_plan` shape
+            bad_payload = {
+                "milestones": [{"title": "Phase 1", "start_date": today.isoformat(), "deadline": today.isoformat(), "why_recommended": "Base setup"}],
+                "weekly_plan": [{"week": 1, "tasks": []}],
+            }
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(bad_payload)))],
+                usage=SimpleNamespace(prompt_tokens=100, completion_tokens=50, total_tokens=150),
+            )
+        # Attempt 2 includes all required fields plus explicit JSON nulls on optional fields
+        good_payload = {
+            "executive_summary": "12-week phishing website detector plan for Python/SQL developer.",
+            "workload_notes": None,
+            "milestones": [
+                {
+                    "key": "M1",
+                    "title": "URL Feature Engineering & ML Classifier",
+                    "description": None,
+                    "deliverables": None,
+                    "completion_criteria": None,
+                    "start_date": today.isoformat(),
+                    "deadline": (today + timedelta(days=27)).isoformat(),
+                    "priority": None,
+                    "why_recommended": "Core phishing detection pipeline built in Python.",
+                }
+            ],
+            "weekly_tasks": [
+                {
+                    "key": "T1",
+                    "title": "Design SQL schema for labeled URLs",
+                    "description": None,
+                    "milestone_key": "M1",
+                    "week_number": 1,
+                    "duration_days": 3,
+                    "estimated_hours": 6.0,
+                    "start_date": today.isoformat(),
+                    "due_date": (today + timedelta(days=2)).isoformat(),
+                    "priority": None,
+                    "dependencies": None,
+                    "suggested_assignee_id": uid,
+                    "why_recommended": "Matches student SQL skills.",
+                }
+            ],
+        }
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(good_payload)))],
+            usage=SimpleNamespace(prompt_tokens=180, completion_tokens=120, total_tokens=300),
+        )
+
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.setenv("GROQ_RETRY_ATTEMPTS", "0")
+    monkeypatch.setattr(
+        "services.groq_service.get_groq_client",
+        lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=_mock_create))),
+    )
+
+    res = client.post(
+        f"/api/v1/milestone-agent/projects/{pid}/ai/plan",
+        json={
+            "title": "ai based fishing website",
+            "description": "to build a website which identifies phishing websites",
+            "start_date": today.isoformat(),
+            "duration_weeks": 12,
+            "team_skills": {uid: "python, sql"},
+            "mode": "full",
+        },
+    )
+    assert res.status_code == 201
+    data = res.get_json()
+    assert calls["n"] == 2
+    assert data["token_usage"]["calls"] == 2
+    assert data["token_usage"]["prompt_tokens"] == 280
+    assert data["token_usage"]["completion_tokens"] == 170
+    assert data["token_usage"]["total_tokens"] == 450
+    assert data["proposal"]["executive_summary"].startswith("12-week phishing")
+    assert data["proposal"]["workload_notes"] == ""
+    assert data["proposal"]["weekly_tasks"][0]["suggested_assignee_id"] == uid
+    assert db["ai_token_usage"].count_documents({"project_id": pid}) == 1
+
+
+def test_approve_proposal_unique_task_id_legacy_backfill_and_retry_idempotency(ai_project_setup, monkeypatch):
+    """Reproduces E11000 task_id_1 dup key {task_id: null}, verifies non-null unique task_id, partial retry safety, allocation, and progress."""
+    from datetime import date, timedelta
+    from bson import ObjectId
+    from services.planning_agent_service import PlanningAgentToolkit
+
+    client = ai_project_setup["client"]
+    pid = ai_project_setup["project_id"]
+    uid = ai_project_setup["lead_id"]
+    db = ai_project_setup["db"]
+    today = date.today()
+
+    # Enforce unique index on task_id (matching live Atlas) and seed 1 legacy doc with task_id=None
+    db["tasks"].create_index("task_id", unique=True)
+    legacy_oid = ObjectId()
+    db["tasks"].insert_one(
+        {
+            "_id": legacy_oid,
+            "id": "TASK-LEGACY1",
+            "task_id": None,
+            "project_id": "other_legacy_project",
+            "student_id": uid,
+            "title": "Legacy Task Without task_id",
+            "status": "Pending",
+        }
+    )
+
+    # Simulate partial prior attempt where Milestone M1 already exists in MongoDB before task insertion
+    m1_oid = ObjectId()
+    db["milestones"].insert_one(
+        {
+            "_id": m1_oid,
+            "id": str(m1_oid),
+            "project_id": pid,
+            "student_id": uid,
+            "title": "Requirements & Feature Pipeline",
+            "description": "Already created during interrupted run",
+            "start_date": today.isoformat(),
+            "deadline": (today + timedelta(days=20)).isoformat(),
+            "priority": "High",
+            "status": "Not Started",
+        }
+    )
+
+    plan_payload = {
+        "executive_summary": "Phishing detection plan with unique task IDs and retry safety.",
+        "workload_notes": "Balanced across Python and SQL tasks.",
+        "milestones": [
+            {
+                "key": "M1",
+                "title": "Requirements & Feature Pipeline",
+                "description": "Lexical URL extraction",
+                "deliverables": ["Extractor"],
+                "completion_criteria": "Tests pass",
+                "start_date": today.isoformat(),
+                "deadline": (today + timedelta(days=20)).isoformat(),
+                "priority": "High",
+                "why_recommended": "Core prerequisite.",
+            },
+            {
+                "key": "M2",
+                "title": "Model Training & Web UI",
+                "description": "Flask API + UI",
+                "deliverables": ["Flask API"],
+                "completion_criteria": "UI works",
+                "start_date": (today + timedelta(days=21)).isoformat(),
+                "deadline": (today + timedelta(days=41)).isoformat(),
+                "priority": "Critical",
+                "why_recommended": "Delivers phishing predictor.",
+            },
+        ],
+        "weekly_tasks": [
+            {
+                "key": "T1",
+                "title": "Build SQL URL store",
+                "description": "Schema and ingestion",
+                "milestone_key": "M1",
+                "week_number": 1,
+                "duration_days": 3,
+                "estimated_hours": 6.0,
+                "start_date": today.isoformat(),
+                "due_date": (today + timedelta(days=3)).isoformat(),
+                "priority": "High",
+                "dependencies": [],
+                "suggested_assignee_id": uid,
+                "why_recommended": "Uses SQL skill.",
+            },
+            {
+                "key": "T2",
+                "title": "Train URL classifier in Python",
+                "description": "Train and serialize model",
+                "milestone_key": "M2",
+                "week_number": 2,
+                "duration_days": 4,
+                "estimated_hours": 8.0,
+                "start_date": (today + timedelta(days=7)).isoformat(),
+                "due_date": (today + timedelta(days=11)).isoformat(),
+                "priority": "Critical",
+                "dependencies": ["T1"],
+                "suggested_assignee_id": uid,
+                "why_recommended": "Uses Python skill.",
+            },
+        ],
+    }
+
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.setenv("GROQ_RETRY_ATTEMPTS", "0")
+    monkeypatch.setattr(
+        "services.groq_service.get_groq_client",
+        lambda: SimpleNamespace(
+            chat=SimpleNamespace(
+                completions=SimpleNamespace(
+                    create=lambda **_kw: SimpleNamespace(
+                        choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(plan_payload)))],
+                        usage=SimpleNamespace(prompt_tokens=150, completion_tokens=100, total_tokens=250),
+                    )
+                )
+            )
+        ),
+    )
+
+    plan_res = client.post(
+        f"/api/v1/milestone-agent/projects/{pid}/ai/plan",
+        json={"title": "ai based fishing website", "duration_weeks": 12, "team_skills": {uid: "python, sql"}},
+    )
+    assert plan_res.status_code == 201
+    prop_id = plan_res.get_json()["proposal"]["id"]
+
+    # Approve & Save Selected (must backfill legacy null task_id and insert all tasks cleanly)
+    app_res = client.post(
+        f"/api/v1/milestone-agent/projects/{pid}/ai/proposals/{prop_id}/approve",
+        json={"selection": {"milestone_keys": ["M1", "M2"], "task_keys": ["T1", "T2"]}},
+    )
+    assert app_res.status_code == 200
+    applied = app_res.get_json()["applied"]
+    assert len(applied["created_milestones"]) == 1  # M1 reused cleanly, M2 created
+    assert len(applied["created_tasks"]) == 2
+
+    # Verify legacy doc backfilled cleanly and every task has unique non-null task_id
+    legacy_after = db["tasks"].find_one({"_id": legacy_oid})
+    assert legacy_after["task_id"] == "TASK-LEGACY1"
+
+    saved_tasks = list(db["tasks"].find({"project_id": pid}))
+    assert len(saved_tasks) == 2
+    task_ids = [t.get("task_id") for t in saved_tasks]
+    assert all(isinstance(tid, str) and len(tid) > 0 for tid in task_ids)
+    assert len(set(task_ids)) == 2
+    t1_doc = next(t for t in saved_tasks if t["title"] == "Build SQL URL store")
+    assert str(t1_doc["milestone_id"]) == str(m1_oid)
+
+    # Re-approving same proposal rejects cleanly (400) and re-running apply helper creates 0 duplicates
+    dup_res = client.post(f"/api/v1/milestone-agent/projects/{pid}/ai/proposals/{prop_id}/approve", json={})
+    assert dup_res.status_code == 400
+    project_doc = db["projects"].find_one({"id": pid})
+    user_doc = {"raw_id": uid, "name": "Lead"}
+    retry_applied = PlanningAgentToolkit.create_approved_milestones_and_tasks(
+        db,
+        project_doc,
+        user_doc,
+        {uid: {"id": uid, "name": "Lead"}},
+        db["ai_planning_proposals"].find_one({"_id": ObjectId(prop_id)}),
+    )
+    assert retry_applied["created_milestones"] == []
+    assert retry_applied["created_tasks"] == []
+    assert db["tasks"].count_documents({"project_id": pid}) == 2
+
+    # Verify weekly plan, team allocation, and progress tracking preserve task_id cleanly
+    patch_res = client.patch(
+        f"/api/v1/milestone-agent/projects/{pid}/tasks/{t1_doc['task_id']}",
+        json={"status": "Completed"},
+    )
+    assert patch_res.status_code == 200
+    assert patch_res.get_json()["progress"]["task_stats"]["completion_pct"] == 50.0
+    alloc_res = client.get(f"/api/v1/milestone-agent/projects/{pid}/team-allocation")
+    assert alloc_res.status_code == 200
+    assert alloc_res.get_json()["allocations"][0]["counts"]["completed"] == 1
+
+
 

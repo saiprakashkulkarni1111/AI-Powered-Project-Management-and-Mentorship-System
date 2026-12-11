@@ -1,4 +1,4 @@
-"""Stateful AI Project Planning Agent backed by Google Gemini and existing Milestone tools."""
+"""Stateful AI Project Planning Agent backed by Groq AI and existing Milestone tools."""
 
 from datetime import date, timedelta
 import json
@@ -7,13 +7,27 @@ import re
 import time
 from typing import Any, Callable, TypedDict
 
-from google import genai
-from google.genai import errors as genai_errors
-from google.genai import types
 from pydantic import BaseModel, Field, ValidationError as PydanticValidationError
 
 from config import Config
 from db.mongo import parse_object_id, serialize_doc, serialize_docs
+from services.groq_service import (
+    DEFAULT_GROQ_MODEL,
+    GroqServiceError,
+    _parse_json_object,
+    generate_structured_completion_with_usage,
+    get_groq_backoff_base,
+    get_groq_client,
+    get_groq_fallback_models,
+    get_groq_model_name,
+    get_groq_retry_attempts,
+)
+from services.token_usage_service import (
+    empty_usage,
+    extract_usage_metadata,
+    merge_usage,
+    record_token_usage,
+)
 from services.milestone_service import (
     NotFoundError,
     ServiceError,
@@ -40,7 +54,7 @@ from services.milestone_service import (
     utc_now,
 )
 
-DEFAULT_GEMINI_MODEL = getattr(Config, "GEMINI_MODEL", "gemini-3.1-flash-lite") or "gemini-3.1-flash-lite"
+DEFAULT_PLANNING_MODEL = getattr(Config, "GROQ_MODEL", DEFAULT_GROQ_MODEL) or DEFAULT_GROQ_MODEL
 
 
 # ==========================================
@@ -138,8 +152,9 @@ class PlanningAgentState(TypedDict, total=False):
     validated_proposal: dict[str, Any]
     saved_proposal: dict[str, Any]
     assistant_response: dict[str, Any]
-    last_interaction_id: str | None
+    message_history: list[dict[str, str]]
     model_used: str | None
+    token_usage: dict[str, Any]
 
 
 class SequentialStateGraph:
@@ -156,414 +171,202 @@ class SequentialStateGraph:
 
 
 # ==========================================
-# GEMINI CLIENT & STRUCTURED INVOCATION
+# GROQ CLIENT & STRUCTURED INVOCATION
 # ==========================================
 
 
-def get_gemini_model_name() -> str:
-    configured = os.getenv("GEMINI_MODEL") or getattr(Config, "GEMINI_MODEL", None) or DEFAULT_GEMINI_MODEL
-    return str(configured).strip() or DEFAULT_GEMINI_MODEL
+_SCHEMA_PROMPT_INSTRUCTIONS: dict[type[BaseModel], str] = {
+    GeneratedProjectPlanSchema: """
+Return a single JSON object matching this EXACT top-level structure (do NOT use `weekly_plan` or omit `executive_summary` or keys):
+{
+  "executive_summary": "Concise 2-3 sentence summary of the execution strategy (>=5 chars, REQUIRED)",
+  "workload_notes": "Short summary of how work is balanced across members",
+  "milestones": [
+    {
+      "key": "M1",
+      "title": "Milestone title",
+      "description": "Milestone description",
+      "deliverables": ["Concrete artifact 1", "Concrete artifact 2"],
+      "completion_criteria": "Verifiable completion condition",
+      "start_date": "YYYY-MM-DD",
+      "deadline": "YYYY-MM-DD",
+      "priority": "Critical | High | Medium | Low",
+      "why_recommended": "Why this milestone is needed (>=3 chars)"
+    }
+  ],
+  "weekly_tasks": [
+    {
+      "key": "T1",
+      "title": "Concrete task title",
+      "description": "Task implementation details",
+      "milestone_key": "M1",
+      "week_number": 1,
+      "duration_days": 3,
+      "estimated_hours": 6.0,
+      "start_date": "YYYY-MM-DD",
+      "due_date": "YYYY-MM-DD",
+      "priority": "Critical | High | Medium | Low",
+      "dependencies": [],
+      "suggested_assignee_id": "exact member id from prompt",
+      "why_recommended": "Skill/timeline justification (>=3 chars)"
+    }
+  ]
+}
+Field rules: `executive_summary`, `milestones` (>=1), and `weekly_tasks` (>=1) are REQUIRED. Each milestone requires `key`, `title`, `start_date`, `deadline`, `why_recommended`. Each item in `weekly_tasks` must be a flat task object with `key`, `title`, `milestone_key`, `week_number` (1..52), `duration_days` (1..30), `estimated_hours` (0.5..200), `start_date`, `due_date`, `suggested_assignee_id`, `why_recommended`.
+""".strip(),
+    AdaptivePlanSchema: """
+Return a single JSON object matching this EXACT structure:
+{
+  "progress_assessment": "Concise diagnosis of current velocity and bottlenecks (>=5 chars, REQUIRED)",
+  "deadline_risks": [
+    {
+      "severity": "High | Medium | Low",
+      "entity_type": "task | milestone",
+      "title": "Risk item title",
+      "risk_reason": "Why it is at risk (>=3 chars)",
+      "mitigation": "Concrete mitigation (>=3 chars)"
+    }
+  ],
+  "schedule_changes": [
+    {
+      "task_id": "exact task id",
+      "task_title": "Task title",
+      "new_week_number": 1,
+      "new_start_date": "YYYY-MM-DD",
+      "new_due_date": "YYYY-MM-DD",
+      "reason": "Why reschedule is needed (>=3 chars)"
+    }
+  ],
+  "task_redistributions": [
+    {
+      "task_id": "exact task id",
+      "task_title": "Task title",
+      "new_assigned_to": "exact member id",
+      "reason": "Why reassignment helps workload (>=3 chars)"
+    }
+  ],
+  "updated_weekly_guidance": ["Concrete action item for upcoming weeks"]
+}
+""".strip(),
+    AssistantAnswerSchema: """
+Return a single JSON object matching this EXACT structure:
+{
+  "answer": "Clear, grounded answer citing project specifics (>=3 chars, REQUIRED)",
+  "key_recommendations": ["Actionable recommendation 1"],
+  "referenced_entities": ["Milestone or Task title/id"]
+}
+""".strip(),
+}
 
 
-def get_gemini_retry_attempts() -> int:
-    raw = os.getenv("GEMINI_RETRY_ATTEMPTS") or getattr(Config, "GEMINI_RETRY_ATTEMPTS", 3)
-    try:
-        val = int(raw)
-    except (TypeError, ValueError):
-        val = 3
-    return max(0, min(5, val))
-
-
-def get_gemini_backoff_base() -> float:
-    raw = os.getenv("GEMINI_BACKOFF_BASE_SECONDS") or getattr(Config, "GEMINI_BACKOFF_BASE_SECONDS", 1.0)
-    try:
-        val = float(raw)
-    except (TypeError, ValueError):
-        val = 1.0
-    return max(0.0, val)
-
-
-def get_configured_fallback_models() -> list[str]:
-    raw = os.getenv("GEMINI_FALLBACK_MODELS") or getattr(Config, "GEMINI_FALLBACK_MODELS", "") or ""
-    return [item.strip() for item in str(raw).split(",") if item.strip()]
-
-
-def get_planning_gemini_client() -> genai.Client:
-    api_key = os.getenv("GEMINI_API_KEY") or Config.GEMINI_API_KEY
-    if not api_key or not str(api_key).strip():
-        raise ServiceError(
-            "GEMINI_API_KEY is not configured in backend/.env. Set GEMINI_API_KEY to use the AI agent.",
-            503,
-        )
-    return genai.Client(api_key=str(api_key).strip())
-
-
-def _extract_json_text(raw_text: str) -> dict[str, Any]:
-    if not raw_text or not raw_text.strip():
-        raise ServiceError("AI model returned an empty response.", 502)
-    cleaned = raw_text.strip()
-    fence_match = re.search(r"```(?:json)?\s*(.*?)```", cleaned, re.DOTALL)
-    if fence_match:
-        cleaned = fence_match.group(1).strip()
-    try:
-        parsed = json.loads(cleaned)
-    except json.JSONDecodeError as exc:
-        raise ServiceError("AI model returned malformed JSON output. Please retry.", 502) from exc
-    if not isinstance(parsed, dict):
-        raise ServiceError("AI model output must be a JSON object.", 502)
-    return parsed
-
-
-def _is_service_unavailable_503(exc: Exception) -> bool:
-    if isinstance(exc, ServiceError):
-        return exc.status_code == 503
-    status_code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
-    if status_code == 503:
-        return True
-    msg = str(exc).lower()
-    if status_code in (401, 403, 404, 429) or "not_found" in msg or "is not found" in msg:
-        return False
-    return (
-        "503" in msg
-        or "service unavailable" in msg
-        or "temporarily unavailable" in msg
-        or "model is overloaded" in msg
-        or "unavailable" in msg
-    )
-
-
-def _short_model_name(name: str) -> str:
-    cleaned = str(name or "").strip()
-    if cleaned.startswith("models/"):
-        return cleaned[len("models/"):]
+def _normalize_optional_nulls(data: Any, schema_cls: type[BaseModel]) -> Any:
+    """Convert explicit JSON nulls on optional schema fields to their defaults without inventing required fields."""
+    if not isinstance(data, dict):
+        return data
+    cleaned = dict(data)
+    nested_list_models: dict[type[BaseModel], dict[str, type[BaseModel]]] = {
+        GeneratedProjectPlanSchema: {
+            "milestones": GeneratedMilestoneDraft,
+            "weekly_tasks": GeneratedTaskDraft,
+        },
+        AdaptivePlanSchema: {
+            "deadline_risks": DeadlineRiskItem,
+            "schedule_changes": ScheduleChangeDraft,
+            "task_redistributions": TaskRedistributionDraft,
+        },
+    }
+    for fname, field_info in schema_cls.model_fields.items():
+        if fname in cleaned and cleaned[fname] is None and not field_info.is_required():
+            if field_info.default_factory is not None:
+                cleaned[fname] = field_info.default_factory()
+            else:
+                cleaned[fname] = field_info.default
+    for list_field, item_cls in nested_list_models.get(schema_cls, {}).items():
+        items = cleaned.get(list_field)
+        if isinstance(items, list):
+            cleaned[list_field] = [_normalize_optional_nulls(item, item_cls) for item in items]
     return cleaned
 
 
-def _model_supports_text_generation(model_obj: Any) -> bool:
-    actions = getattr(model_obj, "supported_actions", None) or getattr(
-        model_obj, "supported_generation_methods", None
-    )
-    if not actions:
-        return True
-    lowered = {str(a).lower() for a in actions}
-    return bool(lowered & {"generatecontent", "generate_content", "interactions", "bidi"})
+def _format_validation_errors(exc: PydanticValidationError) -> str:
+    parts = []
+    for err in exc.errors()[:6]:
+        loc = ".".join(str(x) for x in err.get("loc") or ())
+        msg = str(err.get("msg") or "invalid value")
+        parts.append(f"{loc}: {msg}" if loc else msg)
+    return "; ".join(parts) or "invalid schema"
 
 
-def _is_text_flash_candidate(model_obj: Any, primary_model: str) -> str | None:
-    short = _short_model_name(getattr(model_obj, "name", ""))
-    lower = short.lower()
-    if not short or lower == primary_model.lower():
-        return None
-    if "gemini" not in lower or "flash" not in lower:
-        return None
-    if any(bad in lower for bad in ("embedding", "tts", "image", "audio", "aqa", "live")):
-        return None
-    if not _model_supports_text_generation(model_obj):
-        return None
-    return short
-
-
-def verify_model_supported(client: Any, model_name: str) -> bool:
-    """Confirm via the caller's API key that `model_name` exists and supports generation."""
-    models_iface = getattr(client, "models", None)
-    if models_iface is None or not hasattr(models_iface, "get"):
-        return True
-    try:
-        info = models_iface.get(model=model_name)
-    except Exception:
-        try:
-            info = models_iface.get(model=f"models/{model_name}")
-        except Exception:
-            return False
-    return _model_supports_text_generation(info)
-
-
-def discover_verified_fallback_flash_models(client: Any, primary_model: str) -> list[str]:
-    """Query the API key's available models and return verified Gemini Flash fallback models."""
-    models_iface = getattr(client, "models", None)
-    if models_iface is None or not hasattr(models_iface, "list"):
-        return []
-
-    try:
-        listed = list(models_iface.list())
-    except Exception:
-        return []
-
-    candidates_by_lower: dict[str, str] = {}
-    for m_obj in listed:
-        short = _is_text_flash_candidate(m_obj, primary_model)
-        if short and short.lower() not in candidates_by_lower:
-            candidates_by_lower[short.lower()] = short
-
-    if not candidates_by_lower:
-        return []
-
-    ordered: list[str] = []
-    seen: set[str] = set()
-
-    # Prioritize configured preferred names ONLY if confirmed present for this API key
-    for pref in get_configured_fallback_models():
-        p_short = _short_model_name(pref).lower()
-        if p_short in candidates_by_lower and p_short not in seen:
-            seen.add(p_short)
-            ordered.append(candidates_by_lower[p_short])
-
-    # Sort remaining verified Flash models newest/stable first
-    def _sort_key(name: str):
-        ver_match = re.findall(r"(\d+(?:\.\d+)?)", name)
-        ver_num = float(ver_match[0]) if ver_match else 0.0
-        lower = name.lower()
-        is_preview_or_exp = 1 if any(tag in lower for tag in ("exp", "preview", "lite")) else 0
-        return (-ver_num, is_preview_or_exp, lower)
-
-    remaining = sorted(
-        (v for k, v in candidates_by_lower.items() if k not in seen),
-        key=_sort_key,
-    )
-    ordered.extend(remaining)
-
-    return [cand for cand in ordered if verify_model_supported(client, cand)]
-
-
-def _translate_gemini_exception(exc: Exception, model_name: str) -> ServiceError:
-    if isinstance(exc, ServiceError):
-        return exc
-
-    msg = str(exc)
-    lower = msg.lower()
-    status_code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
-
-    if (
-        isinstance(exc, TimeoutError)
-        or "timeout" in type(exc).__name__.lower()
-        or "timed out" in lower
-        or "deadline_exceeded" in lower
-        or status_code in (408, 504)
-    ):
-        return ServiceError("Gemini AI request timed out. Please retry.", 504)
-
-    if status_code == 429 or "resource_exhausted" in lower or "rate limit" in lower or "429" in lower:
-        return ServiceError("Gemini API rate limit reached. Please wait a moment and try again.", 429)
-
-    if (
-        status_code in (401, 403)
-        or "authentication" in type(exc).__name__.lower()
-        or "permissiondenied" in type(exc).__name__.lower()
-        or "api_key_invalid" in lower
-        or "api key not valid" in lower
-        or "unauthorized" in lower
-        or "invalid api key" in lower
-    ):
-        return ServiceError("Invalid or unauthorized GEMINI_API_KEY in backend/.env.", 502)
-
-    if (
-        status_code == 404
-        or "notfound" in type(exc).__name__.lower()
-        or "not_found" in lower
-        or "is not found" in lower
-    ):
-        return ServiceError(
-            f"Gemini model '{model_name}' is unavailable (404 NOT_FOUND). Configure GEMINI_MODEL in backend/.env.",
-            502,
-        )
-
-    if _is_service_unavailable_503(exc):
-        return ServiceError(
-            f"Gemini model '{model_name}' returned HTTP 503 Service Unavailable.",
-            503,
-        )
-
-    if (
-        isinstance(exc, (ConnectionError, OSError))
-        or "connection" in type(exc).__name__.lower()
-        or "network" in lower
-        or "nameresolution" in lower
-        or "failed to connect" in lower
-    ):
-        return ServiceError("Network failure connecting to Gemini AI API. Check connectivity and retry.", 502)
-
-    if isinstance(exc, genai_errors.APIError):
-        return ServiceError(f"Gemini API error: {msg}", 502)
-
-    return ServiceError(f"Gemini AI request failed: {msg}", 502)
-
-
-def _call_single_model_structured(
-    client: Any,
-    model_name: str,
-    prompt: str,
-    schema_cls: type[BaseModel],
-    timeout_seconds: float,
-    previous_interaction_id: str | None = None,
+def invoke_planning_structured_with_usage(
+    prompt: str | None = None,
+    schema_cls: type[BaseModel] = BaseModel,
+    *,
+    messages: list[dict[str, str]] | None = None,
     system_instruction: str | None = None,
-    allow_models_fallback: bool = False,
-) -> tuple[BaseModel, str | None]:
-    response = None
-    interaction_id: str | None = None
+) -> tuple[BaseModel, str, str, dict[str, Any]]:
+    """Invoke centralized Groq service with explicit schema contract, optional null safety, and bounded corrective retry."""
+    base_sys = (
+        system_instruction
+        or "You are a precise academic engineering assistant. Output strictly valid JSON matching the required schema."
+    )
+    schema_hint = _SCHEMA_PROMPT_INSTRUCTIONS.get(schema_cls)
+    if not schema_hint and schema_cls is not BaseModel:
+        schema_hint = f"Required JSON Schema:\n{json.dumps(schema_cls.model_json_schema())}"
+    full_sys = f"{base_sys}\n\n{schema_hint}" if schema_hint else base_sys
 
-    interactions_iface = getattr(client, "interactions", None)
-    models_iface = getattr(client, "models", None)
+    conv_messages = list(messages) if messages else [{"role": "user", "content": prompt or ""}]
+    total_usage = empty_usage()
+    last_model = get_groq_model_name()
+    max_schema_attempts = 2
 
-    used_interactions = interactions_iface is not None and hasattr(interactions_iface, "create")
-    if used_interactions:
-        interaction_kwargs: dict[str, Any] = {
-            "model": model_name,
-            "input": prompt,
-            "response_format": {
-                "type": "text",
-                "mime_type": "application/json",
-                "schema": schema_cls.model_json_schema(),
-            },
-            "generation_config": {"temperature": 0.2},
-            "timeout": timeout_seconds,
-        }
-        if previous_interaction_id:
-            interaction_kwargs["previous_interaction_id"] = previous_interaction_id
-        if system_instruction:
-            interaction_kwargs["system_instruction"] = system_instruction
-
-        try:
-            response = interactions_iface.create(**interaction_kwargs)
-            interaction_id = getattr(response, "id", None)
-            if getattr(response, "status", None) == "failed":
-                errs = getattr(response, "errors", None) or "Gemini interaction failed."
-                raise ServiceError(f"Gemini interaction failed: {errs}", 502)
-        except Exception as inter_exc:
-            # Fallback to standard generateContent when Interactions API is unsupported by the model
-            inter_status = getattr(inter_exc, "code", None) or getattr(inter_exc, "status_code", None)
-            if (
-                allow_models_fallback
-                and models_iface is not None
-                and hasattr(models_iface, "generate_content")
-                and not _is_service_unavailable_503(inter_exc)
-                and inter_status not in (401, 403, 429)
-            ):
-                gen_cfg_kwargs: dict[str, Any] = {
-                    "response_mime_type": "application/json",
-                    "response_schema": schema_cls,
-                    "temperature": 0.2,
-                }
-                if system_instruction:
-                    gen_cfg_kwargs["system_instruction"] = system_instruction
-                response = models_iface.generate_content(
-                    model=model_name,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(**gen_cfg_kwargs),
-                )
-            else:
-                raise
-    else:
-        gen_cfg_kwargs = {
-            "response_mime_type": "application/json",
-            "response_schema": schema_cls,
-            "temperature": 0.2,
-        }
-        if system_instruction:
-            gen_cfg_kwargs["system_instruction"] = system_instruction
-        response = models_iface.generate_content(
-            model=model_name,
-            contents=prompt,
-            config=types.GenerateContentConfig(**gen_cfg_kwargs),
-        )
-
-    raw_text = getattr(response, "output_text", None)
-    if not raw_text:
-        raw_text = getattr(response, "text", None)
-
-    parsed = _extract_json_text(raw_text or "")
     try:
-        return schema_cls.model_validate(parsed), interaction_id
-    except PydanticValidationError as exc:
-        raise ServiceError(
-            f"AI output failed validation checks: {exc.errors()[0].get('msg', 'invalid schema')}",
-            422,
-        ) from exc
-
-
-def invoke_gemini_structured(
-    prompt: str,
-    schema_cls: type[BaseModel],
-    previous_interaction_id: str | None = None,
-    system_instruction: str | None = None,
-) -> tuple[BaseModel, str | None, str]:
-    """Call primary Gemini model with 503 exponential backoff, then verified Flash fallback."""
-    client = get_planning_gemini_client()
-    primary_model = get_gemini_model_name()
-    timeout_seconds = float(getattr(Config, "GEMINI_TIMEOUT_SECONDS", 45) or 45)
-    max_retries = get_gemini_retry_attempts()
-    backoff_base = get_gemini_backoff_base()
-
-    for attempt in range(max_retries + 1):
-        try:
-            model_obj, interaction_id = _call_single_model_structured(
-                client,
-                primary_model,
-                prompt,
-                schema_cls,
-                timeout_seconds,
-                previous_interaction_id=previous_interaction_id,
-                system_instruction=system_instruction,
-                allow_models_fallback=True,
+        for attempt in range(max_schema_attempts):
+            raw_text, call_usage, used_model = generate_structured_completion_with_usage(
+                system_instruction=full_sys,
+                user_content=prompt or "",
+                messages=conv_messages,
+                notify_active_tracker=False,
             )
-            return model_obj, interaction_id, primary_model
-        except ServiceError:
-            raise
-        except Exception as exc:
-            if _is_service_unavailable_503(exc):
-                if attempt < max_retries:
-                    delay = backoff_base * (2 ** attempt)
-                    if delay > 0:
-                        time.sleep(delay)
+            total_usage = merge_usage(total_usage, call_usage)
+            last_model = used_model
+
+            parsed = _parse_json_object(raw_text)
+            normalized = _normalize_optional_nulls(parsed, schema_cls)
+            try:
+                validated = schema_cls.model_validate(normalized)
+                return validated, raw_text, last_model, total_usage
+            except PydanticValidationError as exc:
+                err_summary = _format_validation_errors(exc)
+                if attempt + 1 < max_schema_attempts:
+                    conv_messages.append({"role": "assistant", "content": raw_text})
+                    conv_messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                f"Your previous JSON failed schema validation: {err_summary}. "
+                                "Regenerate the complete response as ONE valid JSON object containing all required fields "
+                                "and matching the exact field names shown in the system schema."
+                            ),
+                        }
+                    )
                     continue
-                break
-            raise _translate_gemini_exception(exc, primary_model) from exc
-
-    # Primary model returned HTTP 503 after max_retries with exponential backoff
-    fallback_candidates = discover_verified_fallback_flash_models(client, primary_model)
-    if not fallback_candidates:
-        raise ServiceError(
-            f"Primary model '{primary_model}' returned HTTP 503 after {max_retries} retries, "
-            "and no verified fallback Gemini Flash model was supported by your API key.",
-            503,
-        )
-
-    last_fb_exc: Exception | None = None
-    for fb_model in fallback_candidates:
-        try:
-            model_obj, interaction_id = _call_single_model_structured(
-                client,
-                fb_model,
-                prompt,
-                schema_cls,
-                timeout_seconds,
-                previous_interaction_id=None,
-                system_instruction=system_instruction,
-                allow_models_fallback=True,
-            )
-            return model_obj, interaction_id, fb_model
-        except Exception as exc:
-            last_fb_exc = exc
-            continue
-
-    if isinstance(last_fb_exc, ServiceError):
-        raise last_fb_exc
-    raise _translate_gemini_exception(
-        last_fb_exc or ServiceError("All Gemini models failed with HTTP 503.", 503),
-        fallback_candidates[-1],
-    )
+                raise ServiceError(
+                    f"AI output failed validation checks: {err_summary}",
+                    422,
+                ) from exc
+    except GroqServiceError as exc:
+        raise ServiceError(exc.message, exc.status_code) from exc
 
 
-def invoke_gemini_json(
+def invoke_planning_json(
     prompt: str,
     schema_cls: type[BaseModel],
-    previous_interaction_id: str | None = None,
     system_instruction: str | None = None,
 ) -> BaseModel:
-    """Call Gemini structured API and return the validated Pydantic model."""
-    model_obj, _interaction_id, _model_used = invoke_gemini_structured(
+    """Call Groq structured API and return the validated Pydantic model."""
+    model_obj, _raw_text, _model_used, _usage = invoke_planning_structured_with_usage(
         prompt,
         schema_cls,
-        previous_interaction_id=previous_interaction_id,
         system_instruction=system_instruction,
     )
     return model_obj
@@ -689,7 +492,15 @@ class PlanningAgentToolkit:
             for m in list_milestones(db, project_doc)
             if (m.get("title") or "").strip()
         }
-        existing_tasks = db["tasks"].find({"project_id": pid_filter})
+        # Safely backfill any legacy tasks missing a non-null unique task_id before inserting
+        for legacy_t in db["tasks"].find({"$or": [{"task_id": None}, {"task_id": {"$exists": False}}]}):
+            backfill_id = str(legacy_t.get("id") or legacy_t["_id"])
+            db["tasks"].update_one(
+                {"_id": legacy_t["_id"]},
+                {"$set": {"id": backfill_id, "task_id": backfill_id}},
+            )
+
+        existing_tasks = list(db["tasks"].find({"project_id": pid_filter}))
         existing_task_keys = {
             ((t.get("title") or "").strip().lower(), t.get("week_number"))
             for t in existing_tasks
@@ -1031,14 +842,16 @@ Planning Rules:
 6. Never generate skill tests, skill gap reports, or learning roadmaps — allocate project execution tasks directly using team members' existing skills and responsibilities.
 """
 
-    ai_plan, interaction_id, model_used = invoke_gemini_structured(
-        prompt,
-        GeneratedProjectPlanSchema,
-        previous_interaction_id=state.get("last_interaction_id"),
+    history = list(state.get("message_history") or [])
+    history.append({"role": "user", "content": prompt})
+    ai_plan, raw_text, model_used, call_usage = invoke_planning_structured_with_usage(
+        messages=history,
+        schema_cls=GeneratedProjectPlanSchema,
     )
-    if interaction_id:
-        state["last_interaction_id"] = interaction_id
+    history.append({"role": "assistant", "content": raw_text})
+    state["message_history"] = history
     state["model_used"] = model_used
+    state["token_usage"] = merge_usage(state.get("token_usage"), call_usage)
     state["raw_ai_output"] = ai_plan.model_dump()
     state["context_snapshot"]["plan_window"] = {
         "title": title,
@@ -1141,14 +954,16 @@ def _plan_validate_and_stage_node(state: PlanningAgentState) -> PlanningAgentSta
         },
         {"$set": {"status": "superseded", "updated_at": now}},
     )
+    token_usage = state.get("token_usage") or empty_usage()
+    model_used = state.get("model_used") or get_groq_model_name()
     proposal_doc = {
         "project_id": storage_pid,
         "student_id": student_id,
         "proposal_type": proposal_type,
         "status": "pending_review",
-        "interaction_id": state.get("last_interaction_id"),
-        "model_used": state.get("model_used") or get_gemini_model_name(),
-        "fallback_used": bool(state.get("model_used") and state.get("model_used") != get_gemini_model_name()),
+        "model_used": model_used,
+        "fallback_used": bool(state.get("model_used") and state.get("model_used") != get_groq_model_name()),
+        "token_usage": token_usage,
         "plan_window": plan_window,
         "executive_summary": raw_plan.get("executive_summary", ""),
         "workload_notes": raw_plan.get("workload_notes", ""),
@@ -1160,6 +975,16 @@ def _plan_validate_and_stage_node(state: PlanningAgentState) -> PlanningAgentSta
         "updated_at": now,
     }
     res = db["ai_planning_proposals"].insert_one(proposal_doc)
+    record_token_usage(
+        db,
+        agent="milestone_planning_agent",
+        operation="regenerate_weekly_plan" if plan_window["mode"] == "weekly" else "generate_plan",
+        model_used=model_used,
+        usage=token_usage,
+        user_id=user_doc["raw_id"],
+        project_id=storage_pid,
+        metadata={"proposal_id": str(res.inserted_id), "mode": plan_window["mode"]},
+    )
     saved = db["ai_planning_proposals"].find_one({"_id": res.inserted_id})
     state["saved_proposal"] = serialize_doc(saved)
     return state
@@ -1284,8 +1109,11 @@ Return strict JSON recommending:
 5. `updated_weekly_guidance`: concrete week-by-week adaptation recommendations.
 """
 
-    adaptive, _inter_id, model_used = invoke_gemini_structured(prompt, AdaptivePlanSchema)
+    adaptive, _raw_text, model_used, call_usage = invoke_planning_structured_with_usage(
+        prompt, AdaptivePlanSchema
+    )
     state["model_used"] = model_used
+    state["token_usage"] = merge_usage(state.get("token_usage"), call_usage)
     state["raw_ai_output"] = adaptive.model_dump()
     return state
 
@@ -1353,13 +1181,16 @@ def _adaptive_validate_and_stage_node(state: PlanningAgentState) -> PlanningAgen
     now = utc_now()
     storage_pid = _storage_project_id(project_doc)
     student_id = _owner_student_id(project_doc, user_doc)
+    token_usage = state.get("token_usage") or empty_usage()
+    model_used = state.get("model_used") or get_groq_model_name()
     proposal_doc = {
         "project_id": storage_pid,
         "student_id": student_id,
         "proposal_type": "adaptive_schedule",
         "status": "pending_review",
-        "model_used": state.get("model_used") or get_gemini_model_name(),
-        "fallback_used": bool(state.get("model_used") and state.get("model_used") != get_gemini_model_name()),
+        "model_used": model_used,
+        "fallback_used": bool(state.get("model_used") and state.get("model_used") != get_groq_model_name()),
+        "token_usage": token_usage,
         "progress_assessment": raw_adaptive.get("progress_assessment", ""),
         "deadline_risks": raw_adaptive.get("deadline_risks", []),
         "schedule_changes": valid_schedule_changes,
@@ -1371,6 +1202,16 @@ def _adaptive_validate_and_stage_node(state: PlanningAgentState) -> PlanningAgen
         "updated_at": now,
     }
     res = db["ai_planning_proposals"].insert_one(proposal_doc)
+    record_token_usage(
+        db,
+        agent="milestone_planning_agent",
+        operation="adaptive_plan",
+        model_used=model_used,
+        usage=token_usage,
+        user_id=user_doc["raw_id"],
+        project_id=storage_pid,
+        metadata={"proposal_id": str(res.inserted_id)},
+    )
     saved = db["ai_planning_proposals"].find_one({"_id": res.inserted_id})
     state["saved_proposal"] = serialize_doc(saved)
     return state
@@ -1419,6 +1260,7 @@ def ask_planning_assistant(
     member_map: dict[str, dict[str, Any]],
     question: str,
     proposal_id: str | None = None,
+    user_doc: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Answer questions or explain planning recommendations grounded in live MongoDB context."""
     cleaned_question = (question or "").strip()
@@ -1455,9 +1297,24 @@ Active Staged AI Proposal (if any): {json.dumps(proposal_context)}
 
 Student Question: {cleaned_question}
 """
-    answer_obj, _inter_id, model_used = invoke_gemini_structured(prompt, AssistantAnswerSchema)
+    answer_obj, _raw_text, model_used, call_usage = invoke_planning_structured_with_usage(
+        prompt, AssistantAnswerSchema
+    )
+    storage_pid = _storage_project_id(project_doc)
+    actor_id = (user_doc or {}).get("raw_id") or (user_doc or {}).get("id") or _owner_student_id(project_doc, user_doc)
+    record_token_usage(
+        db,
+        agent="milestone_planning_agent",
+        operation="planning_assistant",
+        model_used=model_used,
+        usage=call_usage,
+        user_id=actor_id,
+        project_id=storage_pid,
+        metadata={"proposal_id": proposal_id} if proposal_id else {},
+    )
     result = answer_obj.model_dump()
     result["model_used"] = model_used
+    result["token_usage"] = call_usage
     return result
 
 

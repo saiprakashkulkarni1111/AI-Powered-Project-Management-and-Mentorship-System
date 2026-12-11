@@ -16,6 +16,7 @@ from agents.academic_scope_agent import AcademicScopeAgent
 from agents.reusable_scope_adapter import ReusableScopeAdapter
 from repositories.scope_repository import ScopeRepository
 from repositories.project_repository import ProjectRepository
+from services.token_usage_service import track_agent_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +49,15 @@ class ScopeService:
         next_version = self.repository.get_next_scope_version(input_data.project_id)
 
         try:
-            report: AcademicScopeReport = self.agent.generate(input_data)
+            with track_agent_tokens(
+                getattr(self.repository, "_db", None),
+                agent="scope_agent",
+                operation="generate_scope",
+                user_id=current_user_id or input_data.student_id,
+                project_id=input_data.project_id,
+                metadata={"scope_version": next_version},
+            ) as token_tracker:
+                report: AcademicScopeReport = self.agent.generate(input_data)
         except Exception as gen_err:
             logger.error(
                 f"Scope generation error for project {input_data.project_id}: {gen_err}. "
@@ -70,11 +79,14 @@ class ScopeService:
             generated_scope=report.model_dump(),
             input_snapshot=input_data.model_dump(),
             model_metadata={
+                "provider": "groq",
+                "ai_model": self.agent.model_name,
                 "gemini_model": self.agent.model_name,
                 "execution_mode": "live" if not Config.DEMO_MODE else "demo",
                 "teammate_scope_agent": "Reusable_AI_Scope_Agent",
                 "agent_scope_id": report.agent_scope_id,
                 "langgraph_routing_path": report.langgraph_routing_path,
+                "token_usage": token_tracker.usage if token_tracker.usage.get("calls") else None,
             },
             created_at=now_iso,
             updated_at=now_iso,
@@ -90,9 +102,12 @@ class ScopeService:
                 "created_at": now_iso,
                 "workflow_id": input_data.workflow_id,
                 "feasibility_report_id": input_data.feasibility_report_id,
+                "provider": "groq",
+                "ai_model": self.agent.model_name,
                 "gemini_model": self.agent.model_name,
                 "agent_scope_id": report.agent_scope_id,
                 "scope_classification_status": report.scope_classification_status,
+                "token_usage": token_tracker.usage if token_tracker.usage.get("calls") else None,
             },
         }
 

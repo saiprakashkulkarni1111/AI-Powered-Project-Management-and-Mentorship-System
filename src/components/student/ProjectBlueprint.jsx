@@ -153,7 +153,7 @@ export const ProjectBlueprint = () => {
   }, [blueprintGenerating]);
 
   const getPhaseDescription = (seconds) => {
-    if (seconds < 6) return 'Connecting to Gemini 3.1 Flash-Lite & validating inputs...';
+    if (seconds < 6) return 'Connecting to Groq AI (Llama 3.3 70B) & validating inputs...';
     if (seconds < 16) return 'Synthesizing technical viability, constraints & skill gaps...';
     if (seconds < 30) return 'Evaluating academic timeline, budget & resource dependencies...';
     return 'Finalizing structured verdict and recording to MongoDB Atlas...';
@@ -417,7 +417,7 @@ export const ProjectBlueprint = () => {
               Input-Driven AI Feasibility Evaluation & Project Blueprint
             </h3>
             <p className="text-xs text-[#94A3B8] mt-1 max-w-2xl leading-relaxed">
-              Submit your project idea, technical skills, and semester timeline constraints. The Feasibility Analysis Agent evaluates technical viability, skill alignment, semester duration, and resources using the Gemini API and stores verified reports in MongoDB.
+              Submit your project idea, technical skills, and semester timeline constraints. The Feasibility Analysis Agent evaluates technical viability, skill alignment, semester duration, and resources using the Groq API and stores verified reports in MongoDB.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -808,7 +808,7 @@ export const ProjectBlueprint = () => {
             >
               <Sparkles className="w-4 h-4" />
               {blueprintGenerating
-                ? 'Running Gemini Feasibility Agent...'
+                ? 'Running Groq Feasibility Agent...'
                 : (isReanalysis || projectBlueprint || activeReport)
                 ? `Re-analyze Feasibility & Update Blueprint (v${(activeReport?.reportVersion || projectBlueprint?.reportVersion || 1) + 1})`
                 : 'Evaluate Feasibility & Generate Blueprint'}
@@ -1171,7 +1171,7 @@ export const ProjectBlueprint = () => {
                   ) : projectBlueprint?.isCached ? (
                     <Badge variant="amber" size="xs">CACHED SUBMISSION (MONGODB)</Badge>
                   ) : (
-                    <Badge variant="emerald" size="xs">LIVE ANALYSIS (GEMINI 3.1 FLASH LITE)</Badge>
+                    <Badge variant="emerald" size="xs">LIVE ANALYSIS (GROQ AI)</Badge>
                   )}
                   {(activeReport.createdAt || projectBlueprint?.generatedAt) && (
                     <span className="text-[10px] text-[#94A3B8] font-mono-tabular">

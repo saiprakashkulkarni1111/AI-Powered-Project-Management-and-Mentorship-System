@@ -68,7 +68,7 @@ export const SkillAssessment = () => {
     );
   };
 
-  // Generate questions through Flask and Gemini
+  // Generate questions through Flask and Groq AI
   const startAssessment = async () => {
     if (skills.length === 0) {
       setError('Please add at least one skill.');
@@ -227,7 +227,7 @@ export const SkillAssessment = () => {
 
               <p className="mt-2 max-w-2xl text-sm leading-6 text-[#94A3B8]">
                 Add the technical or soft skills you want to evaluate.
-                Gemini AI will generate a separate assessment for each skill.
+                Groq AI will generate a separate assessment for each skill.
               </p>
             </div>
           </div>
@@ -362,7 +362,7 @@ export const SkillAssessment = () => {
 
           {isLoading && (
             <p className="mt-3 text-center text-xs text-[#00F2FE]">
-              Gemini AI is preparing your questions. Please wait...
+              Groq AI is preparing your questions. Please wait...
             </p>
           )}
 

@@ -1264,6 +1264,7 @@ def _enrich_tasks(
     for task in tasks:
         doc = serialize_doc(task)
         doc["id"] = str(task.get("id") or task["_id"])
+        doc["task_id"] = str(task.get("task_id") or doc["id"])
         doc["status"] = _ms_task_status(task.get("status"))
         doc["due_date"] = format_date(task.get("due_date") or task.get("dueDate")) or ""
         doc["start_date"] = format_date(task.get("start_date") or task.get("created_at")) or ""
@@ -1460,6 +1461,7 @@ def create_weekly_task(
     task_doc = {
         "_id": new_oid,
         "id": task_id_str,
+        "task_id": task_id_str,
         "project_id": storage_pid,
         "student_id": student_id,
         "milestone_id": milestone_id_stored,
@@ -1497,7 +1499,7 @@ def create_weekly_task(
 
 def _find_task(db, pid_filter: Any, task_id: str) -> dict[str, Any] | None:
     t_oid = parse_object_id(task_id)
-    or_list: list[dict[str, Any]] = [{"id": str(task_id)}]
+    or_list: list[dict[str, Any]] = [{"id": str(task_id)}, {"task_id": str(task_id)}]
     if t_oid:
         or_list.append({"_id": t_oid})
     return db["tasks"].find_one({"project_id": pid_filter, "$or": or_list})

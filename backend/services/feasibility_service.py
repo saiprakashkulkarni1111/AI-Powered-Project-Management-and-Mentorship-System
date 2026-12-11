@@ -18,6 +18,7 @@ from schemas.feasibility_schema import (
 )
 from agents.feasibility_agent import FeasibilityAgent
 from repositories.feasibility_repository import FeasibilityRepository, compute_input_hash
+from services.token_usage_service import track_agent_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -90,12 +91,21 @@ class FeasibilityService:
 
         next_version = self.repository.get_next_report_version(input_data.project_id)
 
-        # Run AI Feasibility Agent with context and version
-        report = self.agent.analyze(
-            input_data,
-            previous_report_context=predecessor_report,
-            report_version=next_version,
-        )
+        # Run AI Feasibility Agent with context, version, and token tracking across retries
+        actor_uid = current_user_id or input_data.student_id
+        with track_agent_tokens(
+            getattr(self.repository, "_db", None),
+            agent="feasibility_agent",
+            operation="reanalyze_feasibility" if input_data.is_reanalysis else "analyze_feasibility",
+            user_id=actor_uid,
+            project_id=input_data.project_id,
+            metadata={"report_version": next_version},
+        ) as token_tracker:
+            report = self.agent.analyze(
+                input_data,
+                previous_report_context=predecessor_report,
+                report_version=next_version,
+            )
 
         # Generate unique report ID
         report_id = f"feas_{uuid.uuid4().hex[:12]}"
@@ -197,12 +207,15 @@ class FeasibilityService:
             "metadata": {
                 "execution_mode": execution_mode,
                 "execution_status": execution_status,
+                "ai_model": self.agent.model_name,
+                "provider": "groq",
                 "gemini_model": self.agent.model_name,
                 "created_at": now_iso,
                 "db_persisted": db_saved,
                 "report_version": next_version,
                 "previous_report_id": input_data.previous_report_id,
                 "is_reanalysis": input_data.is_reanalysis,
+                "token_usage": token_tracker.usage if token_tracker.usage.get("calls") else None,
             },
         }
 

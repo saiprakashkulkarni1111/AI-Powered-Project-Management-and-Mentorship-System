@@ -533,6 +533,7 @@ def post_ai_project_plan(project_id: str):
                 "message": "AI project plan generated and staged for your review.",
                 "model_used": proposal.get("model_used"),
                 "fallback_used": proposal.get("fallback_used", False),
+                "token_usage": proposal.get("token_usage"),
                 "proposal": proposal,
             }
         ),
@@ -554,6 +555,7 @@ def post_ai_adaptive_plan(project_id: str):
                 "message": "Adaptive schedule recommendations staged for your review.",
                 "model_used": proposal.get("model_used"),
                 "fallback_used": proposal.get("fallback_used", False),
+                "token_usage": proposal.get("token_usage"),
                 "proposal": proposal,
             }
         ),
@@ -564,7 +566,7 @@ def post_ai_adaptive_plan(project_id: str):
 @milestone_timeline_bp.route("/projects/<project_id>/ai/assistant", methods=["POST"])
 @handle_agent_errors
 def post_ai_assistant(project_id: str):
-    db, _user, project_doc, members, member_map = _require_project_context(project_id)
+    db, user_doc, project_doc, members, member_map = _require_project_context(project_id)
     data = request.get_json(silent=True) or {}
     answer = ask_planning_assistant(
         db,
@@ -573,6 +575,7 @@ def post_ai_assistant(project_id: str):
         member_map,
         question=data.get("question", ""),
         proposal_id=data.get("proposal_id"),
+        user_doc=user_doc,
     )
     return jsonify(answer), 200
 

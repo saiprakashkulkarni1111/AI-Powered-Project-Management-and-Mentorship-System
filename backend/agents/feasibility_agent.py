@@ -21,12 +21,14 @@ from schemas.feasibility_schema import (
     FeasibilityVerdict,
     DownstreamScopeContext,
 )
-from services.gemini_service import (
+from services.groq_service import (
     generate_structured_completion,
-    GeminiServiceError,
-    GeminiUnavailableError,
-    GeminiRateLimitError,
-    GeminiAuthError,
+    get_groq_api_key,
+    get_groq_model_name,
+    GroqServiceError,
+    GroqUnavailableError,
+    GroqRateLimitError,
+    GroqAuthError,
 )
 
 logger = logging.getLogger(__name__)
@@ -54,7 +56,7 @@ class FeasibilityAgent:
     """
 
     def __init__(self, model_name: Optional[str] = None):
-        self.model_name = model_name or Config.GEMINI_MODEL
+        self.model_name = model_name or get_groq_model_name()
         self.system_prompt = load_feasibility_prompt()
 
     def format_student_submission(
@@ -326,10 +328,10 @@ class FeasibilityAgent:
             logger.info("DEMO_MODE=True: Returning deterministic mock feasibility analysis.")
             return self.generate_demo_analysis(validated_input, previous_report_context, report_version)
 
-        if not Config.GEMINI_API_KEY:
+        if not get_groq_api_key():
             raise ValueError(
-                "GEMINI_API_KEY is not configured in .env. Live mode requires an API key. "
-                "To run locally without an API key, set DEMO_MODE=true in .env."
+                "GROQ_API_KEY is not configured in backend/.env. Live mode requires a Groq API key. "
+                "To run locally without an API key, set DEMO_MODE=true in backend/.env."
             )
 
         current_prompt = self.format_student_submission(validated_input, previous_report_context)
@@ -344,7 +346,7 @@ class FeasibilityAgent:
                 f"Mode: {'Re-analysis (v' + str(report_version) + ')' if validated_input.is_reanalysis else 'Initial'})..."
             )
 
-            # Call Gemini API with transient backoff for 503/timeout
+            # Call Groq API with transient backoff for 503/timeout
             raw_response_text = None
             api_attempts = 2  # At most 1 quick backoff retry for transient 503
             for api_try in range(1, api_attempts + 1):
@@ -355,16 +357,16 @@ class FeasibilityAgent:
                         model_name=self.model_name,
                     )
                     break
-                except GeminiUnavailableError as unavail_err:
+                except GroqUnavailableError as unavail_err:
                     if api_try < api_attempts:
                         logger.warning(
-                            f"Gemini unavailable on attempt {api_try}. Applying 1.5s backoff before single retry..."
+                            f"Groq AI unavailable on attempt {api_try}. Applying 1.5s backoff before single retry..."
                         )
                         time.sleep(1.5)
                     else:
-                        logger.error(f"Gemini service unavailable after backoff: {unavail_err}")
+                        logger.error(f"Groq AI service unavailable after backoff: {unavail_err}")
                         raise
-                except (GeminiRateLimitError, GeminiAuthError, GeminiServiceError):
+                except (GroqRateLimitError, GroqAuthError, GroqServiceError):
                     # Non-retryable API service errors fail fast
                     raise
 

@@ -26,6 +26,7 @@ from routes.tasks import tasks_bp
 from routes.milestones import milestones_bp
 from routes.milestone_timeline import milestone_timeline_bp
 from routes.reports import reports_bp
+from routes.token_usage import token_usage_bp
 from services.mongodb_service import init_mongo_indexes
 from services.workflow_runner import workflow_runner
 
@@ -64,6 +65,7 @@ app.register_blueprint(tasks_bp)
 app.register_blueprint(milestones_bp)
 app.register_blueprint(milestone_timeline_bp)
 app.register_blueprint(reports_bp)
+app.register_blueprint(token_usage_bp)
 
 # Attempt MongoDB index initialization and crash recovery
 try:

@@ -17,11 +17,12 @@ from pydantic import ValidationError
 from config import Config
 from schemas.scope_schema import AcademicScopeInput, AcademicScopeReport
 from agents.reusable_scope_adapter import ReusableScopeAdapter
-from services.gemini_service import (
+from services.groq_service import (
     generate_structured_completion,
-    GeminiServiceError,
-    GeminiUnavailableError,
-    GeminiRateLimitError,
+    get_groq_model_name,
+    GroqServiceError,
+    GroqUnavailableError,
+    GroqRateLimitError,
 )
 
 logger = logging.getLogger(__name__)
@@ -56,7 +57,7 @@ class AcademicScopeAgent:
     """
 
     def __init__(self, model_name: Optional[str] = None, db=None):
-        self.model_name = model_name or Config.GEMINI_MODEL
+        self.model_name = model_name or get_groq_model_name()
         self.system_prompt = load_scope_prompt()
         self._db = db
         self._adapter: Optional[ReusableScopeAdapter] = None
@@ -202,7 +203,7 @@ class AcademicScopeAgent:
                         f"{str(parse_exc)}\n"
                         f"Ensure your output strictly adheres to the requested JSON schema with valid non-empty lists."
                     )
-            except (GeminiUnavailableError, GeminiRateLimitError):
+            except (GroqUnavailableError, GroqRateLimitError, GroqServiceError):
                 raise
             except Exception as exc:
                 last_error = exc

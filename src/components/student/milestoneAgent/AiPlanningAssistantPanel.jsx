@@ -226,7 +226,7 @@ export const AiPlanningAssistantPanel = ({
                 <h3 className="text-sm font-semibold text-white">
                   AI Project Planning Assistant
                 </h3>
-                <Badge variant="amber" size="xs">GEMINI + STATEFUL AGENT</Badge>
+                <Badge variant="amber" size="xs">GROQ + STATEFUL AGENT</Badge>
               </div>
               <p className="text-xs text-[#94A3B8] mt-1">
                 Provide project goals, timeline, and team skills. The agent drafts milestones, weekly tasks, dependencies, and adaptive schedules for your approval before saving.

@@ -175,7 +175,7 @@ export const ProjectDetailsPanel = ({
 
   const handleGeneratePlan = async (mode = 'full') => {
     if (!project || formMode === 'create') {
-      setError('Save your project details first before generating the Gemini execution plan.');
+      setError('Save your project details first before generating the Groq AI execution plan.');
       return;
     }
     setError('');
@@ -190,7 +190,7 @@ export const ProjectDetailsPanel = ({
         mode,
       });
       setStatusMessage(
-        `${res?.message || 'Gemini execution plan staged below for confirmation.'}${
+        `${res?.message || 'Groq AI execution plan staged below for confirmation.'}${
           res?.model_used
             ? ` (Model: ${res.model_used}${res.fallback_used ? ' Fallback' : ''})`
             : ''
@@ -288,12 +288,12 @@ export const ProjectDetailsPanel = ({
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
                 Project Details &amp; AI Plan Generator
                 <Badge variant="glacier" size="xs">
-                  GEMINI MILESTONE AGENT
+                  GROQ MILESTONE AGENT
                 </Badge>
               </h3>
               <p className="text-xs text-[#94A3B8] mt-0.5">
                 Define scope, objectives, expected outcome, technology stack, and project dates.
-                Gemini builds realistic phases, weekly tasks, dependencies, and skill-matched
+                Groq AI builds realistic phases, weekly tasks, dependencies, and skill-matched
                 assignments.
               </p>
             </div>
@@ -481,7 +481,7 @@ export const ProjectDetailsPanel = ({
                     <span>
                       {busyAction === 'plan'
                         ? 'Generating Plan...'
-                        : 'Generate Execution Plan (Gemini)'}
+                        : 'Generate Execution Plan (Groq AI)'}
                     </span>
                   </button>
 
@@ -522,7 +522,7 @@ export const ProjectDetailsPanel = ({
         )}
       </div>
 
-      {/* Staged Gemini Execution Plan Proposal (Confirmation Required Before Saving) */}
+      {/* Staged Groq AI Execution Plan Proposal (Confirmation Required Before Saving) */}
       {pendingProposals.length > 0 && (
         <div className="glass-panel rounded-2xl p-6 border border-[#FF6B00]/35 space-y-5">
           <div className="flex items-center justify-between pb-3 border-b border-white/[0.06]">

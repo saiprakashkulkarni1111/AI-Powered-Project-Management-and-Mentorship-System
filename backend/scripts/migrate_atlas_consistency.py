@@ -120,6 +120,12 @@ def run_migration(dry_run: bool = True, db=None) -> Dict[str, Any]:
                 doc_updates["student_id"] = str(doc["student_id"]).strip()
             if "project_id" in doc and not isinstance(doc["project_id"], str):
                 doc_updates["project_id"] = str(doc["project_id"]).strip()
+            if col_name == Config.MONGODB_COLLECTION_TASKS:
+                canonical_tid = str(doc.get("id") or doc.get("task_id") or doc["_id"]).strip()
+                if not doc.get("task_id"):
+                    doc_updates["task_id"] = canonical_tid
+                if not doc.get("id"):
+                    doc_updates["id"] = canonical_tid
             if doc_updates:
                 fixed_count += 1
                 if not dry_run:

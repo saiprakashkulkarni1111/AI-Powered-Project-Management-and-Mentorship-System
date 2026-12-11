@@ -27,7 +27,7 @@ if backend_dir not in sys.path:
 
 from app import app as flask_app
 from services.mongodb_service import set_custom_mongo_db
-from services.gemini_service import GeminiTimeoutError
+from services.groq_service import GroqTimeoutError
 from scripts.migrate_atlas_consistency import run_migration
 
 
@@ -259,11 +259,12 @@ def isolated_env(monkeypatch):
     # Patch GridFS helper inside document_repository so binary upload/download works with mongomock
     monkeypatch.setattr("repositories.document_repository.get_gridfs", lambda db=None: MockGridFS(db or mock_db))
 
-    # Patch Gemini completion calls at all module import sites so no external network call is required
-    monkeypatch.setattr("config.Config.GEMINI_API_KEY", "test-mock-gemini-key")
+    # Patch Groq completion calls at all module import sites so no external network call is required
+    monkeypatch.setenv("GROQ_API_KEY", "test-mock-groq-key")
+    monkeypatch.setattr("config.Config.GROQ_API_KEY", "test-mock-groq-key")
     monkeypatch.setattr("config.Config.DEMO_MODE", False)
     for target in (
-        "services.gemini_service.generate_structured_completion",
+        "services.groq_service.generate_structured_completion",
         "agents.feasibility_agent.generate_structured_completion",
         "agents.academic_scope_agent.generate_structured_completion",
         "services.report_generator_service.generate_structured_completion",
@@ -513,8 +514,8 @@ class TestOrchestratorAndTeammateScopeAdapter:
         assert prog.status_code == 201
         prog_id = prog.get_json()["data"]["report_id"]
 
-        # Verify PDFs build deterministically WITHOUT calling Gemini!
-        with patch("services.gemini_service.generate_structured_completion", side_effect=RuntimeError("Must not call Gemini during PDF download!")):
+        # Verify PDFs build deterministically WITHOUT calling Groq!
+        with patch("services.groq_service.generate_structured_completion", side_effect=RuntimeError("Must not call Groq during PDF download!")):
             for r_type, r_id in [
                 ("feasibility", feas_report["report_id"]),
                 ("scope", scope_report["scope_report_id"]),
@@ -697,7 +698,7 @@ class TestMigrationAndErrorHandling:
         ).get_json()["data"]["project_id"]
 
         def _raise_timeout(*args, **kwargs):
-            raise GeminiTimeoutError("Gemini API timed out cleanly.")
+            raise GroqTimeoutError("Groq API timed out cleanly.")
 
         monkeypatch.setattr("services.report_generator_service.generate_structured_completion", _raise_timeout)
         resp = client.post("/api/v1/reports/generate", json={"project_id": pid, "report_type": "synopsis"})

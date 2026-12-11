@@ -159,7 +159,7 @@ class TaskRepository:
     @classmethod
     def get_task_by_id(cls, task_id: str, db=None) -> Optional[Dict[str, Any]]:
         col = cls._collection(db)
-        doc = col.find_one({"id": str(task_id)})
+        doc = col.find_one({"$or": [{"id": str(task_id)}, {"task_id": str(task_id)}]})
         if not doc:
             return None
         item = serialize_mongo_doc(doc)
@@ -171,7 +171,7 @@ class TaskRepository:
         database = db if db is not None else get_mongo_db()
         col = cls._collection(database)
         now = datetime.now(timezone.utc).isoformat()
-        task_id = str(task_data.get("id") or f"TASK-{uuid.uuid4().hex[:6].upper()}")
+        task_id = str(task_data.get("task_id") or task_data.get("id") or f"TASK-{uuid.uuid4().hex[:6].upper()}")
         subtasks = task_data.get("subtasks") or []
         status = _normalize_status(task_data.get("status") or "backlog")
         project_id = str(task_data.get("project_id") or "")
@@ -211,6 +211,7 @@ class TaskRepository:
 
         payload = {
             "id": task_id,
+            "task_id": task_id,
             "project_id": project_id,
             "student_id": student_id,
             "title": str(task_data.get("title") or "Untitled Task").strip(),
@@ -254,7 +255,7 @@ class TaskRepository:
     ) -> Optional[Dict[str, Any]]:
         database = db if db is not None else get_mongo_db()
         col = cls._collection(database)
-        query: Dict[str, Any] = {"id": str(task_id)}
+        query: Dict[str, Any] = {"$or": [{"id": str(task_id)}, {"task_id": str(task_id)}]}
         if student_id:
             query["student_id"] = str(student_id)
 
@@ -315,7 +316,7 @@ class TaskRepository:
     def delete_task(cls, task_id: str, student_id: Optional[str] = None, db=None) -> bool:
         database = db if db is not None else get_mongo_db()
         col = cls._collection(database)
-        query: Dict[str, Any] = {"id": str(task_id)}
+        query: Dict[str, Any] = {"$or": [{"id": str(task_id)}, {"task_id": str(task_id)}]}
         if student_id:
             query["student_id"] = str(student_id)
         existing = col.find_one(query)

@@ -16,13 +16,16 @@ from repositories.feasibility_repository import FeasibilityRepository
 from repositories.scope_repository import ScopeRepository
 from services.report_generator_service import ReportGeneratorService
 from services.pdf_service import build_report_pdf_by_type_and_id
-from services.gemini_service import (
+from services.groq_service import (
     generate_structured_completion,
-    GeminiTimeoutError,
-    GeminiRateLimitError,
-    GeminiUnavailableError,
+    get_groq_model_name,
+    GroqTimeoutError,
+    GroqRateLimitError,
+    GroqUnavailableError,
+    GroqServiceError,
 )
 from services.mongodb_service import get_mongo_db, serialize_mongo_doc
+from services.token_usage_service import track_agent_tokens
 
 logger = logging.getLogger("Aetheris.ReportsRoute")
 
@@ -57,12 +60,14 @@ def generate_project_report_endpoint():
         return jsonify({"success": False, "error": str(perm_err)}), 403
     except ValueError as val_err:
         return jsonify({"success": False, "error": str(val_err)}), 400
-    except GeminiTimeoutError as t_err:
+    except GroqTimeoutError as t_err:
         return jsonify({"success": False, "error": str(t_err)}), 504
-    except GeminiRateLimitError as r_err:
+    except GroqRateLimitError as r_err:
         return jsonify({"success": False, "error": str(r_err)}), 429
-    except GeminiUnavailableError as u_err:
+    except GroqUnavailableError as u_err:
         return jsonify({"success": False, "error": str(u_err)}), 503
+    except GroqServiceError as g_err:
+        return jsonify({"success": False, "error": str(g_err)}), g_err.status_code
     except ConnectionError as db_err:
         return jsonify({"success": False, "error": str(db_err)}), 503
     except Exception as exc:
@@ -178,11 +183,18 @@ def ask_project_mentor():
         "grounded strictly in their saved project, feasibility, and scope context. Return strict JSON: "
         '{"answer": "your clear guidance"}'
     )
-    raw = generate_structured_completion(
-        system_instruction=sys_inst,
-        user_content=f"Context:\n{json.dumps(context_obj, indent=2)}\n\nStudent Question: {message}",
-        model_name=Config.GEMINI_MODEL,
-    )
+    with track_agent_tokens(
+        db,
+        agent="mentor_chat",
+        operation="mentor_ask",
+        user_id=uid,
+        project_id=str(project_id) if project_id else None,
+    ) as token_tracker:
+        raw = generate_structured_completion(
+            system_instruction=sys_inst,
+            user_content=f"Context:\n{json.dumps(context_obj, indent=2)}\n\nStudent Question: {message}",
+            model_name=get_groq_model_name(),
+        )
     answer = json.loads(raw).get("answer", "Please review your feasibility and scope recommendations.")
     now_iso = datetime.now(timezone.utc).isoformat()
 
@@ -209,7 +221,13 @@ def ask_project_mentor():
             },
         ])
 
-    return jsonify({"success": True, "data": {"message": answer}}), 200
+    return jsonify({
+        "success": True,
+        "data": {
+            "message": answer,
+            "token_usage": token_tracker.usage if token_tracker.usage.get("calls") else None,
+        },
+    }), 200
 
 
 @reports_bp.route("/api/v1/projects/<project_id>/mentor/history", methods=["GET"])

@@ -25,10 +25,10 @@ class Settings(BaseModel):
     MONGODB_TIMEOUT_MS: int = int(os.getenv("MONGODB_TIMEOUT_MS", "15000"))
 
     # LLM Settings
-    GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
+    GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
     OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")
-    LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "gemini")
-    LLM_MODEL: str = os.getenv("GEMINI_MODEL") or os.getenv("LLM_MODEL", "gemini-3.1-flash-lite")
+    LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "groq")
+    LLM_MODEL: str = os.getenv("GROQ_MODEL") or os.getenv("LLM_MODEL", "openai/gpt-oss-120b")
 
     # Host & Port
     API_HOST: str = os.getenv("API_HOST", "0.0.0.0")

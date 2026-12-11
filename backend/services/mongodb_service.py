@@ -152,6 +152,18 @@ def verify_mongo_connection(db_name: Optional[str] = None) -> Dict[str, Any]:
         }
 
 
+def _safe_create_index(col, keys, **kwargs):
+    """Idempotently create an index without failing or dropping if an equivalent exists under another name."""
+    try:
+        col.create_index(keys, **kwargs)
+    except Exception as exc:
+        code = getattr(exc, "code", None)
+        if code in (85, 86) or "already exists with a different name" in str(exc):
+            logger.debug(f"Index already present on '{col.name}' ({keys}): {exc}")
+            return
+        raise
+
+
 def init_mongo_indexes(db_name: Optional[Any] = None):
     """Creates recommended indexes for all integrated collections in MongoDB Atlas."""
     if db_name is not None and not isinstance(db_name, str):
@@ -165,107 +177,121 @@ def init_mongo_indexes(db_name: Optional[Any] = None):
     try:
         # 1. Users
         users_col = db[Config.MONGODB_COLLECTION_USERS]
-        users_col.create_index("email", unique=True, background=True)
-        users_col.create_index("id", unique=True, background=True)
+        _safe_create_index(users_col, "email", unique=True, background=True)
+        _safe_create_index(users_col, "id", unique=True, background=True)
 
         # 2. Projects
         proj_col = db[Config.MONGODB_COLLECTION_PROJECTS]
-        proj_col.create_index("project_id", unique=True, background=True)
-        proj_col.create_index([("student_id", 1), ("updated_at", -1)], background=True)
+        _safe_create_index(proj_col, "project_id", unique=True, background=True)
+        _safe_create_index(proj_col, [("student_id", 1), ("updated_at", -1)], background=True)
 
         # 3. Feasibility Reports
         feas_col = db[Config.MONGODB_COLLECTION_FEASIBILITY]
-        feas_col.create_index("report_id", unique=True, background=True)
-        feas_col.create_index([("project_id", 1), ("created_at", -1)], background=True)
-        feas_col.create_index([("student_id", 1), ("created_at", -1)], background=True)
-        feas_col.create_index([("project_id", 1), ("input_hash", 1)], background=True)
+        _safe_create_index(feas_col, "report_id", unique=True, background=True)
+        _safe_create_index(feas_col, [("project_id", 1), ("created_at", -1)], background=True)
+        _safe_create_index(feas_col, [("student_id", 1), ("created_at", -1)], background=True)
+        _safe_create_index(feas_col, [("project_id", 1), ("input_hash", 1)], background=True)
 
         # 4. Scope Reports
         scope_col = db[Config.MONGODB_COLLECTION_SCOPE]
-        scope_col.create_index("scope_report_id", unique=True, background=True)
-        scope_col.create_index([("project_id", 1), ("created_at", -1)], background=True)
-        scope_col.create_index([("student_id", 1), ("created_at", -1)], background=True)
-        scope_col.create_index("feasibility_report_id", background=True)
-        scope_col.create_index("workflow_id", background=True)
+        _safe_create_index(scope_col, "scope_report_id", unique=True, background=True)
+        _safe_create_index(scope_col, [("project_id", 1), ("created_at", -1)], background=True)
+        _safe_create_index(scope_col, [("student_id", 1), ("created_at", -1)], background=True)
+        _safe_create_index(scope_col, "feasibility_report_id", background=True)
+        _safe_create_index(scope_col, "workflow_id", background=True)
 
         # 5. Agent Workflows & Executions
         wf_col = db[Config.MONGODB_COLLECTION_WORKFLOWS]
-        wf_col.create_index("workflow_id", unique=True, background=True)
-        wf_col.create_index([("project_id", 1), ("student_id", 1)], background=True)
-        wf_col.create_index([("student_id", 1), ("updated_at", -1)], background=True)
-        wf_col.create_index("workflow_status", background=True)
+        _safe_create_index(wf_col, "workflow_id", unique=True, background=True)
+        _safe_create_index(wf_col, [("project_id", 1), ("student_id", 1)], background=True)
+        _safe_create_index(wf_col, [("student_id", 1), ("updated_at", -1)], background=True)
+        _safe_create_index(wf_col, "workflow_status", background=True)
 
         exec_col = db[Config.MONGODB_COLLECTION_EXECUTIONS]
-        exec_col.create_index("execution_id", unique=True, background=True)
-        exec_col.create_index([("workflow_id", 1), ("started_at", -1)], background=True)
-        exec_col.create_index([("project_id", 1), ("agent_name", 1)], background=True)
+        _safe_create_index(exec_col, "execution_id", unique=True, background=True)
+        _safe_create_index(exec_col, [("workflow_id", 1), ("started_at", -1)], background=True)
+        _safe_create_index(exec_col, [("project_id", 1), ("agent_name", 1)], background=True)
 
         # 6. Teammate Scope Agent Collections (agent_scopes, audit_logs, chat_messages)
         scopes_col = db[Config.MONGODB_COLLECTION_AGENT_SCOPES]
-        scopes_col.create_index("id", unique=True, background=True)
-        scopes_col.create_index("project_id", background=True)
+        _safe_create_index(scopes_col, "id", unique=True, background=True)
+        _safe_create_index(scopes_col, "project_id", background=True)
 
         audit_col = db[Config.MONGODB_COLLECTION_AUDIT_LOGS]
-        audit_col.create_index([("project_id", 1), ("created_at", -1)], background=True)
-        audit_col.create_index([("student_id", 1), ("created_at", -1)], background=True)
-        audit_col.create_index("agent_id", background=True)
+        _safe_create_index(audit_col, [("project_id", 1), ("created_at", -1)], background=True)
+        _safe_create_index(audit_col, [("student_id", 1), ("created_at", -1)], background=True)
+        _safe_create_index(audit_col, "agent_id", background=True)
 
         chat_col = db[Config.MONGODB_COLLECTION_CHAT_MESSAGES]
-        chat_col.create_index([("project_id", 1), ("created_at", 1)], background=True)
-        chat_col.create_index([("student_id", 1), ("session_id", 1)], background=True)
+        _safe_create_index(chat_col, [("project_id", 1), ("created_at", 1)], background=True)
+        _safe_create_index(chat_col, [("student_id", 1), ("session_id", 1)], background=True)
 
         # 7. Documents & Generated Reports
         doc_col = db[Config.MONGODB_COLLECTION_DOCUMENTS]
-        doc_col.create_index("id", unique=True, background=True)
-        doc_col.create_index([("project_id", 1), ("student_id", 1), ("created_at", -1)], background=True)
+        _safe_create_index(doc_col, "id", unique=True, background=True)
+        _safe_create_index(doc_col, [("project_id", 1), ("student_id", 1), ("created_at", -1)], background=True)
 
         rep_col = db[Config.MONGODB_COLLECTION_GENERATED_REPORTS]
-        rep_col.create_index("report_id", unique=True, background=True)
-        rep_col.create_index([("project_id", 1), ("report_type", 1), ("created_at", -1)], background=True)
-        rep_col.create_index([("student_id", 1), ("created_at", -1)], background=True)
+        _safe_create_index(rep_col, "report_id", unique=True, background=True)
+        _safe_create_index(rep_col, [("project_id", 1), ("report_type", 1), ("created_at", -1)], background=True)
+        _safe_create_index(rep_col, [("student_id", 1), ("created_at", -1)], background=True)
 
         # 8. Milestones, Tasks & Task Activity Logs
         ms_col = db[Config.MONGODB_COLLECTION_MILESTONES]
-        ms_col.create_index("id", unique=True, background=True)
-        ms_col.create_index([("project_id", 1), ("student_id", 1)], background=True)
-        ms_col.create_index([("project_id", 1), ("start_date", 1), ("deadline", 1)], background=True)
+        _safe_create_index(ms_col, "id", unique=True, background=True)
+        _safe_create_index(ms_col, [("project_id", 1), ("student_id", 1)], background=True)
+        _safe_create_index(
+            ms_col,
+            [("project_id", 1), ("start_date", 1), ("deadline", 1)],
+            name="idx_milestones_project_chronology",
+            background=True,
+        )
 
         task_col = db[Config.MONGODB_COLLECTION_TASKS]
-        task_col.create_index("id", unique=True, background=True)
-        task_col.create_index([("project_id", 1), ("status", 1)], background=True)
-        task_col.create_index([("student_id", 1), ("updated_at", -1)], background=True)
-        task_col.create_index([("project_id", 1), ("week_number", 1)], background=True)
-        task_col.create_index([("project_id", 1), ("due_date", 1)], background=True)
-        task_col.create_index([("project_id", 1), ("milestone_id", 1)], background=True)
+        _safe_create_index(task_col, "id", unique=True, background=True)
+        _safe_create_index(task_col, [("project_id", 1), ("status", 1)], background=True)
+        _safe_create_index(task_col, [("student_id", 1), ("updated_at", -1)], background=True)
+        _safe_create_index(task_col, [("project_id", 1), ("week_number", 1)], background=True)
+        _safe_create_index(task_col, [("project_id", 1), ("due_date", 1)], background=True)
+        _safe_create_index(task_col, [("project_id", 1), ("milestone_id", 1)], background=True)
 
         tlog_col = db[Config.MONGODB_COLLECTION_TASK_ACTIVITY]
-        tlog_col.create_index("log_id", unique=True, background=True)
-        tlog_col.create_index([("project_id", 1), ("timestamp", -1)], background=True)
-        tlog_col.create_index([("task_id", 1), ("timestamp", -1)], background=True)
+        _safe_create_index(tlog_col, "log_id", unique=True, background=True)
+        _safe_create_index(tlog_col, [("project_id", 1), ("timestamp", -1)], background=True)
+        _safe_create_index(tlog_col, [("task_id", 1), ("timestamp", -1)], background=True)
 
         # 9. Skill Assessments
         skill_col = db[Config.MONGODB_COLLECTION_SKILL_ASSESSMENTS]
-        skill_col.create_index("assessment_id", unique=True, background=True)
-        skill_col.create_index([("student_id", 1), ("created_at", -1)], background=True)
+        _safe_create_index(skill_col, "assessment_id", unique=True, background=True)
+        _safe_create_index(skill_col, [("student_id", 1), ("created_at", -1)], background=True)
 
         # 10. Milestone & Timeline Agent Collections (weekly_plans, weekly_reports, deadline_alerts, ai_planning_proposals)
         wp_col = db[Config.MONGODB_COLLECTION_WEEKLY_PLANS]
-        wp_col.create_index([("project_id", 1), ("week_number", 1)], unique=True, background=True)
+        _safe_create_index(wp_col, [("project_id", 1), ("week_number", 1)], unique=True, background=True)
 
         wr_col = db[Config.MONGODB_COLLECTION_WEEKLY_REPORTS]
-        wr_col.create_index([("project_id", 1), ("week_number", 1), ("generated_at", -1)], background=True)
+        _safe_create_index(wr_col, [("project_id", 1), ("week_number", 1), ("generated_at", -1)], background=True)
 
         da_col = db[Config.MONGODB_COLLECTION_DEADLINE_ALERTS]
-        da_col.create_index([("project_id", 1), ("resolved", 1), ("due_date", 1)], background=True)
-        da_col.create_index(
+        _safe_create_index(da_col, [("project_id", 1), ("resolved", 1), ("due_date", 1)], background=True)
+        _safe_create_index(
+            da_col,
             [("project_id", 1), ("entity_type", 1), ("entity_id", 1), ("severity", 1)],
             unique=True,
             background=True,
         )
 
         ap_col = db[Config.MONGODB_COLLECTION_AI_PROPOSALS]
-        ap_col.create_index([("project_id", 1), ("created_at", -1)], background=True)
-        ap_col.create_index([("project_id", 1), ("status", 1)], background=True)
+        _safe_create_index(ap_col, [("project_id", 1), ("created_at", -1)], background=True)
+        _safe_create_index(ap_col, [("project_id", 1), ("status", 1)], background=True)
+
+        # 11. AI Token Usage Tracking (`ai_token_usage`)
+        tok_col = db[Config.MONGODB_COLLECTION_AI_TOKEN_USAGE]
+        _safe_create_index(tok_col, "usage_id", unique=True, background=True)
+        _safe_create_index(tok_col, [("user_id", 1), ("created_at", -1)], background=True)
+        _safe_create_index(tok_col, [("project_id", 1), ("created_at", -1)], background=True)
+        _safe_create_index(tok_col, [("agent", 1), ("created_at", -1)], background=True)
+        _safe_create_index(tok_col, [("created_at", -1)], background=True)
 
         logger.info(f"MongoDB Atlas indexes initialized successfully on '{db.name}'.")
         return True

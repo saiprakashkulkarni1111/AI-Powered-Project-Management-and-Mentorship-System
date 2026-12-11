@@ -1,3 +1,4 @@
+import os
 import re
 import json
 import logging
@@ -208,9 +209,9 @@ class ScopeClassificationEngine:
                 matched_restricted_topics=[]
             )
 
-        # Step 5: If uncertain and LLM API is available, query LLM
-        if settings.GEMINI_API_KEY:
-            llm_result = cls._classify_with_gemini(clean_q, scope)
+        # Step 5: If uncertain and Groq LLM API is available, query Groq
+        if settings.GROQ_API_KEY or os.getenv("GROQ_API_KEY"):
+            llm_result = cls._classify_with_groq(clean_q, scope)
             if llm_result:
                 return llm_result
 
@@ -226,11 +227,10 @@ class ScopeClassificationEngine:
         )
 
     @classmethod
-    def _classify_with_gemini(cls, question: str, scope: ScopeConfig) -> Optional[ScopeCheckResponse]:
-        """Consults configured Gemini model when deterministic rules require semantic evaluation."""
+    def _classify_with_groq(cls, question: str, scope: ScopeConfig) -> Optional[ScopeCheckResponse]:
+        """Consults configured Groq model when deterministic rules require semantic evaluation."""
         try:
-            target_model = settings.LLM_MODEL or "gemini-3.1-flash-lite"
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent?key={settings.GEMINI_API_KEY}"
+            target_model = os.getenv("GROQ_MODEL") or settings.LLM_MODEL or "openai/gpt-oss-120b"
             prompt = f"""
 You are a Scope Definition Classifier. Analyze the user question against this agent's scope configuration.
 Agent Name: {scope.agent_name}
@@ -256,23 +256,53 @@ Respond in strict JSON:
   "action": "ALLOW" | "REJECT" | "CLARIFY" | "SAFETY_RESPONSE"
 }}
 """
-            payload = {"contents": [{"parts": [{"text": prompt}]}]}
-            with httpx.Client(timeout=8.0) as client:
-                res = client.post(url, json=payload)
-                if res.status_code == 200:
-                    text = res.json()["candidates"][0]["content"]["parts"][0]["text"]
-                    json_match = re.search(r"\{.*\}", text, re.DOTALL)
-                    if json_match:
-                        parsed = json.loads(json_match.group(0))
-                        return ScopeCheckResponse(
-                            classification=parsed["classification"],
-                            reason=parsed["reason"],
-                            confidence=float(parsed.get("confidence", 0.9)),
-                            action=parsed.get("action", ActionType.REJECT),
-                            safety_violations=[],
-                            matched_allowed_topics=[],
-                            matched_restricted_topics=[]
+            parsed = None
+            try:
+                from services.groq_service import generate_structured_completion
+
+                raw_text = generate_structured_completion(
+                    system_instruction="You are a Scope Definition Classifier. Output strictly valid JSON.",
+                    user_content=prompt,
+                    model_name=target_model,
+                )
+                json_match = re.search(r"\{.*\}", raw_text, re.DOTALL)
+                if json_match:
+                    parsed = json.loads(json_match.group(0))
+            except ImportError:
+                api_key = settings.GROQ_API_KEY or os.getenv("GROQ_API_KEY", "")
+                if api_key:
+                    url = "https://api.groq.com/openai/v1/chat/completions"
+                    payload = {
+                        "model": target_model,
+                        "messages": [
+                            {"role": "system", "content": "Output strictly valid JSON."},
+                            {"role": "user", "content": prompt},
+                        ],
+                        "temperature": 0.1,
+                        "response_format": {"type": "json_object"},
+                    }
+                    with httpx.Client(timeout=8.0) as client:
+                        res = client.post(
+                            url,
+                            headers={"Authorization": f"Bearer {api_key}"},
+                            json=payload,
                         )
+                        if res.status_code == 200:
+                            text = res.json()["choices"][0]["message"]["content"]
+                            json_match = re.search(r"\{.*\}", text, re.DOTALL)
+                            if json_match:
+                                parsed = json.loads(json_match.group(0))
+
+            if isinstance(parsed, dict):
+                return ScopeCheckResponse(
+                    classification=parsed["classification"],
+                    reason=parsed["reason"],
+                    confidence=float(parsed.get("confidence", 0.9)),
+                    action=parsed.get("action", ActionType.REJECT),
+                    safety_violations=[],
+                    matched_allowed_topics=[],
+                    matched_restricted_topics=[]
+                )
         except Exception as e:
-            logger.warning(f"LLM classification request failed: {e}. Falling back to internal engine.")
+            logger.warning(f"Groq LLM classification request failed: {e}. Falling back to internal engine.")
         return None

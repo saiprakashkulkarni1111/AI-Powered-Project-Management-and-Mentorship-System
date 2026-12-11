@@ -9,6 +9,7 @@ import { ScopeAgentWorkspace } from './ScopeAgentWorkspace';
 import { TechStackWorkspace } from './TechStackWorkspace';
 import { MilestonePlannerWorkspace } from './milestoneAgent/MilestonePlannerWorkspace';
 import { ReportsWorkspace } from './ReportsWorkspace';
+import { AiTokenUsagePanel } from './AiTokenUsagePanel';
 import {
   LayoutDashboard,
   Award,
@@ -24,7 +25,8 @@ import {
   Plus,
   User,
   Activity,
-  ArrowRight
+  ArrowRight,
+  BarChart3
 } from 'lucide-react';
 import { Badge } from '../common/Badge';
 
@@ -39,6 +41,7 @@ const STUDENT_NAV_WORKSPACES = [
   { id: 'kanban', label: 'Kanban Task Board', icon: Layers },
   { id: 'documents', label: 'Document Library', icon: FolderOpen },
   { id: 'reports', label: 'Project Reports', icon: FileText },
+  { id: 'token_usage', label: 'AI Token Usage', icon: BarChart3 },
 ];
 
 export const StudentDashboard = () => {
@@ -408,6 +411,13 @@ export const StudentDashboard = () => {
               </div>
             </div>
           )}
+
+          {/* Live AI Token Usage Section */}
+          <AiTokenUsagePanel
+            compact
+            project={project}
+            onOpenFullView={() => setActiveStudentView('token_usage')}
+          />
         </div>
       )}
 
@@ -437,6 +447,9 @@ export const StudentDashboard = () => {
 
       {/* 10. Project Reports */}
       {resolvedView === 'reports' && <ReportsWorkspace />}
+
+      {/* 11. AI Token Usage Analytics */}
+      {resolvedView === 'token_usage' && <AiTokenUsagePanel project={project} />}
     </div>
   );
 };

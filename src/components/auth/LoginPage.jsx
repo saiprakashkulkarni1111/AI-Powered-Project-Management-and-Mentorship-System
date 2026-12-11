@@ -432,7 +432,7 @@ export const LoginPage = ({ onClose }) => {
                   </li>
                   <li className="flex items-start gap-2">
                     <span className="text-[#38BDF8] mt-0.5">›</span>
-                    <span>Gemini API executes real feasibility and scoring analysis</span>
+                    <span>Groq API executes real feasibility and scoring analysis</span>
                   </li>
                   <li className="flex items-start gap-2">
                     <span className="text-[#38BDF8] mt-0.5">›</span>

@@ -47,7 +47,7 @@ export const SystemAnalytics = () => {
           {
             title: "AI Token Allocation",
             value: "1.42M",
-            meta: "Gemini Pro / Claude 3.5 Sonnet",
+            meta: "Groq Llama 3.3 70B / 8B Instant",
             change: "68% of monthly pool",
             positive: false,
             icon: Sparkles,

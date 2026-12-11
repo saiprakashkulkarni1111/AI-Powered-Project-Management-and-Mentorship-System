@@ -21,8 +21,9 @@ from repositories.workflow_repository import WorkflowRepository
 from repositories.document_repository import DocumentRepository
 from repositories.report_repository import ReportRepository
 from repositories.user_repository import UserRepository
-from services.gemini_service import generate_structured_completion
+from services.groq_service import generate_structured_completion, get_groq_model_name
 from services.mongodb_service import get_mongo_db
+from services.token_usage_service import track_agent_tokens
 
 logger = logging.getLogger("Aetheris.ReportGenerator")
 
@@ -71,18 +72,26 @@ class ReportGeneratorService:
             raise ValueError("Unsupported report_type. Must be 'synopsis', 'methodology', or 'progress'.")
 
         ctx = self._gather_project_context(project_id, student_id)
-        if r_type == "synopsis":
-            sections, metrics = self._build_synopsis(ctx)
-            title = f"Project Synopsis: {ctx['project'].get('project_title', 'Capstone')}"
-            category = "Project Synopsis"
-        elif r_type == "methodology":
-            sections, metrics = self._build_methodology(ctx)
-            title = f"Project Methodology: {ctx['project'].get('project_title', 'Capstone')}"
-            category = "Methodology Report"
-        else:
-            sections, metrics = self._build_progress_report(ctx)
-            title = f"Project Progress Report: {ctx['project'].get('project_title', 'Capstone')}"
-            category = "Progress Report"
+        with track_agent_tokens(
+            self.db,
+            agent="report_generator",
+            operation=f"generate_{r_type}",
+            user_id=student_id,
+            project_id=project_id,
+            metadata={"report_type": r_type},
+        ) as token_tracker:
+            if r_type == "synopsis":
+                sections, metrics = self._build_synopsis(ctx)
+                title = f"Project Synopsis: {ctx['project'].get('project_title', 'Capstone')}"
+                category = "Project Synopsis"
+            elif r_type == "methodology":
+                sections, metrics = self._build_methodology(ctx)
+                title = f"Project Methodology: {ctx['project'].get('project_title', 'Capstone')}"
+                category = "Methodology Report"
+            else:
+                sections, metrics = self._build_progress_report(ctx)
+                title = f"Project Progress Report: {ctx['project'].get('project_title', 'Capstone')}"
+                category = "Progress Report"
 
         rep_repo = ReportRepository(db=self.db)
         version = rep_repo.get_next_version(project_id, r_type)
@@ -108,7 +117,9 @@ class ReportGeneratorService:
                 "scope_report_id": scope.get("scope_report_id"),
                 "workflow_id": (ctx.get("workflow") or {}).get("workflow_id"),
             },
-            "gemini_model": Config.GEMINI_MODEL,
+            "ai_model": get_groq_model_name(),
+            "gemini_model": get_groq_model_name(),
+            "token_usage": token_tracker.usage if token_tracker.usage.get("calls") else None,
             "created_at": now_iso,
         })
 
@@ -207,7 +218,7 @@ class ReportGeneratorService:
         raw = generate_structured_completion(
             system_instruction=sys_inst,
             user_content=user_prompt,
-            model_name=Config.GEMINI_MODEL,
+            model_name=get_groq_model_name(),
         )
         parsed = json.loads(raw)
         return parsed, {"feasibility_score": feas.get("feasibility_score"), "scope_version": scope.get("scope_version")}
@@ -266,7 +277,7 @@ class ReportGeneratorService:
         raw = generate_structured_completion(
             system_instruction=sys_inst,
             user_content=user_prompt,
-            model_name=Config.GEMINI_MODEL,
+            model_name=get_groq_model_name(),
         )
         parsed = json.loads(raw)
         return parsed, {"modules_count": len(scope_gen.get("core_modules") or [])}
@@ -329,7 +340,7 @@ class ReportGeneratorService:
         raw = generate_structured_completion(
             system_instruction=sys_inst,
             user_content=f"<VERIFIED_MONGODB_RECORDS>\n{json.dumps(verified_facts, indent=2)}\n</VERIFIED_MONGODB_RECORDS>",
-            model_name=Config.GEMINI_MODEL,
+            model_name=get_groq_model_name(),
         )
         narrative = json.loads(raw)
 

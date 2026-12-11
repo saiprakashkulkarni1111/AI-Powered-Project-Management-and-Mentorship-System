@@ -9,10 +9,18 @@ import secrets
 import logging
 from datetime import datetime, timezone
 from flask import Blueprint, request, jsonify, session
-from services.gemini_service import generate_skill_questions
+from services.groq_service import (
+    GroqServiceError,
+    generate_skill_questions as _default_generate_skill_questions,
+    generate_skill_questions_with_usage,
+    get_groq_model_name,
+)
 from services.mongodb_service import get_mongo_db, serialize_mongo_doc
+from services.token_usage_service import empty_usage, merge_usage, record_token_usage
 from repositories.user_repository import UserRepository
 from config import Config
+
+generate_skill_questions = _default_generate_skill_questions
 
 logger = logging.getLogger(__name__)
 
@@ -56,10 +64,18 @@ def generate_questions():
             return jsonify({"error": "Invalid skill selection."}), 400
 
         skills = list(dict.fromkeys(skill.strip() for skill in skills))
+        project_id = data.get("project_id")
         all_questions = []
+        accumulated_usage = empty_usage()
+        last_model = get_groq_model_name()
 
         for skill in skills:
-            questions = generate_skill_questions(skill, count=10)
+            if generate_skill_questions is not _default_generate_skill_questions:
+                questions = generate_skill_questions(skill, count=10)
+                skill_usage = empty_usage()
+            else:
+                questions, skill_usage, last_model = generate_skill_questions_with_usage(skill, count=10)
+            accumulated_usage = merge_usage(accumulated_usage, skill_usage)
             for question in questions:
                 all_questions.append({
                     "id": len(all_questions) + 1,
@@ -71,12 +87,28 @@ def generate_questions():
                     "explanation": question["explanation"]
                 })
 
+        db = get_mongo_db()
+        if db is not None and accumulated_usage["calls"] > 0:
+            record_token_usage(
+                db,
+                agent="skill_assessment",
+                operation="generate_questions",
+                model_used=last_model,
+                usage=accumulated_usage,
+                user_id=str(user_id),
+                project_id=str(project_id) if project_id else None,
+                metadata={"skills": skills, "question_count": len(all_questions)},
+            )
+
         clean_expired_assessments()
         assessment_id = secrets.token_urlsafe(32)
 
         TEMP_ASSESSMENTS[assessment_id] = {
             "user_id": str(user_id),
+            "project_id": str(project_id) if project_id else None,
             "questions": all_questions,
+            "model_used": last_model,
+            "token_usage": accumulated_usage,
             "created_at": time.time()
         }
 
@@ -95,8 +127,16 @@ def generate_questions():
             "message": "Questions generated successfully.",
             "assessment_id": assessment_id,
             "total_questions": len(public_questions),
-            "questions": public_questions
+            "questions": public_questions,
+            "model_used": last_model,
+            "token_usage": accumulated_usage,
         }), 200
+
+    except GroqServiceError as groq_err:
+        logger.error(f"Groq skill assessment error ({groq_err.status_code}): {groq_err.message}")
+        return jsonify({
+            "error": groq_err.message
+        }), groq_err.status_code
 
     except Exception as error:
         logger.error(f"Skill assessment error: {error}")
@@ -160,14 +200,18 @@ def submit_assessment():
             return jsonify({"error": "Database unavailable: MongoDB Atlas connection failed."}), 503
 
         now_iso = datetime.now(timezone.utc).isoformat()
+        token_usage = assessment.get("token_usage") or empty_usage()
         doc = {
             "assessment_id": assessment_id,
             "student_id": user_id,
+            "project_id": assessment.get("project_id"),
             "skills": selected_skills,
             "total_questions": total,
             "score": score,
             "percentage": percentage,
             "skill_results": skill_results,
+            "model_used": assessment.get("model_used"),
+            "token_usage": token_usage,
             "created_at": now_iso,
         }
         db[Config.MONGODB_COLLECTION_SKILL_ASSESSMENTS].insert_one(doc)
@@ -189,7 +233,8 @@ def submit_assessment():
             "score": score,
             "total_questions": total,
             "percentage": percentage,
-            "skill_results": skill_results
+            "skill_results": skill_results,
+            "token_usage": token_usage,
         }), 200
 
     except Exception as error:

@@ -46,8 +46,9 @@ def _get_reusable_scope_root() -> Path:
 
 def _sync_teammate_settings(settings_obj: Any, repo_root: Path) -> None:
     """Synchronizes vendored settings with active AETHERIS Config."""
-    settings_obj.GEMINI_API_KEY = Config.GEMINI_API_KEY or settings_obj.GEMINI_API_KEY
-    settings_obj.LLM_MODEL = Config.GEMINI_MODEL or settings_obj.LLM_MODEL
+    settings_obj.GROQ_API_KEY = Config.GROQ_API_KEY or settings_obj.GROQ_API_KEY
+    settings_obj.LLM_PROVIDER = "groq"
+    settings_obj.LLM_MODEL = Config.GROQ_MODEL or settings_obj.LLM_MODEL
     settings_obj.MONGODB_DATABASE = Config.MONGODB_DATABASE
     settings_obj.MONGODB_COLLECTION_SCOPES = Config.MONGODB_COLLECTION_AGENT_SCOPES
     settings_obj.MONGODB_COLLECTION_AUDIT = Config.MONGODB_COLLECTION_AUDIT_LOGS

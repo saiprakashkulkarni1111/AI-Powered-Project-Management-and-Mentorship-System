@@ -180,7 +180,7 @@ class TestAgentExecutionAndRetry(unittest.TestCase):
         self.assertIn("</STUDENT_SUBMISSION>", formatted)
         self.assertIn("AI-Based Phishing Website Detection", formatted)
 
-    @patch.object(Config, "GEMINI_API_KEY", "test_key_12345")
+    @patch.object(Config, "GROQ_API_KEY", "test_key_12345")
     @patch("agents.feasibility_agent.generate_structured_completion")
     def test_successful_analysis_with_markdown_strip(self, mock_gemini):
         # Gemini returns markdown json code fences
@@ -220,7 +220,7 @@ class TestAgentExecutionAndRetry(unittest.TestCase):
         self.assertGreaterEqual(report.feasibility_score, 8.0)
         self.assertEqual(len(report.strengths), 2)
 
-    @patch.object(Config, "GEMINI_API_KEY", "test_key_12345")
+    @patch.object(Config, "GROQ_API_KEY", "test_key_12345")
     @patch("agents.feasibility_agent.generate_structured_completion")
     def test_corrective_retry_on_invalid_json(self, mock_gemini):
         # Attempt 1: Invalid broken JSON
