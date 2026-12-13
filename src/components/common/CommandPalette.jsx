@@ -93,6 +93,17 @@ export const CommandPalette = () => {
         }
       },
       {
+        id: 'cmd-ai-documentation',
+        title: 'Documentation Generation Agent: Synopsis, Methodology & Progress',
+        category: 'AI Agents',
+        icon: FileText,
+        accent: 'glacier',
+        action: () => {
+          setRole('student');
+          setActiveStudentView('documentation');
+        }
+      },
+      {
         id: 'cmd-skills',
         title: 'Skill Assessment: Evaluate Verified Student Skills',
         category: 'Workspaces',

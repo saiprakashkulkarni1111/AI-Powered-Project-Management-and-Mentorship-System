@@ -54,9 +54,10 @@ class DocumentRepository:
 
     @classmethod
     def get_document_by_id(cls, doc_id: str, db=None) -> Optional[Dict[str, Any]]:
-        """Retrieve a single document metadata record by unique ID."""
+        """Retrieve a single document metadata record by unique ID or document_id."""
         col = cls._collection(db)
-        doc = col.find_one({"id": str(doc_id)})
+        clean_id = str(doc_id)
+        doc = col.find_one({"$or": [{"id": clean_id}, {"document_id": clean_id}]})
         return serialize_mongo_doc(doc)
 
     @classmethod
@@ -64,16 +65,29 @@ class DocumentRepository:
         """Insert or update metadata for a document record in MongoDB Atlas."""
         col = cls._collection(db)
         now = datetime.now(timezone.utc).isoformat()
-        doc_id = str(doc_data.get("id") or f"doc_{uuid.uuid4().hex[:10]}")
+
+        raw_id = doc_data.get("id") or doc_data.get("document_id")
+        doc_id = str(raw_id).strip() if raw_id is not None else ""
+        if not doc_id or doc_id.lower() == "none":
+            doc_id = f"doc_{uuid.uuid4().hex[:10]}"
+
+        raw_document_id = doc_data.get("document_id")
+        document_id = str(raw_document_id).strip() if raw_document_id is not None else ""
+        if not document_id or document_id.lower() == "none":
+            document_id = doc_id
 
         payload = {
             "id": doc_id,
+            "document_id": document_id,
             "project_id": str(doc_data.get("project_id") or ""),
             "student_id": str(doc_data.get("student_id") or ""),
             "name": str(doc_data.get("name") or doc_data.get("title") or "Untitled Deliverable"),
             "title": str(doc_data.get("title") or doc_data.get("name") or "Untitled Deliverable"),
             "category": str(doc_data.get("category") or "Reference Document"),
             "document_source": str(doc_data.get("document_source") or "uploaded"),  # uploaded | generated
+            "document_type": doc_data.get("document_type"),
+            "capability": doc_data.get("capability"),
+            "documentation_doc_id": doc_data.get("documentation_doc_id"),
             "report_type": doc_data.get("report_type"),
             "source_report_id": doc_data.get("source_report_id"),
             "size": str(doc_data.get("size") or "1 KB"),
@@ -91,8 +105,19 @@ class DocumentRepository:
             "updated_at": now,
         }
 
-        col.update_one({"id": doc_id}, {"$set": payload}, upsert=True)
-        logger.info(f"Document '{doc_id}' ('{payload['name']}') saved to Atlas.")
+        existing = col.find_one({"$or": [{"id": doc_id}, {"document_id": document_id}]})
+        if existing:
+            payload["id"] = str(existing.get("id") or doc_id)
+            existing_doc_id = existing.get("document_id")
+            payload["document_id"] = (
+                str(existing_doc_id).strip()
+                if existing_doc_id is not None and str(existing_doc_id).strip()
+                else document_id
+            )
+            col.update_one({"_id": existing["_id"]}, {"$set": payload})
+        else:
+            col.update_one({"id": doc_id}, {"$set": payload}, upsert=True)
+        logger.info(f"Document '{payload['id']}' ('{payload['name']}') saved to Atlas.")
         return serialize_mongo_doc(payload)
 
     @classmethod
@@ -202,7 +227,8 @@ class DocumentRepository:
             raise ConnectionError("MongoDB Atlas unavailable.")
         col = cls._collection(database)
 
-        query: Dict[str, Any] = {"id": str(doc_id)}
+        clean_id = str(doc_id)
+        query: Dict[str, Any] = {"$or": [{"id": clean_id}, {"document_id": clean_id}]}
         if student_id:
             query["student_id"] = str(student_id)
 

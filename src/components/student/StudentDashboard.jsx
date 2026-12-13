@@ -1,13 +1,13 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { KanbanBoard } from './KanbanBoard';
-import { DocumentManager } from './DocumentManager';
 import { ProjectBlueprint } from './ProjectBlueprint';
 import { SkillAssessment } from './SkillAssessment';
 import { ProjectDiscoveryWorkspace } from './ProjectDiscoveryWorkspace';
 import { ScopeAgentWorkspace } from './ScopeAgentWorkspace';
 import { TechStackWorkspace } from './TechStackWorkspace';
 import { MilestonePlannerWorkspace } from './milestoneAgent/MilestonePlannerWorkspace';
+import { DocumentationAgentWorkspace } from './documentationAgent/DocumentationAgentWorkspace';
 import { ReportsWorkspace } from './ReportsWorkspace';
 import {
   LayoutDashboard,
@@ -17,14 +17,13 @@ import {
   Compass,
   Cpu,
   CalendarDays,
+  FileCheck2,
   Layers,
-  FolderOpen,
   FileText,
   Sparkles,
   Plus,
   User,
-  Activity,
-  ArrowRight
+  Activity
 } from 'lucide-react';
 import { Badge } from '../common/Badge';
 
@@ -36,8 +35,8 @@ const STUDENT_NAV_WORKSPACES = [
   { id: 'scope', label: 'Scope Definition Agent', icon: Compass },
   { id: 'tech_stack', label: 'Technology Stack Agent', icon: Cpu },
   { id: 'milestones', label: 'Milestone & Timeline Agent', icon: CalendarDays },
+  { id: 'documentation', label: 'Documentation Generation Agent', icon: FileCheck2 },
   { id: 'kanban', label: 'Kanban Task Board', icon: Layers },
-  { id: 'documents', label: 'Document Library', icon: FolderOpen },
   { id: 'reports', label: 'Project Reports', icon: FileText },
 ];
 
@@ -54,6 +53,7 @@ export const StudentDashboard = () => {
     milestones = [],
     documents = [],
     generatedReports = [],
+    documentationDocs = [],
     dashboardSummary,
     taskActivityLogs = [],
     activeStudentView,
@@ -68,6 +68,8 @@ export const StudentDashboard = () => {
       ? 'feasibility'
       : activeStudentView === 'timeline'
       ? 'milestones'
+      : activeStudentView === 'documents'
+      ? 'documentation'
       : activeStudentView || 'dashboard';
 
   const hasProject = Boolean(project?.id);
@@ -185,7 +187,7 @@ export const StudentDashboard = () => {
           let countBadge = null;
           if (item.id === 'kanban' && totalTasks > 0) countBadge = totalTasks;
           if (item.id === 'milestones' && totalMilestones > 0) countBadge = totalMilestones;
-          if (item.id === 'documents' && documents.length > 0) countBadge = documents.length;
+          if (item.id === 'documentation' && documentationDocs.length > 0) countBadge = documentationDocs.length;
           if (item.id === 'reports' && generatedReports.length > 0) countBadge = generatedReports.length;
 
           return (
@@ -360,9 +362,6 @@ export const StudentDashboard = () => {
                   <span className="text-xs font-semibold text-white flex items-center gap-1.5">
                     <FileText className="w-3.5 h-3.5 text-[#38BDF8]" /> Recent Project Documents ({documents.length})
                   </span>
-                  <button onClick={() => setActiveStudentView('documents')} className="text-[11px] text-[#38BDF8] hover:underline flex items-center gap-1">
-                    Open Library <ArrowRight className="w-3 h-3" />
-                  </button>
                 </div>
                 {documents.length === 0 ? (
                   <p className="text-xs text-[#64748B]">No documents uploaded or generated for this project yet.</p>
@@ -373,7 +372,6 @@ export const StudentDashboard = () => {
                         key={d.id}
                         onClick={() => {
                           setSelectedDocument(d);
-                          setActiveStudentView('documents');
                         }}
                         className="flex items-center justify-between p-2 rounded-lg bg-white/[0.02] hover:bg-white/[0.05] border border-white/[0.05] text-xs cursor-pointer"
                       >
@@ -429,11 +427,11 @@ export const StudentDashboard = () => {
       {/* 7. Milestone & Timeline Planning Agent */}
       {resolvedView === 'milestones' && <MilestonePlannerWorkspace />}
 
-      {/* 8. Kanban Task Board */}
-      {resolvedView === 'kanban' && <KanbanBoard />}
+      {/* 8. Documentation Generation Agent (Synopsis, Methodology & Progress) */}
+      {resolvedView === 'documentation' && <DocumentationAgentWorkspace />}
 
-      {/* 9. Document Library */}
-      {resolvedView === 'documents' && <DocumentManager />}
+      {/* 9. Kanban Task Board */}
+      {resolvedView === 'kanban' && <KanbanBoard />}
 
       {/* 10. Project Reports */}
       {resolvedView === 'reports' && <ReportsWorkspace />}

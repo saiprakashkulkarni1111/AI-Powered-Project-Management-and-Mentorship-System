@@ -25,6 +25,14 @@ class Config:
     GEMINI_BACKOFF_BASE_SECONDS = float(os.getenv("GEMINI_BACKOFF_BASE_SECONDS", "1.0"))
     GEMINI_TIMEOUT_SECONDS = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "90"))
 
+    # Dedicated Documentation Generation Agent Gemini Configuration
+    # Isolated from shared GEMINI_API_KEY (never falls back to GEMINI_API_KEY)
+    DOCUMENTATION_GEMINI_API_KEY = os.getenv("DOCUMENTATION_GEMINI_API_KEY")
+    DOCUMENTATION_GEMINI_MODEL = os.getenv("DOCUMENTATION_GEMINI_MODEL", "gemini-3.1-flash-lite")
+    DOCUMENTATION_GEMINI_TIMEOUT_SECONDS = int(os.getenv("DOCUMENTATION_GEMINI_TIMEOUT_SECONDS", "180"))
+    DOCUMENTATION_GEMINI_RETRY_ATTEMPTS = int(os.getenv("DOCUMENTATION_GEMINI_RETRY_ATTEMPTS", "2"))
+    DOCUMENTATION_GEMINI_BACKOFF_BASE_SECONDS = float(os.getenv("DOCUMENTATION_GEMINI_BACKOFF_BASE_SECONDS", "1.0"))
+
     # MongoDB Atlas Configuration (Exclusively used database)
     MONGODB_URI = os.getenv("MONGODB_URI", "mongodb://localhost:27017")
     MONGODB_DATABASE = os.getenv("MONGODB_DATABASE", "academic_mentor_integration")
@@ -50,6 +58,12 @@ class Config:
     MONGODB_COLLECTION_DEADLINE_ALERTS = os.getenv("MONGODB_COLLECTION_DEADLINE_ALERTS", "deadline_alerts")
     MONGODB_COLLECTION_AI_PROPOSALS = os.getenv("MONGODB_COLLECTION_AI_PROPOSALS", "ai_planning_proposals")
     MONGODB_COLLECTION_TEAMS = os.getenv("MONGODB_COLLECTION_TEAMS", "teams")
+    MONGODB_COLLECTION_DOCUMENTATION_REPORTS = os.getenv(
+        "MONGODB_COLLECTION_DOCUMENTATION_REPORTS", "documentation_reports"
+    )
+    MONGODB_COLLECTION_DOCUMENTATION_TOKEN_USAGE = os.getenv(
+        "MONGODB_COLLECTION_DOCUMENTATION_TOKEN_USAGE", "documentation_token_usage"
+    )
 
     # Upload limits (16 MB max per file)
     MAX_UPLOAD_SIZE_BYTES = int(os.getenv("MAX_UPLOAD_SIZE_BYTES", str(16 * 1024 * 1024)))

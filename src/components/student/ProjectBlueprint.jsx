@@ -84,8 +84,6 @@ export const ProjectBlueprint = () => {
     resumeWorkflow,
     mentorMessages,
     sendMentorMessage,
-    generatedReports,
-    generateProjectReport,
     setActiveStudentView
   } = useApp();
 
@@ -106,8 +104,7 @@ export const ProjectBlueprint = () => {
   const [scopeChecking, setScopeChecking] = useState(false);
   const [scopeCheckError, setScopeCheckError] = useState('');
 
-  // Report Generation & Full Report Viewer Modal
-  const [reportGeneratingType, setReportGeneratingType] = useState(null);
+  // Full Report Viewer Modal
   const [pdfDownloadingKey, setPdfDownloadingKey] = useState(null);
   const [viewingReportModal, setViewingReportModal] = useState(null);
 
@@ -279,29 +276,6 @@ export const ProjectBlueprint = () => {
       inputEl.value = '';
     } catch (messageError) {
       setError(messageError.message);
-    }
-  };
-
-  const handleGenerateDocReport = async (type) => {
-    setError('');
-    setReportGeneratingType(type);
-    try {
-      const doc = await generateProjectReport(type);
-      if (doc) {
-        setViewingReportModal({
-          kind: type,
-          title: doc.title,
-          version: doc.version,
-          createdAt: doc.created_at,
-          reportId: doc.report_id,
-          sections: doc.sections,
-          metrics: doc.metrics
-        });
-      }
-    } catch (reportError) {
-      setError(reportError.message || `Failed to generate ${type} report.`);
-    } finally {
-      setReportGeneratingType(null);
     }
   };
 
@@ -1816,66 +1790,6 @@ export const ProjectBlueprint = () => {
                   );
                 })()}
 
-                {/* 3, 4, 5: Synopsis, Methodology, Progress Reports */}
-                {[
-                  { type: 'synopsis', label: 'Project Synopsis' },
-                  { type: 'methodology', label: 'Project Methodology' },
-                  { type: 'progress', label: 'Project Progress Report' }
-                ].map(({ type, label }) => {
-                  const latestGen = generatedReports.find((r) => r.report_type === type);
-                  const isGenRunning = reportGeneratingType === type;
-                  return (
-                    <div key={type} className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div>
-                        <span className="font-semibold text-white block">{label}</span>
-                        <span className="text-[10px] text-[#94A3B8] font-mono-tabular">
-                          {latestGen
-                            ? `v${latestGen.version} • Saved ${new Date(latestGen.created_at).toLocaleString()}`
-                            : 'Not generated yet'}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={isGenRunning}
-                          onClick={() => handleGenerateDocReport(type)}
-                          className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 font-semibold disabled:opacity-50"
-                        >
-                          {isGenRunning ? 'Generating...' : latestGen ? `Regenerate` : `Generate ${type.charAt(0).toUpperCase() + type.slice(1)}`}
-                        </button>
-                        {latestGen && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setViewingReportModal({
-                                  kind: type,
-                                  title: latestGen.title,
-                                  version: latestGen.version,
-                                  createdAt: latestGen.created_at,
-                                  reportId: latestGen.report_id,
-                                  sections: latestGen.sections,
-                                  metrics: latestGen.metrics
-                                })
-                              }
-                              className="px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-white border border-white/[0.1] flex items-center gap-1"
-                            >
-                              <Eye className="w-3.5 h-3.5" /> View
-                            </button>
-                            <button
-                              type="button"
-                              disabled={pdfDownloadingKey === `${type}_${latestGen.report_id}`}
-                              onClick={() => handleDownloadPdf(type, latestGen.report_id, `${projectTitle}_${type}_v${latestGen.version}.pdf`)}
-                              className="px-2.5 py-1.5 rounded-lg bg-[#00F2FE]/15 hover:bg-[#00F2FE]/25 text-[#00F2FE] border border-[#00F2FE]/30 font-semibold flex items-center gap-1"
-                            >
-                              <Download className="w-3.5 h-3.5" /> PDF
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
               </div>
             </section>
           </div>

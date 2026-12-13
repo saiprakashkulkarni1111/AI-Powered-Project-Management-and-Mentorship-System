@@ -5,7 +5,6 @@ import { Badge } from '../common/Badge';
 import {
   FileText,
   Download,
-  Sparkles,
   CheckCircle2,
   ShieldCheck,
   Compass,
@@ -23,7 +22,6 @@ export const ReportsWorkspace = () => {
     scopeHistory = [],
     loadScopeHistory,
     generatedReports = [],
-    generateProjectReport,
     setActiveStudentView
   } = useApp();
 
@@ -131,20 +129,6 @@ export const ReportsWorkspace = () => {
     return combinedReports.filter((r) => r.category === selectedTab);
   }, [combinedReports, selectedTab]);
 
-  const handleGenerateAcademic = async (type) => {
-    setGeneratingType(type);
-    setStatusMsg('');
-    setErrorMsg('');
-    try {
-      await generateProjectReport(type);
-      setStatusMsg(`Generated ${type} report and added to Project Reports & Document Library.`);
-    } catch (err) {
-      setErrorMsg(err.message || `Failed to generate ${type} report.`);
-    } finally {
-      setGeneratingType('');
-    }
-  };
-
   const handleGenerateWeekly = async () => {
     if (!project?.id) return;
     setGeneratingType('weekly');
@@ -203,23 +187,11 @@ export const ReportsWorkspace = () => {
             <FileText className="w-5 h-5 text-[#10B981]" /> Unified Project Reports &amp; PDF Archive
           </h2>
           <p className="text-xs text-[#94A3B8] mt-0.5">
-            Project: <span className="text-white font-semibold">{project.title}</span> — View and download Feasibility, Scope, Milestone Weekly, and Academic Synopsis/Methodology/Progress PDFs.
+            Project: <span className="text-white font-semibold">{project.title}</span> — View and download Feasibility, Scope, and Weekly Milestone PDF reports.
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
-          {['synopsis', 'methodology', 'progress'].map((type) => (
-            <button
-              key={type}
-              type="button"
-              onClick={() => handleGenerateAcademic(type)}
-              disabled={Boolean(generatingType)}
-              className="px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.1] text-xs text-white capitalize flex items-center gap-1.5 disabled:opacity-50"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-[#38BDF8]" />
-              {generatingType === type ? `Generating ${type}...` : `Generate ${type}`}
-            </button>
-          ))}
           <button
             type="button"
             onClick={handleGenerateWeekly}
@@ -250,7 +222,6 @@ export const ReportsWorkspace = () => {
           { id: 'feasibility', label: 'Feasibility', icon: ShieldCheck },
           { id: 'scope', label: 'Scope Definition', icon: Compass },
           { id: 'weekly', label: 'Weekly Milestone', icon: CalendarDays },
-          { id: 'academic', label: 'Synopsis / Methodology / Progress', icon: FileText },
         ].map((tab) => (
           <button
             key={tab.id}

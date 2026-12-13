@@ -861,3 +861,68 @@ export const milestoneAgentApi = {
       }
     ),
 };
+
+// ============================================================
+// Unified Documentation Generation Agent API (Gemini-Backed)
+// ============================================================
+
+export const documentationApi = {
+  getHealth: () => request('/api/v1/documentation/health'),
+
+  getContext: (projectId) =>
+    request(`/api/v1/documentation/projects/${encodeURIComponent(projectId)}/context`),
+
+  generate: ({ projectId, capability, inputs = {} }) =>
+    request('/api/v1/documentation/generate', {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        capability,
+        inputs,
+      }),
+      timeout: 180000,
+    }),
+
+  listByProject: (projectId, capability = '') => {
+    const qs = capability ? `?capability=${encodeURIComponent(capability)}` : '';
+    return request(`/api/v1/documentation/projects/${encodeURIComponent(projectId)}${qs}`);
+  },
+
+  getLatest: (projectId, capability = '') => {
+    const qs = capability ? `?capability=${encodeURIComponent(capability)}` : '';
+    return request(`/api/v1/documentation/projects/${encodeURIComponent(projectId)}/latest${qs}`);
+  },
+
+  getById: (docId) =>
+    request(`/api/v1/documentation/${encodeURIComponent(docId)}`),
+
+  updateDocument: (docId, { title, sections, status }) =>
+    request(`/api/v1/documentation/${encodeURIComponent(docId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title, sections, status }),
+    }),
+
+  regenerateSection: (docId, { sectionKey, instruction = '' }) =>
+    request(`/api/v1/documentation/${encodeURIComponent(docId)}/regenerate-section`, {
+      method: 'POST',
+      body: JSON.stringify({
+        section_key: sectionKey,
+        instruction,
+      }),
+      timeout: 180000,
+    }),
+
+  downloadPdf: (docId, fallbackFilename = 'AETHERIS_Documentation.pdf') =>
+    downloadBinaryEndpoint(
+      `/api/v1/documentation/${encodeURIComponent(docId)}/pdf`,
+      fallbackFilename
+    ),
+
+  getTokenUsage: (projectId = '', capability = '') => {
+    const params = new URLSearchParams();
+    if (projectId) params.append('project_id', projectId);
+    if (capability) params.append('capability', capability);
+    const qs = params.toString();
+    return request(`/api/v1/documentation/token-usage${qs ? `?${qs}` : ''}`);
+  },
+};

@@ -3,7 +3,7 @@ import {
   facultyTeams,
   rbacMatrixData
 } from '../data/mockData';
-import { api, mapScopeDocument } from '../services/api';
+import { api, documentationApi, mapScopeDocument } from '../services/api';
 
 const AppContext = createContext();
 
@@ -151,6 +151,8 @@ export const AppProvider = ({ children }) => {
   const [scopeInteractions, setScopeInteractions] = useState({ chat_messages: [], audit_logs: [], agent_scope: null });
   const [mentorMessages, setMentorMessages] = useState([]);
   const [generatedReports, setGeneratedReports] = useState([]);
+  const [documentationDocs, setDocumentationDocs] = useState([]);
+  const [documentationTokenUsage, setDocumentationTokenUsage] = useState(null);
 
   // UI States
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -178,6 +180,8 @@ export const AppProvider = ({ children }) => {
     setMilestones([]);
     setDocuments([]);
     setGeneratedReports([]);
+    setDocumentationDocs([]);
+    setDocumentationTokenUsage(null);
     setMentorMessages([]);
     setDashboardSummary(null);
     setSelectedDocument(null);
@@ -200,6 +204,8 @@ export const AppProvider = ({ children }) => {
       setMilestones([]);
       setDocuments([]);
       setGeneratedReports([]);
+      setDocumentationDocs([]);
+      setDocumentationTokenUsage(null);
       setMentorMessages([]);
       setDashboardSummary(null);
       return;
@@ -220,6 +226,8 @@ export const AppProvider = ({ children }) => {
       actRes,
       msRes,
       genRepsRes,
+      docAgentRes,
+      docTokRes,
       mentorRes,
       dashRes
     ] = await Promise.allSettled([
@@ -234,6 +242,8 @@ export const AppProvider = ({ children }) => {
       api.getProjectTaskActivity(targetProjectId),
       api.getProjectMilestones(targetProjectId),
       api.getProjectGeneratedReports(targetProjectId),
+      documentationApi.listByProject(targetProjectId),
+      documentationApi.getTokenUsage(targetProjectId),
       api.getMentorHistory(targetProjectId),
       api.getDashboardSummary(targetProjectId)
     ]);
@@ -255,6 +265,8 @@ export const AppProvider = ({ children }) => {
     setTaskActivityLogs(actRes.status === 'fulfilled' && actRes.value?.success ? (actRes.value.data || []) : []);
     setMilestones(msRes.status === 'fulfilled' && msRes.value?.success ? (msRes.value.data || []) : []);
     setGeneratedReports(genRepsRes.status === 'fulfilled' && genRepsRes.value?.success ? (genRepsRes.value.data || []) : []);
+    setDocumentationDocs(docAgentRes.status === 'fulfilled' && docAgentRes.value?.success ? (docAgentRes.value.data || []) : []);
+    setDocumentationTokenUsage(docTokRes.status === 'fulfilled' && docTokRes.value?.success ? docTokRes.value.data : null);
     setMentorMessages(
       mentorRes.status === 'fulfilled' && mentorRes.value?.success
         ? (mentorRes.value.data || []).map((m, idx) => ({
@@ -1017,6 +1029,25 @@ export const AppProvider = ({ children }) => {
     return mentorMessage;
   };
 
+  const refreshDocumentationData = useCallback(async (targetProjectId = null) => {
+    const pid = targetProjectId || project?.id;
+    if (!pid) return;
+    const [docsRes, tokRes, libRes] = await Promise.allSettled([
+      documentationApi.listByProject(pid),
+      documentationApi.getTokenUsage(pid),
+      api.getDocuments(pid)
+    ]);
+    if (docsRes.status === 'fulfilled' && docsRes.value?.success) {
+      setDocumentationDocs(docsRes.value.data || []);
+    }
+    if (tokRes.status === 'fulfilled' && tokRes.value?.success) {
+      setDocumentationTokenUsage(tokRes.value.data || null);
+    }
+    if (libRes.status === 'fulfilled' && libRes.value?.success) {
+      setDocuments(libRes.value.data || []);
+    }
+  }, [project?.id]);
+
   const generateProjectReport = async (reportType) => {
     if (!project?.id) throw new Error("Please select or create a project first.");
     const response = await api.generateProjectReport({
@@ -1123,6 +1154,11 @@ export const AppProvider = ({ children }) => {
         sendMentorMessage,
         generatedReports,
         generateProjectReport,
+        documentationDocs,
+        setDocumentationDocs,
+        documentationTokenUsage,
+        setDocumentationTokenUsage,
+        refreshDocumentationData,
         selectedDocument,
         setSelectedDocument,
         addDocumentAnnotation,

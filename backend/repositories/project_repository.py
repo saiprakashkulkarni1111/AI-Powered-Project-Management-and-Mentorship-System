@@ -19,7 +19,7 @@ class ProjectRepository:
 
     @property
     def collection(self):
-        db = self._db or get_mongo_db()
+        db = self._db if self._db is not None else get_mongo_db()
         if db is None:
             raise RuntimeError("MongoDB Atlas database unavailable for project repository.")
         return db[Config.MONGODB_COLLECTION_PROJECTS]

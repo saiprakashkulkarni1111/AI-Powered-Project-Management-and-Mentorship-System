@@ -217,6 +217,7 @@ def init_mongo_indexes(db_name: Optional[Any] = None):
         # 7. Documents & Generated Reports
         doc_col = db[Config.MONGODB_COLLECTION_DOCUMENTS]
         doc_col.create_index("id", unique=True, background=True)
+        doc_col.create_index("document_id", unique=True, background=True)
         doc_col.create_index([("project_id", 1), ("student_id", 1), ("created_at", -1)], background=True)
 
         rep_col = db[Config.MONGODB_COLLECTION_GENERATED_REPORTS]
@@ -228,15 +229,31 @@ def init_mongo_indexes(db_name: Optional[Any] = None):
         ms_col = db[Config.MONGODB_COLLECTION_MILESTONES]
         ms_col.create_index("id", unique=True, background=True)
         ms_col.create_index([("project_id", 1), ("student_id", 1)], background=True)
-        ms_col.create_index([("project_id", 1), ("start_date", 1), ("deadline", 1)], background=True)
+        ms_col.create_index(
+            [("project_id", 1), ("start_date", 1), ("deadline", 1)],
+            name="idx_milestones_project_chronology",
+            background=True,
+        )
 
         task_col = db[Config.MONGODB_COLLECTION_TASKS]
         task_col.create_index("id", unique=True, background=True)
         task_col.create_index([("project_id", 1), ("status", 1)], background=True)
         task_col.create_index([("student_id", 1), ("updated_at", -1)], background=True)
-        task_col.create_index([("project_id", 1), ("week_number", 1)], background=True)
-        task_col.create_index([("project_id", 1), ("due_date", 1)], background=True)
-        task_col.create_index([("project_id", 1), ("milestone_id", 1)], background=True)
+        task_col.create_index(
+            [("project_id", 1), ("week_number", 1)],
+            name="idx_tasks_project_week",
+            background=True,
+        )
+        task_col.create_index(
+            [("project_id", 1), ("due_date", 1)],
+            name="idx_tasks_project_due",
+            background=True,
+        )
+        task_col.create_index(
+            [("project_id", 1), ("milestone_id", 1)],
+            name="idx_tasks_project_milestone",
+            background=True,
+        )
 
         tlog_col = db[Config.MONGODB_COLLECTION_TASK_ACTIVITY]
         tlog_col.create_index("log_id", unique=True, background=True)
@@ -250,22 +267,62 @@ def init_mongo_indexes(db_name: Optional[Any] = None):
 
         # 10. Milestone & Timeline Agent Collections (weekly_plans, weekly_reports, deadline_alerts, ai_planning_proposals)
         wp_col = db[Config.MONGODB_COLLECTION_WEEKLY_PLANS]
-        wp_col.create_index([("project_id", 1), ("week_number", 1)], unique=True, background=True)
+        wp_col.create_index(
+            [("project_id", 1), ("week_number", 1)],
+            name="uniq_weekly_plans_project_week",
+            unique=True,
+            background=True,
+        )
 
         wr_col = db[Config.MONGODB_COLLECTION_WEEKLY_REPORTS]
-        wr_col.create_index([("project_id", 1), ("week_number", 1), ("generated_at", -1)], background=True)
+        wr_col.create_index(
+            [("project_id", 1), ("week_number", 1), ("generated_at", -1)],
+            name="idx_weekly_reports_project_week_date",
+            background=True,
+        )
 
         da_col = db[Config.MONGODB_COLLECTION_DEADLINE_ALERTS]
-        da_col.create_index([("project_id", 1), ("resolved", 1), ("due_date", 1)], background=True)
+        da_col.create_index(
+            [("project_id", 1), ("resolved", 1), ("due_date", 1)],
+            name="idx_deadline_alerts_project_active",
+            background=True,
+        )
         da_col.create_index(
             [("project_id", 1), ("entity_type", 1), ("entity_id", 1), ("severity", 1)],
+            name="uniq_deadline_alerts_entity_severity",
             unique=True,
             background=True,
         )
 
         ap_col = db[Config.MONGODB_COLLECTION_AI_PROPOSALS]
-        ap_col.create_index([("project_id", 1), ("created_at", -1)], background=True)
-        ap_col.create_index([("project_id", 1), ("status", 1)], background=True)
+        ap_col.create_index(
+            [("project_id", 1), ("created_at", -1)],
+            name="idx_ai_proposals_project_created",
+            background=True,
+        )
+        ap_col.create_index(
+            [("project_id", 1), ("status", 1)],
+            name="idx_ai_proposals_project_status",
+            background=True,
+        )
+
+        # 11. Documentation Generation Agent Collections (documentation_reports, documentation_token_usage)
+        docgen_col = db[Config.MONGODB_COLLECTION_DOCUMENTATION_REPORTS]
+        docgen_col.create_index("doc_id", unique=True, background=True)
+        docgen_col.create_index(
+            [("project_id", 1), ("capability", 1), ("version", -1)],
+            background=True,
+        )
+        docgen_col.create_index([("student_id", 1), ("created_at", -1)], background=True)
+
+        doctok_col = db[Config.MONGODB_COLLECTION_DOCUMENTATION_TOKEN_USAGE]
+        doctok_col.create_index("usage_id", unique=True, background=True)
+        doctok_col.create_index([("student_id", 1), ("created_at", -1)], background=True)
+        doctok_col.create_index(
+            [("project_id", 1), ("capability", 1), ("created_at", -1)],
+            background=True,
+        )
+        doctok_col.create_index([("doc_id", 1), ("created_at", -1)], background=True)
 
         logger.info(f"MongoDB Atlas indexes initialized successfully on '{db.name}'.")
         return True
