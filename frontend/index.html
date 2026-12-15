@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PulseGuard OS v2.4 — Risk &amp; Mentor Dual-Agent Platform</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="ambient-glow glow-top"></div>
+  <div class="ambient-glow glow-right"></div>
+
+  <!-- TOP NAVIGATION BAR (Matches Reference) -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="logo-mark">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
+          <path d="M2 17l10 5 10-5"></path>
+          <path d="M2 12l10 5 10-5"></path>
+        </svg>
+      </div>
+      <span class="brand-name">PulseGuard OS</span>
+      <span class="version-pill">v2.4</span>
+
+      <div class="workspace-pill">
+        <span class="dot-online"></span>
+        <span class="ws-label">Workspace:</span>
+        <span class="ws-title">Dual-Agent Risk &amp; Mentor</span>
+        <span class="ws-sep">•</span>
+        <span id="dbStatusBadge" class="ws-role">In-Memory</span>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <div class="search-box">
+        <span class="search-icon">🔍</span>
+        <input type="text" id="globalSearchInput" placeholder="Search risks or filter..." />
+        <span class="kbd-hint">⌘K</span>
+      </div>
+
+      <button id="topMentorBtn" class="btn-copilot">
+        <span>✨</span>
+        <span>Agent 2 Mentor</span>
+        <span class="dot-amber"></span>
+      </button>
+
+      <button id="topMonitorBellBtn" class="icon-btn" title="Run Agent 1 Unresolved Risk Monitor">
+        <span>🔔</span>
+        <span id="bellBadge" class="bell-badge hidden">0</span>
+      </button>
+
+      <div class="user-chip" id="aiEngineChip">
+        <div class="user-meta">
+          <strong id="aiEngineTitle">Local Engine</strong>
+          <span id="dbChipSub">Dual-Agent AI</span>
+        </div>
+        <div class="avatar-ring">AI</div>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN SHELL -->
+  <main class="shell">
+    <!-- HERO ROW: 2-COLUMN ASYMMETRICAL CARDS -->
+    <section class="hero-grid">
+      <!-- Left Hero Card: Project Workspace -->
+      <div class="card hero-left">
+        <div class="hero-left-top">
+          <span class="badge-tag">ACTIVE PROJECT</span>
+          <span class="muted-label">Risk &amp; Mentor Workspace</span>
+
+          <div class="project-controls">
+            <select id="projectSelect" class="project-select" aria-label="Select a project"></select>
+            <button id="newProjectBtn" class="btn-cyan-glow">+ New Plan</button>
+          </div>
+        </div>
+
+        <h1 id="projectTitle" class="hero-title">Loading project...</h1>
+        <p id="projectDesc" class="hero-desc">
+          Combine Agent 1 (Risk Assessment &amp; Mitigation) with Agent 2 (Conversational Mentor) to guide your build.
+        </p>
+
+        <div class="meta-strip">
+          <div class="meta-col">
+            <span class="meta-label">Unresolved Risks</span>
+            <strong id="metaUnresolved" class="meta-val">0 active risks</strong>
+          </div>
+          <div class="meta-col">
+            <span class="meta-label">Project Timeline</span>
+            <strong id="metaTimeline" class="meta-val cyan-text">0 weeks</strong>
+          </div>
+          <div class="meta-col">
+            <span class="meta-label">Tech Stack</span>
+            <strong id="metaStack" class="meta-val cyan-text">⎇ Not assigned</strong>
+          </div>
+          <div class="meta-col">
+            <span class="meta-label">Team Size</span>
+            <strong id="metaTeam" class="meta-val">0 members</strong>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Hero Card: Risk Velocity & Health -->
+      <div class="card hero-right">
+        <div class="hero-right-top">
+          <span class="card-heading">Risk Velocity &amp; Health</span>
+          <span id="healthStatusPill" class="status-tag">Healthy</span>
+        </div>
+
+        <div class="gauge-row">
+          <div class="gauge-wrap">
+            <svg class="gauge-svg" viewBox="0 0 100 100">
+              <circle class="gauge-bg" cx="50" cy="50" r="40"></circle>
+              <circle id="gaugeRing" class="gauge-fill" cx="50" cy="50" r="40" stroke-dasharray="251.2" stroke-dashoffset="251.2"></circle>
+            </svg>
+            <div class="gauge-center">
+              <strong id="gaugePercent">0%</strong>
+              <span>RISK SCORE</span>
+            </div>
+          </div>
+
+          <div class="gauge-stats">
+            <div class="stat-item">
+              <span class="stat-label">Mitigation Velocity</span>
+              <strong id="statVelocity" class="stat-green">↗ 0% resolved</strong>
+            </div>
+            <div class="stat-item">
+              <span class="stat-label">Identified Risks</span>
+              <strong id="statTotalRisks" class="stat-cyan">0</strong>
+            </div>
+          </div>
+        </div>
+
+        <button id="heroMentorBar" class="copilot-bar">
+          <span>✨ Agent 2 Mentor: <span id="heroMentorText">0 unresolved risks ready to discuss</span></span>
+        </button>
+      </div>
+    </section>
+
+    <!-- STATUS / MONITOR LINE (Matches "Loading your saved projects..." area + Agent 1 Monitor Output) -->
+    <div id="monitorStatusStrip" class="status-line">
+      <span id="statusLineText">Ready — Step 1: Assess &amp; mitigate risks below, then Step 2: consult Agent 2 Mentor.</span>
+      <div class="quick-action-group">
+        <button id="autoScanBtn" class="btn-mini-cyan">⚡ Auto-Scan Risks</button>
+        <button id="monitorBtn" class="btn-mini-amber">📡 Monitor Unresolved</button>
+      </div>
+    </div>
+
+    <div id="monitorBanner" class="monitor-alert hidden"></div>
+
+    <!-- NAVIGATION TABS (Exact Reference Pill Strip) -->
+    <nav class="nav-tabs" aria-label="Platform Sections">
+      <button class="nav-tab active" data-tab="board">
+        <span>🛡️</span> Risk Board (Agent 1)
+      </button>
+      <button class="nav-tab" data-tab="assess">
+        <span>⚡</span> Assess Scenario (Agent 1)
+      </button>
+      <button class="nav-tab" data-tab="mentor">
+        <span>🧠</span> Conversational Mentor (Agent 2)
+      </button>
+      <button class="nav-tab" data-tab="blueprint">
+        <span>📄</span> Risk Summary &amp; Checklist
+      </button>
+    </nav>
+
+    <!-- TAB 1: KANBAN RISK BOARD (Matches Reference 4-Column Board) -->
+    <section id="tab-board" class="tab-panel active">
+      <div class="kanban-grid">
+        <!-- Column 1: Open Risks -->
+        <div class="kanban-col">
+          <div class="col-header">
+            <div class="col-title">
+              <span class="col-icon icon-open">⊙</span>
+              <span>Open</span>
+              <span id="countOpen" class="col-count">0</span>
+            </div>
+            <button id="quickAddRiskBtn" class="col-plus" title="Assess new risk">+</button>
+          </div>
+          <div id="colOpen" class="col-body"></div>
+        </div>
+
+        <!-- Column 2: Mitigating -->
+        <div class="kanban-col">
+          <div class="col-header">
+            <div class="col-title">
+              <span class="col-icon icon-progress">◷</span>
+              <span>Mitigating</span>
+              <span id="countMitigating" class="col-count">0</span>
+            </div>
+          </div>
+          <div id="colMitigating" class="col-body"></div>
+        </div>
+
+        <!-- Column 3: Resolved -->
+        <div class="kanban-col">
+          <div class="col-header">
+            <div class="col-title">
+              <span class="col-icon icon-done">✓</span>
+              <span>Resolved</span>
+              <span id="countResolved" class="col-count">0</span>
+            </div>
+          </div>
+          <div id="colResolved" class="col-body"></div>
+        </div>
+
+        <!-- Column 4: Agent 2 Mentor Pulse (Matches 4th column visual balance + connects Agent 2) -->
+        <div class="kanban-col col-mentor-preview">
+          <div class="col-header">
+            <div class="col-title">
+              <span class="col-icon icon-mentor">✦</span>
+              <span>Mentor Guide</span>
+              <span id="countMessages" class="col-count">0</span>
+            </div>
+            <button id="openMentorTabBtn" class="col-link-btn">Open Chat →</button>
+          </div>
+          <div id="colMentorPreview" class="col-body"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: ASSESS SCENARIO (AGENT 1) -->
+    <section id="tab-assess" class="tab-panel">
+      <div class="card panel-card">
+        <div class="panel-card-header">
+          <div>
+            <span class="badge-tag">AGENT 1 • RISK ASSESSMENT</span>
+            <h2>Identify &amp; Score New Project Risks</h2>
+            <p class="muted-label">Describe a feature, architecture change, or concern to calculate Likelihood × Impact scores and get mitigation steps.</p>
+          </div>
+          <button id="assessAutoBtn2" class="btn-cyan-glow">⚡ Auto-Scan Entire Project</button>
+        </div>
+
+        <form id="scenarioForm" class="scenario-form">
+          <input
+            type="text"
+            id="scenarioInput"
+            placeholder="e.g., Adding OAuth login, third-party payment webhooks, or scaling MongoDB..."
+          />
+          <button type="submit" class="btn-copilot">Analyze Scenario</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- TAB 3: CONVERSATIONAL MENTOR (AGENT 2) -->
+    <section id="tab-mentor" class="tab-panel">
+      <div class="card mentor-card">
+        <div class="panel-card-header">
+          <div>
+            <span class="badge-amber-tag">AGENT 2 • CONVERSATIONAL MENTOR</span>
+            <h2>Interactive Project Mentor</h2>
+            <p id="mentorSyncSubtitle" class="muted-label">Synced with active project &amp; unresolved risks from Agent 1.</p>
+          </div>
+          <button id="clearChatBtn" class="btn-outline">🗑️ Clear Chat</button>
+        </div>
+
+        <div class="quick-prompts" id="quickPrompts">
+          <button class="prompt-pill" data-prompt="Suggest the top 3 next steps for this project right now.">🎯 Suggest next steps</button>
+          <button class="prompt-pill" data-prompt="How should I mitigate our highest-scoring unresolved risk?">🛡️ Mitigate top risk</button>
+          <button class="prompt-pill" data-prompt="Explain the key architecture trade-offs in our current stack.">⚙️ Explain technical concepts</button>
+          <button class="prompt-pill" data-prompt="Help me decide what to prioritize first vs defer for MVP.">🧭 Guide my decision</button>
+        </div>
+
+        <div id="chatMessages" class="chat-feed"></div>
+
+        <form id="chatForm" class="chat-input-row">
+          <input
+            type="text"
+            id="chatInput"
+            placeholder="Ask Agent 2 a question, technical concept, or decision..."
+            autocomplete="off"
+          />
+          <button type="submit" class="btn-cyan-glow">Send →</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- TAB 4: RISK SUMMARY & CHECKLIST -->
+    <section id="tab-blueprint" class="tab-panel">
+      <div class="card panel-card">
+        <div class="panel-card-header">
+          <div>
+            <span class="badge-tag">PROJECT BLUEPRINT</span>
+            <h2>Complete Risk Register &amp; Mitigation Progress</h2>
+            <p class="muted-label">Detailed view of all identified risks, severity scores, and actionable checklists.</p>
+          </div>
+        </div>
+        <div id="blueprintList" class="blueprint-list"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- NEW PROJECT MODAL -->
+  <div id="projectModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>✨ New Project Plan</h3>
+        <button id="closeModalBtn" class="icon-close">&times;</button>
+      </div>
+      <form id="newProjectForm" class="modal-form">
+        <label>
+          Project Name *
+          <input type="text" id="npName" required placeholder="e.g., FinTech Real-Time Wallet" />
+        </label>
+        <label>
+          Project Idea &amp; Goals *
+          <textarea id="npDesc" rows="3" required placeholder="Describe features, users, constraints, and goals..."></textarea>
+        </label>
+        <div class="form-row">
+          <label>
+            Tech Stack
+            <input type="text" id="npStack" value="HTML/CSS/JS, Node.js, Express, MongoDB Atlas" />
+          </label>
+          <label>
+            Timeline
+            <input type="text" id="npTimeline" value="4 weeks" />
+          </label>
+          <label>
+            Team Size
+            <input type="number" id="npTeam" min="1" max="100" value="3" />
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button type="button" id="cancelModalBtn" class="btn-outline">Cancel</button>
+          <button type="submit" class="btn-cyan-glow">Create Plan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
