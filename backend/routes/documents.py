@@ -10,14 +10,15 @@ import io
 import logging
 import os
 from flask import Blueprint, request, jsonify, session, send_file
+from pymongo.errors import DuplicateKeyError
 from werkzeug.utils import secure_filename
 
 from config import Config
-from repositories.document_repository import DocumentRepository
+from repositories.document_repository import DocumentConflictError, DocumentRepository
 from repositories.feasibility_repository import FeasibilityRepository
 from repositories.scope_repository import ScopeRepository
 from repositories.user_repository import UserRepository
-from services.mongodb_service import get_mongo_db
+from services.mongodb_service import MONGO_CONNECTIVITY_ERRORS, get_mongo_db
 
 logger = logging.getLogger("Aetheris.DocumentsRoute")
 
@@ -281,11 +282,18 @@ def upload_multipart_document():
             version=version,
         )
         return jsonify({"status": 201, "success": True, "data": saved}), 201
-    except ConnectionError as db_err:
+    except PermissionError as perm_err:
+        return jsonify({"success": False, "error": str(perm_err)}), 403
+    except (DocumentConflictError, DuplicateKeyError):
+        return jsonify({
+            "success": False,
+            "error": "Unable to save document due to a duplicate identifier conflict. Please try again.",
+        }), 409
+    except MONGO_CONNECTIVITY_ERRORS as db_err:
         return jsonify({"success": False, "error": str(db_err)}), 503
     except Exception as exc:
         logger.error(f"GridFS upload error: {exc}", exc_info=True)
-        return jsonify({"success": False, "error": f"Failed to upload file: {exc}"}), 500
+        return jsonify({"success": False, "error": "Failed to upload file."}), 500
 
 
 @documents_bp.route("", methods=["POST"])
@@ -304,11 +312,19 @@ def upload_document_metadata():
     try:
         created = DocumentRepository.create_document(body)
         return jsonify({"status": 201, "success": True, "data": created}), 201
-    except ConnectionError as db_err:
+    except PermissionError as perm_err:
+        return jsonify({"success": False, "error": str(perm_err)}), 403
+    except (DocumentConflictError, DuplicateKeyError):
+        return jsonify({
+            "status": 409,
+            "success": False,
+            "error": "Unable to save document due to a duplicate identifier conflict. Please try again.",
+        }), 409
+    except MONGO_CONNECTIVITY_ERRORS as db_err:
         return jsonify({"success": False, "error": str(db_err)}), 503
     except Exception as exc:
         logger.error(f"Error creating document: {exc}")
-        return jsonify({"status": 500, "success": False, "error": str(exc)}), 500
+        return jsonify({"status": 500, "success": False, "error": "Failed to save document metadata."}), 500
 
 
 @documents_bp.route("/<doc_id>/preview", methods=["GET"])
@@ -383,6 +399,24 @@ def download_document(doc_id):
             )
         except Exception as exc:
             logger.error(f"PDF download error for document {doc_id}: {exc}")
+
+    # 2b. Generated Documentation Agent deliverable -> re-render cleanly if GridFS PDF predates Unicode TTFont
+    if doc.get("document_source") == "generated" and doc.get("documentation_doc_id"):
+        from services.documentation_service import DocumentationService
+        try:
+            pdf_bytes, filename = DocumentationService().export_pdf(
+                str(doc["documentation_doc_id"]), uid
+            )
+            return send_file(
+                io.BytesIO(pdf_bytes),
+                mimetype="application/pdf",
+                as_attachment=True,
+                download_name=filename,
+            )
+        except PermissionError:
+            return jsonify({"success": False, "error": "Unauthorized access."}), 403
+        except Exception as exc:
+            logger.error(f"Documentation PDF download error for document {doc_id}: {exc}")
 
     # 3. Serve binary from GridFS
     file_tuple = DocumentRepository.get_uploaded_file_bytes(doc_id)

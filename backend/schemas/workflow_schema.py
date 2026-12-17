@@ -26,7 +26,6 @@ class WorkflowStage(str, Enum):
     SCOPE = "scope_definition"
     TECH_STACK = "tech_stack_recommendation"
     MILESTONES = "milestone_timeline_planning"
-    ROADMAP = "roadmap_generation"
 
 
 class ExecutionStatus(str, Enum):
@@ -57,7 +56,6 @@ class WorkflowStateDocument(BaseModel):
         WorkflowStage.SCOPE.value,
         WorkflowStage.TECH_STACK.value,
         WorkflowStage.MILESTONES.value,
-        WorkflowStage.ROADMAP.value,
     ])
     failed_stages: List[str] = Field(default_factory=list)
     unavailable_stages: List[str] = Field(default_factory=lambda: [WorkflowStage.TECH_STACK.value])

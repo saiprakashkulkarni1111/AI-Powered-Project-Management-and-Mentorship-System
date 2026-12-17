@@ -56,6 +56,7 @@ def _format_user_response(user_doc: dict) -> dict:
         "skills": user_doc.get("skills") or [],
         "academic_level": user_doc.get("academic_level", "Undergraduate"),
         "interests": user_doc.get("interests", ""),
+        "timezone": user_doc.get("timezone") or "UTC",
         "last_selected_project_id": user_doc.get("last_selected_project_id"),
     }
 

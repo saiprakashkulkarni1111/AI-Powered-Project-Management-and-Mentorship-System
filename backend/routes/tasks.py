@@ -7,6 +7,8 @@ activity logs, and milestone progress synchronization.
 import logging
 from flask import Blueprint, request, jsonify, session
 from repositories.task_repository import TaskRepository
+from services.milestone_service import ValidationError
+from services.mongodb_service import MONGO_CONNECTIVITY_ERRORS
 
 logger = logging.getLogger("Aetheris.TasksRoute")
 
@@ -49,7 +51,7 @@ def get_tasks():
             "data": tasks,
             "count": len(tasks)
         }), 200
-    except ConnectionError as db_err:
+    except MONGO_CONNECTIVITY_ERRORS as db_err:
         return jsonify({"success": False, "error": str(db_err)}), 503
     except Exception as exc:
         logger.error(f"Error listing tasks: {exc}")
@@ -79,7 +81,9 @@ def create_task():
             "success": True,
             "data": task
         }), 201
-    except ConnectionError as db_err:
+    except (ValueError, ValidationError) as val_err:
+        return jsonify({"status": 400, "success": False, "error": str(val_err)}), 400
+    except MONGO_CONNECTIVITY_ERRORS as db_err:
         return jsonify({"success": False, "error": str(db_err)}), 503
     except Exception as e:
         logger.error(f"Error creating task: {e}")
@@ -103,7 +107,9 @@ def update_task(task_id):
                 "data": updated
             }), 200
         return jsonify({"status": 404, "success": False, "error": "Task not found or unauthorized."}), 404
-    except ConnectionError as db_err:
+    except (ValueError, ValidationError) as val_err:
+        return jsonify({"status": 400, "success": False, "error": str(val_err)}), 400
+    except MONGO_CONNECTIVITY_ERRORS as db_err:
         return jsonify({"success": False, "error": str(db_err)}), 503
 
 
@@ -119,7 +125,7 @@ def delete_task(task_id):
         if success:
             return jsonify({"status": 200, "success": True, "message": f"Task {task_id} deleted."}), 200
         return jsonify({"status": 404, "success": False, "error": "Task not found or unauthorized."}), 404
-    except ConnectionError as db_err:
+    except MONGO_CONNECTIVITY_ERRORS as db_err:
         return jsonify({"success": False, "error": str(db_err)}), 503
 
 

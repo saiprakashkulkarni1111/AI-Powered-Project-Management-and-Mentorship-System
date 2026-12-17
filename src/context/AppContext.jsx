@@ -3,7 +3,7 @@ import {
   facultyTeams,
   rbacMatrixData
 } from '../data/mockData';
-import { api, mapScopeDocument } from '../services/api';
+import { api, documentationApi, mapScopeDocument, progressAgentApi } from '../services/api';
 
 const AppContext = createContext();
 
@@ -19,6 +19,7 @@ function formatUserObject(user) {
     skills: user.skills || [],
     academicLevel: user.academic_level || 'Undergraduate',
     interests: user.interests || '',
+    timezone: user.timezone || 'UTC',
     lastSelectedProjectId: user.last_selected_project_id || null,
     badge: roleVal === 'admin' ? 'System Admin' : roleVal === 'mentor' ? 'Faculty Advisor' : 'Student Researcher',
     title: roleVal === 'student' ? 'Student Researcher' : 'Faculty Member',
@@ -53,8 +54,11 @@ function formatProjectObject(p, userObj) {
     updatedAt: p.updated_at || null,
     progress: typeof p.progress === 'number' ? p.progress : 0,
     isNewProject: false,
-    team: userObj
-      ? [{ id: userObj.id, name: userObj.name, email: userObj.email, role: "Student Researcher" }]
+    teamProfiles: Array.isArray(p.team_profiles) ? p.team_profiles : [],
+    team: Array.isArray(p.team_profiles) && p.team_profiles.length > 0
+      ? p.team_profiles
+      : userObj
+      ? [{ id: userObj.id, name: userObj.name, email: userObj.email, role: "Student Researcher", is_account_user: true }]
       : []
   };
 }
@@ -126,6 +130,7 @@ export const AppProvider = ({ children }) => {
   const [milestones, setMilestones] = useState([]);
   const [documents, setDocuments] = useState([]);
   const [dashboardSummary, setDashboardSummary] = useState(null);
+  const [progressOverview, setProgressOverview] = useState(null);
 
   // Admin / Faculty oversight states
   const [teams, setTeams] = useState(facultyTeams);
@@ -151,6 +156,9 @@ export const AppProvider = ({ children }) => {
   const [scopeInteractions, setScopeInteractions] = useState({ chat_messages: [], audit_logs: [], agent_scope: null });
   const [mentorMessages, setMentorMessages] = useState([]);
   const [generatedReports, setGeneratedReports] = useState([]);
+  const [documentationDocs, setDocumentationDocs] = useState([]);
+  const [documentationTokenUsage, setDocumentationTokenUsage] = useState(null);
+  const [mentorPendingPrompt, setMentorPendingPrompt] = useState(null);
 
   // UI States
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -178,8 +186,12 @@ export const AppProvider = ({ children }) => {
     setMilestones([]);
     setDocuments([]);
     setGeneratedReports([]);
+    setDocumentationDocs([]);
+    setDocumentationTokenUsage(null);
     setMentorMessages([]);
     setDashboardSummary(null);
+    setProgressOverview(null);
+    setNotifications([]);
     setSelectedDocument(null);
   }, []);
 
@@ -200,8 +212,11 @@ export const AppProvider = ({ children }) => {
       setMilestones([]);
       setDocuments([]);
       setGeneratedReports([]);
+      setDocumentationDocs([]);
+      setDocumentationTokenUsage(null);
       setMentorMessages([]);
       setDashboardSummary(null);
+      setProgressOverview(null);
       return;
     }
 
@@ -220,8 +235,11 @@ export const AppProvider = ({ children }) => {
       actRes,
       msRes,
       genRepsRes,
+      docAgentRes,
+      docTokRes,
       mentorRes,
-      dashRes
+      dashRes,
+      progRes
     ] = await Promise.allSettled([
       api.getProjectFeasibility(targetProjectId),
       api.getProjectFeasibilityHistory(targetProjectId, 15),
@@ -234,8 +252,11 @@ export const AppProvider = ({ children }) => {
       api.getProjectTaskActivity(targetProjectId),
       api.getProjectMilestones(targetProjectId),
       api.getProjectGeneratedReports(targetProjectId),
+      documentationApi.listByProject(targetProjectId),
+      documentationApi.getTokenUsage(targetProjectId),
       api.getMentorHistory(targetProjectId),
-      api.getDashboardSummary(targetProjectId)
+      api.getDashboardSummary(targetProjectId),
+      progressAgentApi.getOverview(targetProjectId)
     ]);
 
     const feasDoc = feasLatestRes.status === 'fulfilled' && feasLatestRes.value?.success ? feasLatestRes.value.data : null;
@@ -255,17 +276,25 @@ export const AppProvider = ({ children }) => {
     setTaskActivityLogs(actRes.status === 'fulfilled' && actRes.value?.success ? (actRes.value.data || []) : []);
     setMilestones(msRes.status === 'fulfilled' && msRes.value?.success ? (msRes.value.data || []) : []);
     setGeneratedReports(genRepsRes.status === 'fulfilled' && genRepsRes.value?.success ? (genRepsRes.value.data || []) : []);
+    setDocumentationDocs(docAgentRes.status === 'fulfilled' && docAgentRes.value?.success ? (docAgentRes.value.data || []) : []);
+    setDocumentationTokenUsage(docTokRes.status === 'fulfilled' && docTokRes.value?.success ? docTokRes.value.data : null);
     setMentorMessages(
       mentorRes.status === 'fulfilled' && mentorRes.value?.success
         ? (mentorRes.value.data || []).map((m, idx) => ({
-            id: m._id || `m_${idx}`,
+            id: m.message_id || m._id || `m_${idx}`,
+            turn_id: m.turn_id || null,
+            conversation_id: m.conversation_id || null,
             role: m.role,
             content: m.content,
-            timestamp: m.created_at
+            timestamp: m.created_at,
+            token_usage: m.token_usage || null,
+            model_used: m.model_used || null,
+            scope_status: m.scope_status || null
           }))
         : []
     );
     setDashboardSummary(dashRes.status === 'fulfilled' && dashRes.value?.success ? dashRes.value.data : null);
+    setProgressOverview(progRes.status === 'fulfilled' && progRes.value?.success ? progRes.value.data : null);
 
     // Build unified projectBlueprint if feasibility or scope exists
     if (feasDoc || scopeDoc) {
@@ -302,16 +331,56 @@ export const AppProvider = ({ children }) => {
     }
   }, [authUser, studentProjects]);
 
+  const refreshDocumentationData = useCallback(async (targetProjectId = null) => {
+    const pid = targetProjectId || project?.id;
+    if (!pid) return;
+    try {
+      const [docsListRes, docTokRes, libDocsRes] = await Promise.allSettled([
+        documentationApi.listByProject(pid),
+        documentationApi.getTokenUsage(pid),
+        api.getDocuments(pid)
+      ]);
+      if (docsListRes.status === 'fulfilled' && docsListRes.value?.success) {
+        setDocumentationDocs(docsListRes.value.data || []);
+      }
+      if (docTokRes.status === 'fulfilled' && docTokRes.value?.success) {
+        setDocumentationTokenUsage(docTokRes.value.data || null);
+      }
+      if (libDocsRes.status === 'fulfilled' && libDocsRes.value?.success) {
+        setDocuments(libDocsRes.value.data || []);
+      }
+    } catch (_) {}
+  }, [project?.id]);
+
+  const refreshNotifications = useCallback(async () => {
+    try {
+      const res = await api.getNotifications();
+      if (res?.success && Array.isArray(res.notifications)) {
+        setNotifications(
+          res.notifications.map((n) => ({
+            id: n.notification_id || n.id,
+            type: n.type || 'feedback',
+            title: n.title,
+            message: n.message,
+            unread: Boolean(n.unread),
+            time: n.created_at ? new Date(n.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''
+          }))
+        );
+      }
+    } catch (_) {}
+  }, []);
+
   const refreshDashboardSummary = useCallback(async (targetProjectId = null) => {
     const pid = targetProjectId || project?.id;
     if (!pid) return;
     try {
-      const [dashRes, actRes, docsRes, msRes, tasksRes] = await Promise.allSettled([
+      const [dashRes, actRes, docsRes, msRes, tasksRes, progRes] = await Promise.allSettled([
         api.getDashboardSummary(pid),
         api.getProjectTaskActivity(pid),
         api.getDocuments(pid),
         api.getProjectMilestones(pid),
-        api.getTasks(pid)
+        api.getTasks(pid),
+        progressAgentApi.getOverview(pid)
       ]);
       if (dashRes.status === 'fulfilled' && dashRes.value?.success) {
         setDashboardSummary(dashRes.value.data);
@@ -331,8 +400,12 @@ export const AppProvider = ({ children }) => {
       if (tasksRes.status === 'fulfilled' && tasksRes.value?.success) {
         setTasks(tasksRes.value.data || []);
       }
+      if (progRes.status === 'fulfilled' && progRes.value?.success) {
+        setProgressOverview(progRes.value.data);
+      }
+      await refreshNotifications();
     } catch (_) {}
-  }, [project?.id, authUser]);
+  }, [project?.id, authUser, refreshNotifications]);
 
   const restoreStudentSession = useCallback(async (userObj) => {
     clearWorkspaceData();
@@ -378,7 +451,8 @@ export const AppProvider = ({ children }) => {
     } else {
       setProject(null);
     }
-  }, [clearWorkspaceData, loadFullProjectWorkspace]);
+    await refreshNotifications();
+  }, [clearWorkspaceData, loadFullProjectWorkspace, refreshNotifications]);
 
   // Verify authenticated session on initial mount / browser reload
   useEffect(() => {
@@ -844,6 +918,16 @@ export const AppProvider = ({ children }) => {
     throw new Error(res?.error || "Failed to save selected technologies.");
   };
 
+  const updateProjectTeamProfiles = async (teamMembers = []) => {
+    if (!project?.id) throw new Error("Select a project first.");
+    const res = await api.updateProjectTeam(project.id, teamMembers);
+    if (res?.success && res.data) {
+      await refreshDashboardSummary(project.id);
+      return res.data.members || [];
+    }
+    throw new Error(res?.error || "Failed to update project team profiles.");
+  };
+
   const generateProjectBlueprint = async (idea, profile = studentProfile, extraOptions = {}) => {
     if (!idea.trim()) return null;
 
@@ -1008,12 +1092,22 @@ export const AppProvider = ({ children }) => {
     if (!response.success) throw new Error('Mentor response failed');
 
     const mentorMessage = {
-      id: `msg-${Date.now()}-mentor`,
+      id: response.data.assistant_message_id || `msg-${Date.now()}-mentor`,
+      turn_id: response.data.turn_id || null,
+      conversation_id: response.data.conversation_id || null,
       role: 'mentor',
       content: response.data.message,
-      timestamp: new Date().toISOString()
+      timestamp: new Date().toISOString(),
+      token_usage: response.data.token_usage || null,
+      model_used: response.data.model_used || null,
+      structured_results: response.data.structured_results || [],
+      scope_status: response.data.scope_classification?.classification || null,
+      pending_confirmations: response.data.pending_confirmations || []
     };
     setMentorMessages((prev) => [...prev, mentorMessage]);
+    if (project?.id && response.data?.tools_invoked?.length > 0) {
+      await refreshDashboardSummary(project.id);
+    }
     return mentorMessage;
   };
 
@@ -1055,12 +1149,18 @@ export const AppProvider = ({ children }) => {
     );
   };
 
-  const markNotificationRead = (notifId) => {
+  const markNotificationRead = async (notifId) => {
     setNotifications((prev) => prev.map((n) => (n.id === notifId ? { ...n, unread: false } : n)));
+    try {
+      await api.markNotificationRead(notifId);
+    } catch (_) {}
   };
 
-  const markAllNotificationsRead = () => {
+  const markAllNotificationsRead = async () => {
     setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
+    try {
+      await api.markAllNotificationsRead();
+    } catch (_) {}
   };
 
   return (
@@ -1082,6 +1182,8 @@ export const AppProvider = ({ children }) => {
         deleteStudentProject,
         dashboardSummary,
         refreshDashboardSummary,
+        progressOverview,
+        refreshNotifications,
         tasks,
         taskActivityLogs,
         addTask,
@@ -1114,6 +1216,7 @@ export const AppProvider = ({ children }) => {
         loadScopeInteractions,
         generateScopeForProject,
         saveProjectTechnologies,
+        updateProjectTeamProfiles,
         checkScopeQuery,
         submitWorkflowClarifications,
         confirmWorkflow,
@@ -1123,6 +1226,13 @@ export const AppProvider = ({ children }) => {
         sendMentorMessage,
         generatedReports,
         generateProjectReport,
+        documentationDocs,
+        setDocumentationDocs,
+        documentationTokenUsage,
+        setDocumentationTokenUsage,
+        refreshDocumentationData,
+        mentorPendingPrompt,
+        setMentorPendingPrompt,
         selectedDocument,
         setSelectedDocument,
         addDocumentAnnotation,

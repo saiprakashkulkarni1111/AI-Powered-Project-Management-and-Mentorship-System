@@ -196,6 +196,17 @@ export const api = {
     });
   },
 
+  getProjectTeam: async (projectId) => {
+    return await request(`/api/projects/${encodeURIComponent(projectId)}/team`);
+  },
+
+  updateProjectTeam: async (projectId, teamMembers) => {
+    return await request(`/api/projects/${encodeURIComponent(projectId)}/team`, {
+      method: 'PUT',
+      body: JSON.stringify({ team_members: teamMembers })
+    });
+  },
+
   deleteProject: async (projectId) => {
     return await request(`/api/projects/${projectId}`, {
       method: 'DELETE'
@@ -669,16 +680,138 @@ export const api = {
   // Conversational AI Project Mentor
   // ============================================================
 
-  askMentor: async ({ projectId, message }) => {
+  askMentor: async ({ projectId, message, conversationId = null, checkinMode = null }) => {
     return await request('/api/v1/mentor/ask', {
       method: 'POST',
-      body: JSON.stringify({ project_id: projectId, message }),
+      body: JSON.stringify({
+        project_id: projectId,
+        message,
+        conversation_id: conversationId,
+        checkin_mode: checkinMode
+      }),
       timeout: 120000
     });
   },
 
   getMentorHistory: async (projectId) => {
     return await request(`/api/v1/projects/${projectId}/mentor/history`);
+  },
+
+  getMentorConversations: async (projectId = null) => {
+    const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+    return await request(`/api/v1/mentor/conversations${query}`);
+  },
+
+  createMentorConversation: async ({ projectId = null, title = 'New Mentoring Session' } = {}) => {
+    return await request('/api/v1/mentor/conversations', {
+      method: 'POST',
+      body: JSON.stringify({ project_id: projectId, title })
+    });
+  },
+
+  getMentorConversationMessages: async (conversationId) => {
+    return await request(`/api/v1/mentor/conversations/${encodeURIComponent(conversationId)}/messages`);
+  },
+
+  initiateMentorSession: async ({ projectId = null, conversationId = null, timezone = null } = {}) => {
+    return await request('/api/v1/mentor/initiate', {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        conversation_id: conversationId,
+        timezone: timezone || (typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC')
+      })
+    });
+  },
+
+  sendMentorChat: async ({ projectId = null, conversationId = null, message, checkinMode = null, timezone = null }) => {
+    return await request('/api/v1/mentor/chat', {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        conversation_id: conversationId,
+        message,
+        checkin_mode: checkinMode,
+        timezone: timezone || (typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC')
+      }),
+      timeout: 120000
+    });
+  },
+
+  confirmMentorAction: async (confirmationId, idempotencyKey = null) => {
+    return await request(`/api/v1/mentor/confirmations/${encodeURIComponent(confirmationId)}/confirm`, {
+      method: 'POST',
+      body: JSON.stringify(idempotencyKey ? { idempotency_key: idempotencyKey } : {})
+    });
+  },
+
+  cancelMentorAction: async (confirmationId) => {
+    return await request(`/api/v1/mentor/confirmations/${encodeURIComponent(confirmationId)}/cancel`, {
+      method: 'POST'
+    });
+  },
+
+  getDailyCheckins: async (projectId) => {
+    return await request(`/api/v1/mentor/checkins/daily?project_id=${encodeURIComponent(projectId)}`);
+  },
+
+  submitDailyCheckin: async (payload) => {
+    return await request('/api/v1/mentor/checkins/daily', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeout: 120000
+    });
+  },
+
+  getWeeklyCheckins: async (projectId) => {
+    return await request(`/api/v1/mentor/checkins/weekly?project_id=${encodeURIComponent(projectId)}`);
+  },
+
+  submitWeeklyCheckin: async (payload) => {
+    return await request('/api/v1/mentor/checkins/weekly', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeout: 120000
+    });
+  },
+
+  getMentorSummaries: async (projectId) => {
+    return await request(`/api/v1/mentor/summaries?project_id=${encodeURIComponent(projectId)}`);
+  },
+
+  generateMentorSummary: async ({ projectId, summaryType = 'progress', conversationId = null }) => {
+    return await request('/api/v1/mentor/summaries', {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        summary_type: summaryType,
+        conversation_id: conversationId
+      }),
+      timeout: 120000
+    });
+  },
+
+  getNotifications: async () => {
+    return await request('/api/v1/mentor/notifications');
+  },
+
+  markNotificationRead: async (notificationId) => {
+    return await request(`/api/v1/mentor/notifications/${encodeURIComponent(notificationId)}/read`, {
+      method: 'PATCH'
+    });
+  },
+
+  markAllNotificationsRead: async () => {
+    return await request('/api/v1/mentor/notifications/read-all', {
+      method: 'PATCH'
+    });
+  },
+
+  triggerScheduledReminders: async (projectId = null, kind = 'all') => {
+    return await request('/api/v1/cron/reminders', {
+      method: 'POST',
+      body: JSON.stringify({ project_id: projectId, kind })
+    });
   },
 
   // ============================================================
@@ -714,6 +847,16 @@ export const api = {
     params.set('limit', String(limit));
     params.set('offset', String(offset));
     return await request(`/api/v1/token-usage/history?${params.toString()}`);
+  },
+
+  getTokenUsageByTurn: async ({ projectId = null, conversationId = null, agent = null, limit = 30, offset = 0 } = {}) => {
+    const params = new URLSearchParams();
+    if (projectId) params.set('project_id', projectId);
+    if (conversationId) params.set('conversation_id', conversationId);
+    if (agent) params.set('agent', agent);
+    params.set('limit', String(limit));
+    params.set('offset', String(offset));
+    return await request(`/api/v1/token-usage/turns?${params.toString()}`);
   }
 };
 
@@ -895,4 +1038,286 @@ export const milestoneAgentApi = {
         method: 'POST',
       }
     ),
+};
+
+// ============================================================
+// Progress Tracking Agent API
+// ============================================================
+
+export const progressAgentApi = {
+  getOverview: (projectId, orchestrate = false) =>
+    request(
+      `/api/v1/progress/projects/${encodeURIComponent(projectId)}${orchestrate ? '?orchestrate=true' : ''}`
+    ),
+
+  evaluate: (projectId) =>
+    request(`/api/v1/progress/projects/${encodeURIComponent(projectId)}/evaluate`, {
+      method: 'POST',
+    }),
+
+  updateTaskStatus: (projectId, taskId, status, reason = 'Updated from Progress Tracker', completionEvidence = null) =>
+    request(
+      `/api/v1/progress/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status,
+          reason,
+          ...(completionEvidence ? { completion_evidence: completionEvidence } : {}),
+        }),
+      }
+    ),
+
+  updateTaskDependencies: (projectId, taskId, dependencies = []) =>
+    request(
+      `/api/v1/progress/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/dependencies`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ dependencies }),
+      }
+    ),
+
+  simulateDelay: (projectId, { taskId, delayDays }) =>
+    request(`/api/v1/progress/projects/${encodeURIComponent(projectId)}/simulate`, {
+      method: 'POST',
+      body: JSON.stringify({ task_id: taskId, delay_days: delayDays }),
+    }),
+
+  getActivityFeed: (projectId, limit = 30) =>
+    request(`/api/v1/progress/projects/${encodeURIComponent(projectId)}/activity-feed?limit=${limit}`),
+
+  generateInsights: (projectId) =>
+    request(`/api/v1/progress/projects/${encodeURIComponent(projectId)}/insights`, {
+      method: 'POST',
+    }),
+
+  updateMilestoneStatus: (projectId, milestoneId, payload) =>
+    request(
+      `/api/v1/progress/projects/${encodeURIComponent(projectId)}/milestones/${encodeURIComponent(milestoneId)}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  getBlockers: (projectId, includeResolved = false) =>
+    request(
+      `/api/v1/progress/projects/${encodeURIComponent(projectId)}/blockers?include_resolved=${includeResolved}`
+    ),
+
+  reportBlocker: (projectId, payload) =>
+    request(`/api/v1/progress/projects/${encodeURIComponent(projectId)}/blockers`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  resolveBlocker: (projectId, blockerId, resolutionNotes = '') =>
+    request(
+      `/api/v1/progress/projects/${encodeURIComponent(projectId)}/blockers/${encodeURIComponent(blockerId)}/resolve`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ resolution_notes: resolutionNotes }),
+      }
+    ),
+
+  proposeTimelineAdjustment: (projectId, payload = {}) =>
+    request(
+      `/api/v1/progress/projects/${encodeURIComponent(projectId)}/timeline-adjustments/propose`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  approveTimelineAdjustment: (projectId, adjustmentId, authorizeFinalDeadlineExtension = false) =>
+    request(
+      `/api/v1/progress/projects/${encodeURIComponent(projectId)}/timeline-adjustments/${encodeURIComponent(adjustmentId)}/approve`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ authorize_final_deadline_extension: authorizeFinalDeadlineExtension }),
+      }
+    ),
+
+  rejectTimelineAdjustment: (projectId, adjustmentId, reason = 'Rejected by student') =>
+    request(
+      `/api/v1/progress/projects/${encodeURIComponent(projectId)}/timeline-adjustments/${encodeURIComponent(adjustmentId)}/reject`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      }
+    ),
+
+  getHistory: (projectId) =>
+    request(`/api/v1/progress/projects/${encodeURIComponent(projectId)}/history`),
+
+  generateReport: (projectId, payload = {}) =>
+    request(`/api/v1/progress/projects/${encodeURIComponent(projectId)}/reports/generate`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+};
+
+// ============================================================
+// Unified Documentation Generation Agent API (Groq-Backed)
+// ============================================================
+
+export const documentationApi = {
+  getHealth: () => request('/api/v1/documentation/health'),
+
+  getContext: (projectId) =>
+    request(`/api/v1/documentation/projects/${encodeURIComponent(projectId)}/context`),
+
+  generate: ({ projectId, capability, inputs = {} }) =>
+    request('/api/v1/documentation/generate', {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        capability,
+        inputs,
+      }),
+      timeout: 180000,
+    }),
+
+  listByProject: (projectId, capability = '') => {
+    const qs = capability ? `?capability=${encodeURIComponent(capability)}` : '';
+    return request(`/api/v1/documentation/projects/${encodeURIComponent(projectId)}${qs}`);
+  },
+
+  getLatest: (projectId, capability = '') => {
+    const qs = capability ? `?capability=${encodeURIComponent(capability)}` : '';
+    return request(`/api/v1/documentation/projects/${encodeURIComponent(projectId)}/latest${qs}`);
+  },
+
+  getById: (docId) =>
+    request(`/api/v1/documentation/${encodeURIComponent(docId)}`),
+
+  updateDocument: (docId, { title, sections, status }) =>
+    request(`/api/v1/documentation/${encodeURIComponent(docId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title, sections, status }),
+    }),
+
+  regenerateSection: (docId, { sectionKey, instruction = '' }) =>
+    request(`/api/v1/documentation/${encodeURIComponent(docId)}/regenerate-section`, {
+      method: 'POST',
+      body: JSON.stringify({
+        section_key: sectionKey,
+        instruction,
+      }),
+      timeout: 180000,
+    }),
+
+  retryIncomplete: (docId) =>
+    request(`/api/v1/documentation/${encodeURIComponent(docId)}/retry-incomplete`, {
+      method: 'POST',
+      timeout: 180000,
+    }),
+
+  downloadPdf: (docId, fallbackFilename = 'AETHERIS_Documentation.pdf') =>
+    downloadBinaryEndpoint(
+      `/api/v1/documentation/${encodeURIComponent(docId)}/pdf`,
+      fallbackFilename
+    ),
+
+  getTokenUsage: (projectId = '', capability = '') => {
+    const params = new URLSearchParams();
+    if (projectId) params.append('project_id', projectId);
+    if (capability) params.append('capability', capability);
+    const qs = params.toString();
+    return request(`/api/v1/documentation/token-usage${qs ? `?${qs}` : ''}`);
+  },
+};
+
+// ============================================================
+// Risk Assessment & Mitigation Agent API (Groq-Backed)
+// ============================================================
+
+export const riskApi = {
+  getHealth: () => request('/api/v1/risks/health'),
+
+  listByProject: (projectId, { category = '', severity = '', status = '' } = {}) => {
+    const params = new URLSearchParams();
+    if (category) params.append('category', category);
+    if (severity) params.append('severity', severity);
+    if (status) params.append('status', status);
+    const qs = params.toString();
+    return request(`/api/v1/risks/projects/${encodeURIComponent(projectId)}${qs ? `?${qs}` : ''}`);
+  },
+
+  assessRisks: (projectId, scenario = '') =>
+    request(`/api/v1/risks/projects/${encodeURIComponent(projectId)}/assess`, {
+      method: 'POST',
+      body: JSON.stringify({ scenario, include_progress_context: true }),
+      timeout: 120000,
+    }),
+
+  monitorRisks: (projectId) =>
+    request(`/api/v1/risks/projects/${encodeURIComponent(projectId)}/monitor`, {
+      method: 'POST',
+      timeout: 120000,
+    }),
+
+  createManualRisk: (projectId, payload) =>
+    request(`/api/v1/risks/projects/${encodeURIComponent(projectId)}/manual`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getRisk: (riskId) => request(`/api/v1/risks/${encodeURIComponent(riskId)}`),
+
+  updateRisk: (riskId, updates) =>
+    request(`/api/v1/risks/${encodeURIComponent(riskId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(updates),
+    }),
+
+  updateChecklist: (riskId, stepIndex, done) =>
+    request(`/api/v1/risks/${encodeURIComponent(riskId)}/checklist`, {
+      method: 'PATCH',
+      body: JSON.stringify({ step_index: stepIndex, done }),
+    }),
+
+  reassessRisk: (riskId, payload = {}) =>
+    request(`/api/v1/risks/${encodeURIComponent(riskId)}/reassess`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeout: 120000,
+    }),
+
+  createTaskFromMitigation: (riskId, { stepIndex, confirmed = false, priority = 'P1', dueDate = null }) =>
+    request(`/api/v1/risks/${encodeURIComponent(riskId)}/create-task`, {
+      method: 'POST',
+      body: JSON.stringify({ step_index: stepIndex, confirmed, priority, due_date: dueDate }),
+    }),
+
+  deleteRisk: (riskId) =>
+    request(`/api/v1/risks/${encodeURIComponent(riskId)}`, { method: 'DELETE' }),
+};
+
+// ============================================================
+// Technology Stack Recommendation Agent API (Shared Groq)
+// ============================================================
+
+export const techStackApi = {
+  getHealth: () => request('/api/v1/tech-stack/health'),
+
+  getState: (projectId) =>
+    request(`/api/v1/tech-stack/projects/${encodeURIComponent(projectId)}`),
+
+  recommend: (projectId, preferences = null) =>
+    request(`/api/v1/tech-stack/projects/${encodeURIComponent(projectId)}/recommend`, {
+      method: 'POST',
+      body: JSON.stringify(preferences ? { preferences } : {}),
+      timeout: 120000,
+    }),
+
+  saveSelection: (projectId, technologies = [], assessTechRisks = false) =>
+    request(`/api/v1/tech-stack/projects/${encodeURIComponent(projectId)}/select`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        selected_technologies: technologies,
+        assess_tech_risks: assessTechRisks,
+      }),
+      timeout: 120000,
+    }),
 };

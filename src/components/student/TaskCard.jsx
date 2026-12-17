@@ -22,6 +22,7 @@ export const TaskCard = ({ task, onInspect }) => {
     backlog: 'in_progress',
     in_progress: 'in_review',
     in_review: 'completed',
+    blocked: 'in_progress',
     completed: 'backlog'
   };
 
@@ -29,6 +30,7 @@ export const TaskCard = ({ task, onInspect }) => {
     completed: 'in_review',
     in_review: 'in_progress',
     in_progress: 'backlog',
+    blocked: 'backlog',
     backlog: 'completed'
   };
 
@@ -63,6 +65,9 @@ export const TaskCard = ({ task, onInspect }) => {
           )}
           {task.is_delayed && (
             <Badge variant="coral" size="xs">DELAYED</Badge>
+          )}
+          {task.status === 'blocked' && (
+            <Badge variant="amber" size="xs">BLOCKED</Badge>
           )}
           <span className="text-[10px] font-mono-tabular text-[#94A3B8]">{task.id}</span>
         </div>

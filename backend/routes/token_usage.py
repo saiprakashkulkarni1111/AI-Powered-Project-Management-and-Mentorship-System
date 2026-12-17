@@ -123,6 +123,8 @@ def _authorize_project_access(db, project_id: str, uid: str, role: str) -> tuple
 def _parse_scope_args(db, uid: str, role: str):
     project_id = (request.args.get("project_id") or "").strip() or None
     agent = (request.args.get("agent") or "").strip() or None
+    conversation_id = (request.args.get("conversation_id") or "").strip() or None
+    turn_id = (request.args.get("turn_id") or "").strip() or None
     requested_uid = (request.args.get("user_id") or "").strip() or None
     try:
         limit = int(request.args.get("limit", 50))
@@ -146,6 +148,8 @@ def _parse_scope_args(db, uid: str, role: str):
             "user_id": requested_uid,
             "project_id": project_id,
             "agent": agent,
+            "conversation_id": conversation_id,
+            "turn_id": turn_id,
             "allowed_project_ids": None,
             "limit": limit,
             "offset": offset,
@@ -157,6 +161,8 @@ def _parse_scope_args(db, uid: str, role: str):
         "user_id": uid,
         "project_id": project_id,
         "agent": agent,
+        "conversation_id": conversation_id,
+        "turn_id": turn_id,
         "allowed_project_ids": None if project_id else allowed_pids,
         "limit": limit,
         "offset": offset,
@@ -260,4 +266,34 @@ def get_token_usage_history_endpoint():
         "limit": scope_args["limit"],
         "offset": scope_args["offset"],
         "summary": data["summary"],
+        "by_turn": data["by_turn"],
+        "by_conversation": data["by_conversation"],
+    }), 200
+
+
+@token_usage_bp.route("/api/v1/token-usage/turns", methods=["GET"])
+@token_usage_bp.route("/api/token-usage/turns", methods=["GET"])
+def get_token_usage_by_turn_endpoint():
+    """Return strictly separated per-turn and per-conversation token usage."""
+    db = get_mongo_db()
+    if db is None:
+        return jsonify({"success": False, "error": "Database unavailable."}), 503
+    uid, role = _current_session_identity(db)
+    if not uid:
+        return jsonify({"success": False, "error": "Authentication required."}), 401
+
+    scope_args, err_resp = _parse_scope_args(db, uid, role)
+    if err_resp:
+        return err_resp
+
+    data = aggregate_token_usage(db, **scope_args)
+    return jsonify({
+        "success": True,
+        "scope": "per_turn",
+        "turns": data["by_turn"],
+        "total_turns": data["total_turns_count"],
+        "by_conversation": data["by_conversation"],
+        "summary": data["summary"],
+        "limit": scope_args["limit"],
+        "offset": scope_args["offset"],
     }), 200

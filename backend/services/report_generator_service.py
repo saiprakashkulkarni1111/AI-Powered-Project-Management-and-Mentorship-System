@@ -143,6 +143,7 @@ class ReportGeneratorService:
 
         DocumentRepository.create_document({
             "id": f"doc_{report_id}",
+            "document_id": f"doc_{report_id}",
             "project_id": str(project_id),
             "student_id": str(student_id),
             "name": f"{r_type.capitalize()}_Report_v{version}.pdf",

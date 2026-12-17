@@ -12,7 +12,10 @@ import {
   CalendarDays,
   ShieldCheck,
   Sparkles,
-  Trash2
+  Trash2,
+  Users,
+  Plus,
+  Save
 } from 'lucide-react';
 
 export const ProjectDiscoveryWorkspace = () => {
@@ -22,6 +25,7 @@ export const ProjectDiscoveryWorkspace = () => {
     createProject,
     switchProject,
     deleteStudentProject,
+    updateProjectTeamProfiles,
     studentProfile,
     projectBlueprint,
     activeWorkflow,
@@ -40,6 +44,56 @@ export const ProjectDiscoveryWorkspace = () => {
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+
+  // Active Project Team Profiles Editor
+  const [teamDraft, setTeamDraft] = useState([]);
+  const [memberName, setMemberName] = useState('');
+  const [memberRole, setMemberRole] = useState('Developer');
+  const [memberSkills, setMemberSkills] = useState('');
+  const [memberResp, setMemberResp] = useState('');
+  const [memberAvail, setMemberAvail] = useState('');
+  const [savingTeam, setSavingTeam] = useState(false);
+  const [teamNotice, setTeamNotice] = useState('');
+
+  React.useEffect(() => {
+    setTeamDraft(Array.isArray(project?.teamProfiles) && project.teamProfiles.length > 0 ? project.teamProfiles : (project?.team || []));
+    setTeamNotice('');
+  }, [project?.id, project?.teamProfiles]);
+
+  const handleAddTeamDraft = () => {
+    if (!memberName.trim()) return;
+    const skillsArr = memberSkills.split(',').map((s) => s.trim()).filter(Boolean);
+    setTeamDraft((prev) => [
+      ...prev,
+      {
+        id: `member-${prev.length + 1}-${Date.now().toString(36)}`,
+        name: memberName.trim(),
+        role: memberRole.trim() || 'Team Member',
+        skills: skillsArr,
+        responsibility: memberResp.trim(),
+        availability: memberAvail.trim(),
+      },
+    ]);
+    setMemberName('');
+    setMemberSkills('');
+    setMemberResp('');
+    setMemberAvail('');
+  };
+
+  const handleSaveTeamProfiles = async () => {
+    if (!project?.id || teamDraft.length === 0) return;
+    setSavingTeam(true);
+    setError('');
+    setTeamNotice('');
+    try {
+      await updateProjectTeamProfiles(teamDraft);
+      setTeamNotice('Team profiles saved in MongoDB Atlas for Mentor & Progress tracking.');
+    } catch (err) {
+      setError(err.message || 'Failed to save team profiles.');
+    } finally {
+      setSavingTeam(false);
+    }
+  };
 
   const handleCreate = async (e) => {
     e.preventDefault();
@@ -342,6 +396,110 @@ export const ProjectDiscoveryWorkspace = () => {
           )}
         </div>
       </div>
+
+      {/* Team Profiles Manager for Active Project */}
+      {project?.id && (
+        <div className="glass-panel rounded-2xl p-5 border-white/[0.08] space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <Users className="w-4 h-4 text-[#00F2FE]" /> Project Team Profiles ({teamDraft.length})
+              </h3>
+              <p className="text-[11px] text-[#94A3B8] mt-0.5">
+                Descriptive teammate records for task distribution, workload analytics, and team-aware Conversational Mentor guidance (not separate login accounts).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleSaveTeamProfiles}
+              disabled={savingTeam || teamDraft.length === 0}
+              className="px-3.5 py-1.5 rounded-xl bg-[#10B981] text-[#06070B] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Save className="w-3.5 h-3.5" /> {savingTeam ? 'Saving...' : 'Save Team Profiles'}
+            </button>
+          </div>
+
+          {teamNotice && (
+            <div className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-xs text-emerald-200">
+              {teamNotice}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+            <input
+              value={memberName}
+              onChange={(e) => setMemberName(e.target.value)}
+              placeholder="Teammate name *"
+              className="text-xs px-3 py-2 rounded-lg glass-input text-white"
+            />
+            <input
+              value={memberRole}
+              onChange={(e) => setMemberRole(e.target.value)}
+              placeholder="Role (e.g. Backend Dev)"
+              className="text-xs px-3 py-2 rounded-lg glass-input text-white"
+            />
+            <input
+              value={memberSkills}
+              onChange={(e) => setMemberSkills(e.target.value)}
+              placeholder="Skills (Python, React)"
+              className="text-xs px-3 py-2 rounded-lg glass-input text-white"
+            />
+            <input
+              value={memberResp}
+              onChange={(e) => setMemberResp(e.target.value)}
+              placeholder="Responsibility"
+              className="text-xs px-3 py-2 rounded-lg glass-input text-white"
+            />
+            <div className="flex gap-2">
+              <input
+                value={memberAvail}
+                onChange={(e) => setMemberAvail(e.target.value)}
+                placeholder="Availability"
+                className="flex-1 min-w-0 text-xs px-2.5 py-2 rounded-lg glass-input text-white"
+              />
+              <button
+                type="button"
+                onClick={handleAddTeamDraft}
+                className="px-3 py-2 rounded-lg bg-[#00F2FE]/15 border border-[#00F2FE]/35 text-xs font-semibold text-[#00F2FE] hover:bg-[#00F2FE]/25 flex items-center gap-1 shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {teamDraft.map((m) => (
+              <div key={m.id} className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.06] flex items-start justify-between gap-2 text-xs">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="font-semibold text-white">{m.name}</span>
+                    <Badge variant="glacier" size="xs">{m.role || 'Member'}</Badge>
+                  </div>
+                  {m.responsibility && <p className="text-[11px] text-[#CBD5E1]">{m.responsibility}</p>}
+                  {m.availability && <p className="text-[10px] text-[#94A3B8]">Availability: {m.availability}</p>}
+                  {Array.isArray(m.skills) && m.skills.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {m.skills.map((s) => (
+                        <span key={s} className="px-1.5 py-0.5 rounded bg-white/[0.05] text-[10px] text-[#94A3B8]">{s}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                {teamDraft.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setTeamDraft((prev) => prev.filter((x) => x.id !== m.id))}
+                    className="text-[#94A3B8] hover:text-rose-400 p-1"
+                    title="Remove teammate"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

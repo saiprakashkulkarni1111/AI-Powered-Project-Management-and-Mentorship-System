@@ -66,8 +66,12 @@ def _register_and_login(client, name: str, email: str, password: str = "StrongPa
 def test_agent_registry_reflects_final_integration_state():
     tech = AgentRegistry.get_metadata("Tech Stack Recommendation Agent")
     assert tech is not None
-    assert tech.is_available is False
-    assert tech.status_label == "awaiting_integration"
+    assert tech.is_available is True
+    assert tech.status_label == "active"
+    assert tech.execution_method == "recommend_tech_stack"
+    assert callable(AgentRegistry.get_executor("Tech Stack Recommendation Agent"))
+
+    assert AgentRegistry.get_metadata("Roadmap Agent") is None
 
     milestone = AgentRegistry.get_metadata("Milestone and Timeline Planning Agent")
     assert milestone is not None

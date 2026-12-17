@@ -93,6 +93,50 @@ export const CommandPalette = () => {
         }
       },
       {
+        id: 'cmd-ai-mentor',
+        title: 'Conversational Mentor: Open AI Mentor & Check-ins',
+        category: 'AI Agents',
+        icon: Sparkles,
+        accent: 'glacier',
+        action: () => {
+          setRole('student');
+          setActiveStudentView('mentor');
+        }
+      },
+      {
+        id: 'cmd-ai-progress',
+        title: 'Progress Tracker: Health, Blockers & Timeline Adjustments',
+        category: 'AI Agents',
+        icon: Layers,
+        accent: 'glacier',
+        action: () => {
+          setRole('student');
+          setActiveStudentView('progress_tracker');
+        }
+      },
+      {
+        id: 'cmd-ai-documentation',
+        title: 'Documentation Agent: Synopsis, Methodology & Progress Reports',
+        category: 'AI Agents',
+        icon: FileText,
+        accent: 'glacier',
+        action: () => {
+          setRole('student');
+          setActiveStudentView('documentation');
+        }
+      },
+      {
+        id: 'cmd-ai-risks-agent',
+        title: 'Risk Assessment Agent: Identify, Score & Mitigate Project Risks',
+        category: 'AI Agents',
+        icon: ShieldCheck,
+        accent: 'amber',
+        action: () => {
+          setRole('student');
+          setActiveStudentView('risks');
+        }
+      },
+      {
         id: 'cmd-skills',
         title: 'Skill Assessment: Evaluate Verified Student Skills',
         category: 'Workspaces',

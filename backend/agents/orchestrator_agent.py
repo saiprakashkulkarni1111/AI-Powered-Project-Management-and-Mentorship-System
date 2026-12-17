@@ -92,7 +92,6 @@ class OrchestratorAgent:
                 WorkflowStage.SCOPE.value,
                 WorkflowStage.TECH_STACK.value,
                 WorkflowStage.MILESTONES.value,
-                WorkflowStage.ROADMAP.value,
             ],
             failed_stages=[],
             pending_student_action=StudentActionType.NONE,
@@ -421,7 +420,7 @@ class OrchestratorAgent:
         completed_stages = list(set(wf.get("completed_stages", []) + [WorkflowStage.SCOPE.value]))
         unavailable_stages = list(set((wf.get("unavailable_stages") or []) + [WorkflowStage.TECH_STACK.value]))
         pending_stages = [
-            s for s in (wf.get("pending_stages") or [WorkflowStage.MILESTONES.value, WorkflowStage.ROADMAP.value])
+            s for s in (wf.get("pending_stages") or [WorkflowStage.MILESTONES.value])
             if s not in completed_stages and s not in unavailable_stages
         ]
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -538,7 +537,7 @@ class OrchestratorAgent:
         completed_stages = list(set((wf.get("completed_stages") or []) + [WorkflowStage.MILESTONES.value]))
         unavailable_stages = list(set((wf.get("unavailable_stages") or []) + [WorkflowStage.TECH_STACK.value]))
         pending_stages = [
-            s for s in (wf.get("pending_stages") or [WorkflowStage.ROADMAP.value])
+            s for s in (wf.get("pending_stages") or [])
             if s not in completed_stages and s not in unavailable_stages
         ]
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -555,7 +554,7 @@ class OrchestratorAgent:
             "unavailable_stages": unavailable_stages,
             "completed_stages": completed_stages,
             "pending_stages": pending_stages,
-            "current_stage": WorkflowStage.ROADMAP.value,
+            "current_stage": WorkflowStage.MILESTONES.value,
             "workflow_status": WorkflowStatus.COMPLETED.value,
             "completed_at": now_iso,
             "pending_student_action": StudentActionType.NONE.value,

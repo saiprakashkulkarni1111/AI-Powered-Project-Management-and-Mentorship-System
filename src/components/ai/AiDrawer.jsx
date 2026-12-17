@@ -18,6 +18,8 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { Badge } from '../common/Badge';
+import { MarkdownRenderer } from '../common/MarkdownRenderer';
+import { TurnTokenBadge } from '../common/TurnTokenBadge';
 
 export const AiDrawer = () => {
   const { 
@@ -27,7 +29,9 @@ export const AiDrawer = () => {
     setAiActiveTab,
     recommendations,
     applyRecommendationToBoard,
-    addTask
+    sendMentorMessage,
+    mentorMessages,
+    setActiveStudentView
   } = useApp();
 
   const [generatingRoadmap, setGeneratingRoadmap] = useState(false);
@@ -36,7 +40,8 @@ export const AiDrawer = () => {
   const [riskScanDone, setRiskScanDone] = useState(false);
   const [appliedRecIds, setAppliedRecIds] = useState(new Set());
   const [customPrompt, setCustomPrompt] = useState('');
-  const [streamingResponse, setStreamingResponse] = useState('');
+  const [latestReply, setLatestReply] = useState(null);
+  const [askingMentor, setAskingMentor] = useState(false);
 
   // Handle Apply to Board
   const handleApply = async (recId) => {
@@ -88,21 +93,37 @@ export const AiDrawer = () => {
     }, 1200);
   };
 
-  // Simulate Custom AI Query
-  const handleSendPrompt = () => {
-    if (!customPrompt.trim()) return;
-    const promptText = customPrompt;
+  // Real AI Query via Conversational Mentor Agent
+  const handleSendPrompt = async () => {
+    if (!customPrompt.trim() || askingMentor) return;
+    const promptText = customPrompt.trim();
     setCustomPrompt('');
-    setStreamingResponse('Analyzing Capstone context, codebase telemetry, and IEEE requirements...');
-    setTimeout(() => {
-      setStreamingResponse(
-        `Based on your current TensorRT 8.6 pipeline in branch main:\n\n` +
-        `1. Recommendation: Utilize CUDA streams to decouple CSI frame ingestion from INT8 inference. This will recover ~3.2ms per frame.\n` +
-        `2. Thermal Safeguard: Add a tegrastats monitor threshold at 80°C to drop non-critical secondary bounding box overlays before the OS forces frequency throttling.\n` +
-        `3. Academic Reference: Cite 'TensorRT Embedded Optimization Patterns for Autonomous Roadway Nodes (IEEE Micro 2025)'.`
+    setAskingMentor(true);
+    setLatestReply(null);
+    try {
+      const reply = await sendMentorMessage(promptText);
+      setLatestReply(
+        reply || {
+          content: 'Response recorded.',
+          token_usage: null,
+          model_used: null,
+        }
       );
-    }, 1200);
+    } catch (err) {
+      setLatestReply({
+        content: `Error: ${err.message || 'Unable to reach Conversational Mentor Agent.'}`,
+        isError: true,
+      });
+    } finally {
+      setAskingMentor(false);
+    }
   };
+
+  const displayedMentorTurn =
+    latestReply ||
+    [...(mentorMessages || [])]
+      .reverse()
+      .find((m) => m && m.role !== 'student' && m.content);
 
   return (
     <AnimatePresence>
@@ -463,25 +484,42 @@ export const AiDrawer = () => {
                     type="text"
                     placeholder="e.g. How to structure section 4.2 in LaTeX?"
                     value={customPrompt}
+                    disabled={askingMentor}
                     onChange={(e) => setCustomPrompt(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && handleSendPrompt()}
-                    className="flex-1 text-xs px-3 py-2 rounded-lg glass-input text-[#F1F5F9]"
+                    className="flex-1 text-xs px-3 py-2 rounded-lg glass-input text-[#F1F5F9] disabled:opacity-60"
                   />
                   <button
+                    type="button"
+                    disabled={askingMentor || !customPrompt.trim()}
                     onClick={handleSendPrompt}
-                    className="px-3 py-2 rounded-lg bg-[#F59E0B]/20 hover:bg-[#F59E0B]/30 text-[#F59E0B] border border-[#F59E0B]/40 text-xs font-medium transition-all"
+                    className="px-3 py-2 rounded-lg bg-[#F59E0B]/20 hover:bg-[#F59E0B]/30 text-[#F59E0B] border border-[#F59E0B]/40 text-xs font-medium transition-all disabled:opacity-50"
                   >
-                    Ask
+                    {askingMentor ? '...' : 'Ask'}
                   </button>
                 </div>
 
-                {streamingResponse && (
+                {askingMentor && (
+                  <div className="p-3 rounded-lg bg-white/[0.03] border border-white/[0.08] text-xs text-[#94A3B8] flex items-center gap-2">
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#F59E0B]" />
+                    <span>Processing your request...</span>
+                  </div>
+                )}
+
+                {!askingMentor && displayedMentorTurn && (
                   <motion.div
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
-                    className="p-3 rounded-lg bg-white/[0.03] border border-[#F59E0B]/30 text-xs text-[#94A3B8] whitespace-pre-wrap leading-relaxed font-mono-tabular"
+                    className="p-3 rounded-lg bg-white/[0.03] border border-[#F59E0B]/30 space-y-2.5"
                   >
-                    {streamingResponse}
+                    <MarkdownRenderer content={displayedMentorTurn.content} />
+                    {!displayedMentorTurn.isError && displayedMentorTurn.token_usage && (
+                      <TurnTokenBadge
+                        tokenUsage={displayedMentorTurn.token_usage}
+                        modelUsed={displayedMentorTurn.model_used}
+                        theme="dark"
+                      />
+                    )}
                   </motion.div>
                 )}
               </div>
@@ -490,10 +528,20 @@ export const AiDrawer = () => {
 
             {/* Footer Status */}
             <div className="px-5 py-3 border-t border-white/[0.08] bg-white/[0.02] flex items-center justify-between text-[11px] font-mono-tabular text-[#94A3B8]">
-              <span>Tokens: 1,420,891 used</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setAiDrawerOpen(false);
+                  setActiveStudentView('mentor');
+                }}
+                className="text-[#00F2FE] hover:underline flex items-center gap-1"
+              >
+                <span>Open Full Mentor Workspace</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
               <span className="text-[#F59E0B] flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B] animate-pulse" />
-                Model: Groq Llama 3.3 70B
+                Groq AI Engine
               </span>
             </div>
           </motion.aside>

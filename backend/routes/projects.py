@@ -19,7 +19,7 @@ from repositories.task_repository import TaskRepository
 from repositories.milestone_repository import MilestoneRepository
 from repositories.document_repository import DocumentRepository
 from repositories.user_repository import UserRepository
-from services.mongodb_service import get_mongo_db, serialize_mongo_doc
+from services.mongodb_service import MONGO_CONNECTIVITY_ERRORS, get_mongo_db, serialize_mongo_doc
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +53,7 @@ def list_student_projects():
             "count": len(projects),
             "data": projects
         }), 200
-    except ConnectionError as db_err:
+    except MONGO_CONNECTIVITY_ERRORS as db_err:
         return jsonify({"success": False, "error": str(db_err)}), 503
     except Exception as exc:
         logger.error(f"Error fetching projects for student {uid}: {exc}")
@@ -89,7 +89,7 @@ def save_student_project():
         }), 201
     except PermissionError as perm_err:
         return jsonify({"success": False, "error": str(perm_err)}), 403
-    except ConnectionError as db_err:
+    except MONGO_CONNECTIVITY_ERRORS as db_err:
         return jsonify({"success": False, "error": str(db_err)}), 503
     except Exception as exc:
         logger.error(f"Error saving project for student {uid}: {exc}")
@@ -113,6 +113,8 @@ def get_student_project(project_id):
             }), 404
 
         return jsonify({"success": True, "data": project}), 200
+    except MONGO_CONNECTIVITY_ERRORS as db_err:
+        return jsonify({"success": False, "error": str(db_err)}), 503
     except Exception as exc:
         logger.error(f"Error fetching project {project_id}: {exc}")
         return jsonify({"success": False, "error": "Failed to retrieve project."}), 500
@@ -126,7 +128,14 @@ def patch_student_project(project_id):
     if not uid:
         return jsonify({"success": False, "error": "Authentication required."}), 401
 
-    existing = project_repo.get_project_by_id(project_id, student_id=uid)
+    try:
+        existing = project_repo.get_project_by_id(project_id, student_id=uid)
+    except MONGO_CONNECTIVITY_ERRORS as db_err:
+        return jsonify({"success": False, "error": str(db_err)}), 503
+    except Exception as exc:
+        logger.error(f"Error loading project {project_id} for update: {exc}")
+        return jsonify({"success": False, "error": "Failed to retrieve project."}), 500
+
     if not existing:
         return jsonify({"success": False, "error": f"Project '{project_id}' not found or unauthorized."}), 404
 
@@ -142,11 +151,77 @@ def patch_student_project(project_id):
         return jsonify({"success": True, "message": "Project updated.", "data": updated}), 200
     except PermissionError as perm_err:
         return jsonify({"success": False, "error": str(perm_err)}), 403
-    except ConnectionError as db_err:
+    except MONGO_CONNECTIVITY_ERRORS as db_err:
         return jsonify({"success": False, "error": str(db_err)}), 503
     except Exception as exc:
         logger.error(f"Error patching project {project_id}: {exc}")
         return jsonify({"success": False, "error": "Failed to update project."}), 500
+
+
+@projects_bp.route("/api/projects/<project_id>/team", methods=["GET", "PUT", "PATCH"])
+@projects_bp.route("/api/v1/projects/<project_id>/team", methods=["GET", "PUT", "PATCH"])
+def project_team_profiles(project_id):
+    """Get or update descriptive team member profiles (`team_profiles`) for an owned project."""
+    uid = get_authenticated_user_id()
+    if not uid:
+        return jsonify({"success": False, "error": "Authentication required."}), 401
+
+    try:
+        from services.milestone_service import (
+            ValidationError as MsValidationError,
+            _resolve_project_members,
+            get_authenticated_user,
+            update_project_team,
+        )
+
+        db = get_mongo_db()
+        if db is None:
+            return jsonify({"success": False, "error": "MongoDB Atlas unavailable."}), 503
+
+        existing = project_repo.get_project_by_id(project_id, student_id=uid)
+        if not existing:
+            any_proj = project_repo.get_project_by_id(project_id, student_id=None)
+            if any_proj:
+                return jsonify({"success": False, "error": "Unauthorized: you do not own this project."}), 403
+            return jsonify({"success": False, "error": f"Project '{project_id}' not found."}), 404
+
+        raw_proj = db[Config.MONGODB_COLLECTION_PROJECTS].find_one(
+            {"$or": [{"project_id": str(existing.get("project_id") or project_id)}, {"id": str(project_id)}]}
+        ) or existing
+        user_doc = get_authenticated_user(db, uid)
+
+        if request.method == "GET":
+            members = _resolve_project_members(db, raw_proj)
+            return jsonify({
+                "success": True,
+                "data": {
+                    "project_id": existing.get("project_id") or project_id,
+                    "members": members,
+                    "team_size": len(members),
+                    "has_team_profiles": bool(raw_proj.get("team_profiles")),
+                },
+            }), 200
+
+        body = request.get_json(silent=True) or {}
+        try:
+            updated_members = update_project_team(db, raw_proj, user_doc, body)
+        except MsValidationError as val_err:
+            return jsonify({"success": False, "error": val_err.message}), 400
+
+        return jsonify({
+            "success": True,
+            "data": {
+                "project_id": existing.get("project_id") or project_id,
+                "members": updated_members,
+                "team_size": len(updated_members),
+                "has_team_profiles": True,
+            },
+        }), 200
+    except MONGO_CONNECTIVITY_ERRORS as db_err:
+        return jsonify({"success": False, "error": str(db_err)}), 503
+    except Exception as exc:
+        logger.error(f"Error managing project team for {project_id}: {exc}", exc_info=True)
+        return jsonify({"success": False, "error": "Failed to manage project team."}), 500
 
 
 @projects_bp.route("/api/projects/<project_id>", methods=["DELETE"])
@@ -272,7 +347,7 @@ def get_project_dashboard_summary(project_id):
                 "recent_activity": activity[:12],
             }
         }), 200
-    except ConnectionError as db_err:
+    except MONGO_CONNECTIVITY_ERRORS as db_err:
         return jsonify({"success": False, "error": str(db_err)}), 503
     except Exception as exc:
         logger.error(f"Dashboard summary error for {project_id}: {exc}", exc_info=True)

@@ -95,21 +95,23 @@ def init_default_registry():
         )
     )
 
-    # 4. Tech Stack Recommendation Agent (Frontend Preview Integrated; AI Backend Pending)
+    # 4. Tech Stack Recommendation Agent (Active - Connected to Groq + MongoDB)
+    from services.tech_stack_service import tech_stack_registry_executor
+
     AgentRegistry.register(
         AgentContractMetadata(
             agent_name="Tech Stack Recommendation Agent",
-            description="Frontend preview and manual technology selection integrated; awaiting teammate backend AI recommendation service.",
+            description="Generates structured academic technology stack recommendations grounded in domain, team skills, duration, budget, feasibility, and scope.",
             required_inputs=[
-                "approved_project_statement", "student_skills", "feasibility_report",
-                "scope_report", "required_concepts", "functional_requirements", "constraints"
+                "project_id", "student_id"
             ],
             output_schema="TechStackRecommendationReport",
-            execution_method="awaiting_teammate_adapter",
+            execution_method="recommend_tech_stack",
             dependencies=["Scope Definition Agent"],
-            is_available=False,
-            status_label="awaiting_integration",
-        )
+            is_available=True,
+            status_label="active",
+        ),
+        executor=tech_stack_registry_executor,
     )
 
     # 5. Milestone and Timeline Planning Agent (Integrated)
@@ -129,19 +131,64 @@ def init_default_registry():
         )
     )
 
-    # 6. Roadmap Agent (Planned Teammate Agent)
+    # 6. Risk Assessment Agent (Active - Milestone 3 Integrated)
+    from services.risk_assessment_service import risk_assessment_coordinator_executor
+
     AgentRegistry.register(
         AgentContractMetadata(
-            agent_name="Roadmap Agent",
-            description="Synthesizes end-to-end development roadmap, dependency graph, risk mitigations, and submission milestones.",
+            agent_name="Risk Assessment Agent",
+            description="Evaluates technical blockers, delays, security, schedule, and project risks with deterministic L*I scoring, mitigation checklists, monitoring, and Groq analysis.",
             required_inputs=[
-                "project_scope", "technology_stack", "milestones", "dependencies", "deliverables"
+                "project_id", "student_id", "blockers", "delayed_tasks", "feasibility_concerns"
             ],
-            output_schema="ProjectRoadmapReport",
-            execution_method="awaiting_teammate_adapter",
+            output_schema="RiskAssessmentReport",
+            execution_method="assess_project_risks",
+            dependencies=["Progress Tracking Agent"],
+            is_available=True,
+            status_label="active",
+        ),
+        executor=risk_assessment_coordinator_executor,
+    )
+
+    # 8. Progress Tracking Agent (Active - Milestone 3)
+    AgentRegistry.register(
+        AgentContractMetadata(
+            agent_name="Progress Tracking Agent",
+            description="Monitors task/milestone execution, computes deterministic completion, evaluates health, forecasts completion, detects delays/blockers, and proposes approved timeline adjustments.",
+            required_inputs=["project_id", "student_id"],
+            output_schema="ProgressEvaluationSnapshot",
+            execution_method="evaluate_project_progress",
             dependencies=["Milestone and Timeline Planning Agent"],
-            is_available=False,
-            status_label="awaiting_integration",
+            is_available=True,
+            status_label="active",
+        )
+    )
+
+    # 9. Conversational Mentor Agent (Active - Milestone 3)
+    AgentRegistry.register(
+        AgentContractMetadata(
+            agent_name="Conversational Mentor Agent",
+            description="Context-aware, guardrail-enforced academic mentor using native Groq function calling for check-ins, guidance, task/milestone actions, blockers, and summaries.",
+            required_inputs=["project_id", "student_id", "message"],
+            output_schema="MentorChatTurnResponse",
+            execution_method="process_student_turn",
+            dependencies=["Progress Tracking Agent", "Scope Definition Agent"],
+            is_available=True,
+            status_label="active",
+        )
+    )
+
+    # 10. Documentation Generation Agent (Active - Milestone 3)
+    AgentRegistry.register(
+        AgentContractMetadata(
+            agent_name="Documentation Generation Agent",
+            description="Generates academic Synopsis, Methodology, and Progress Reports backed by Groq, Progress Tracking metrics, Project Risks, version history, and PDF export.",
+            required_inputs=["project_id", "student_id", "capability"],
+            output_schema="GeneratedDocumentationRecord",
+            execution_method="generate_document",
+            dependencies=["Feasibility Agent", "Scope Definition Agent", "Progress Tracking Agent"],
+            is_available=True,
+            status_label="active",
         )
     )
 

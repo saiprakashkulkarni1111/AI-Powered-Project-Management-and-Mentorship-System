@@ -11,7 +11,8 @@ import {
   Search,
   X,
   Trash2,
-  Activity
+  Activity,
+  Ban
 } from 'lucide-react';
 
 export const KanbanBoard = () => {
@@ -39,6 +40,9 @@ export const KanbanBoard = () => {
   const [editStatus, setEditStatus] = useState('backlog');
   const [editDueDate, setEditDueDate] = useState('');
   const [editSubtasks, setEditSubtasks] = useState([]);
+  const [editDependencies, setEditDependencies] = useState([]);
+  const [editEvidenceUrl, setEditEvidenceUrl] = useState('');
+  const [editEvidenceNotes, setEditEvidenceNotes] = useState('');
   const [newSubInput, setNewSubInput] = useState('');
   const [taskLogs, setTaskLogs] = useState([]);
   const [savingEdit, setSavingEdit] = useState(false);
@@ -52,6 +56,9 @@ export const KanbanBoard = () => {
     setEditStatus(task.status || 'backlog');
     setEditDueDate(task.dueDate || '');
     setEditSubtasks(task.subtasks || []);
+    setEditDependencies(Array.isArray(task.dependencies) ? task.dependencies : []);
+    setEditEvidenceUrl(task.completion_evidence?.repo_or_commit_url || '');
+    setEditEvidenceNotes(task.completion_evidence?.implementation_summary || '');
     setTaskLogs([]);
     try {
       const res = await api.getTaskActivity(task.id);
@@ -72,6 +79,7 @@ export const KanbanBoard = () => {
     setSavingEdit(true);
     try {
       const matchedMs = milestones.find((m) => m.title === editMilestone);
+      const hasEvidence = editEvidenceUrl.trim() || editEvidenceNotes.trim();
       await updateTaskDetails(editingTask.id, {
         title: editTitle.trim(),
         description: editDesc.trim(),
@@ -80,7 +88,16 @@ export const KanbanBoard = () => {
         milestone: editMilestone,
         milestone_id: matchedMs?.id || null,
         dueDate: editDueDate,
-        subtasks: editSubtasks
+        subtasks: editSubtasks,
+        dependencies: editDependencies,
+        ...(hasEvidence
+          ? {
+              completion_evidence: {
+                repo_or_commit_url: editEvidenceUrl.trim(),
+                implementation_summary: editEvidenceNotes.trim(),
+              },
+            }
+          : {}),
       });
       setEditingTask(null);
     } finally {
@@ -92,6 +109,7 @@ export const KanbanBoard = () => {
     { id: 'backlog', title: 'Backlog', icon: CircleDot, accent: 'slate' },
     { id: 'in_progress', title: 'In Progress', icon: Clock, accent: 'glacier' },
     { id: 'in_review', title: 'In Review', icon: AlertCircle, accent: 'amber' },
+    { id: 'blocked', title: 'Blocked', icon: Ban, accent: 'coral' },
     { id: 'completed', title: 'Completed', icon: CheckCircle2, accent: 'emerald' }
   ];
 
@@ -161,8 +179,8 @@ export const KanbanBoard = () => {
         </span>
       </div>
 
-      {/* Kanban 4-Column Board */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* Kanban 5-Column Board */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
         {columns.map((col) => {
           const Icon = col.icon;
           const columnTasks = filteredTasks.filter((t) => t.status === col.id);
@@ -268,6 +286,7 @@ export const KanbanBoard = () => {
                     <option value="backlog">Backlog</option>
                     <option value="in_progress">In Progress</option>
                     <option value="in_review">In Review</option>
+                    <option value="blocked">Blocked</option>
                     <option value="completed">Completed</option>
                   </select>
                 </div>
@@ -339,6 +358,50 @@ export const KanbanBoard = () => {
                       </button>
                     </div>
                   ))}
+                </div>
+              </div>
+
+              {/* Optional Dependencies & Completion Evidence */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label className="text-[11px] text-[#94A3B8] block mb-1">Prerequisite Dependencies (Optional)</label>
+                  <select
+                    multiple
+                    value={editDependencies}
+                    onChange={(e) =>
+                      setEditDependencies(Array.from(e.target.selectedOptions, (opt) => opt.value))
+                    }
+                    className="w-full h-20 text-xs px-2.5 py-1.5 rounded-lg bg-[#0B0D12] text-white border border-white/[0.12]"
+                  >
+                    {tasks
+                      .filter((t) => t.id !== editingTask.id)
+                      .map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.title} ({t.status})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div className="space-y-2">
+                  <div>
+                    <label className="text-[11px] text-[#94A3B8] block mb-1">Completion Evidence URL (Optional)</label>
+                    <input
+                      type="url"
+                      value={editEvidenceUrl}
+                      onChange={(e) => setEditEvidenceUrl(e.target.value)}
+                      placeholder="https://github.com/org/repo/commit/..."
+                      className="w-full text-xs px-2.5 py-1.5 rounded-lg glass-input text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-[#94A3B8] block mb-1">Implementation / Testing Notes (Optional)</label>
+                    <input
+                      value={editEvidenceNotes}
+                      onChange={(e) => setEditEvidenceNotes(e.target.value)}
+                      placeholder="Summary or test results..."
+                      className="w-full text-xs px-2.5 py-1.5 rounded-lg glass-input text-white"
+                    />
+                  </div>
                 </div>
               </div>
 

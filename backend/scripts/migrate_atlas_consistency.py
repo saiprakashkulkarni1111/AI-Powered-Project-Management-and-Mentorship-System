@@ -21,7 +21,80 @@ if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
 from config import Config
+from repositories.document_repository import DocumentRepository
 from services.mongodb_service import get_mongo_db, verify_mongo_connection
+
+
+def audit_documents_consistency(target_db, dry_run: bool = True) -> Dict[str, Any]:
+    """
+    Non-destructive audit for `documents` and `documentation_reports` consistency.
+    Detects:
+      - missing / null / invalid `document_id` or `id` values in `documents`
+      - `documentation_reports` entries missing `library_document_id` or pointing to missing library records
+      - broken `source_report_id` / `documentation_doc_id` links
+    When `dry_run=False`, safely backfills missing/null `document_id` on `documents` without deleting rows.
+    """
+    doc_col = target_db[Config.MONGODB_COLLECTION_DOCUMENTS]
+    docrep_col = target_db[Config.MONGODB_COLLECTION_DOCUMENTATION_REPORTS]
+    genrep_col = target_db[Config.MONGODB_COLLECTION_GENERATED_REPORTS]
+
+    missing_document_id = []
+    missing_id = []
+    repaired_documents = 0
+    broken_report_links = []
+    unregistered_documentation_reports = []
+
+    for doc in doc_col.find({}):
+        oid_str = str(doc.get("_id"))
+        valid_id = DocumentRepository._normalize_doc_id(doc.get("id"))
+        valid_doc_id = DocumentRepository._normalize_doc_id(doc.get("document_id"))
+        updates: Dict[str, Any] = {}
+
+        if not valid_id:
+            missing_id.append(oid_str)
+            updates["id"] = valid_doc_id or f"doc_mig_{oid_str}"
+        if not valid_doc_id:
+            missing_document_id.append(oid_str)
+            updates["document_id"] = valid_id or updates.get("id") or f"doc_mig_{oid_str}"
+
+        src_rep_id = doc.get("source_report_id")
+        if src_rep_id and not genrep_col.find_one({"report_id": str(src_rep_id)}):
+            broken_report_links.append({"library_doc": valid_id or oid_str, "source_report_id": str(src_rep_id)})
+
+        docgen_id = doc.get("documentation_doc_id")
+        if docgen_id and not docrep_col.find_one({"doc_id": str(docgen_id)}):
+            broken_report_links.append({"library_doc": valid_id or oid_str, "documentation_doc_id": str(docgen_id)})
+
+        if updates and not dry_run:
+            doc_col.update_one({"_id": doc["_id"]}, {"$set": updates})
+            repaired_documents += 1
+
+    for rep in docrep_col.find({}):
+        rep_id = str(rep.get("doc_id") or "")
+        lib_id = DocumentRepository._normalize_doc_id(rep.get("library_document_id"))
+        lib_match = None
+        if lib_id:
+            lib_match = doc_col.find_one({"$or": [{"id": lib_id}, {"document_id": lib_id}]})
+        if not lib_match and rep_id:
+            lib_match = doc_col.find_one({"documentation_doc_id": rep_id})
+        if not lib_match:
+            unregistered_documentation_reports.append({
+                "doc_id": rep_id or str(rep.get("_id")),
+                "project_id": rep.get("project_id"),
+                "capability": rep.get("capability"),
+                "library_document_id": lib_id,
+            })
+
+    return {
+        "documents_missing_or_null_document_id_count": len(missing_document_id),
+        "documents_missing_or_null_id_count": len(missing_id),
+        "documents_repaired_count": repaired_documents,
+        "broken_report_links_count": len(broken_report_links),
+        "unregistered_documentation_reports_count": len(unregistered_documentation_reports),
+        "sample_missing_document_id_oids": missing_document_id[:10],
+        "sample_broken_report_links": broken_report_links[:10],
+        "sample_unregistered_reports": unregistered_documentation_reports[:10],
+    }
 
 
 def run_migration(dry_run: bool = True, db=None) -> Dict[str, Any]:
@@ -32,6 +105,7 @@ def run_migration(dry_run: bool = True, db=None) -> Dict[str, Any]:
         "sqlite_users_to_migrate": [],
         "users_id_normalized": 0,
         "collections_normalized": {},
+        "document_audit": {},
         "errors": [],
     }
 
@@ -132,6 +206,7 @@ def run_migration(dry_run: bool = True, db=None) -> Dict[str, Any]:
                     col.update_one({"_id": doc["_id"]}, {"$set": doc_updates})
         summary["collections_normalized"][col_name] = fixed_count
 
+    summary["document_audit"] = audit_documents_consistency(target_db, dry_run=dry_run)
     return summary
 
 

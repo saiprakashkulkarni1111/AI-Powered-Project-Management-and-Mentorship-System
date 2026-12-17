@@ -100,6 +100,7 @@ class UserRepository:
             "skills": skills or [],
             "academic_level": academic_level or "Undergraduate",
             "interests": "",
+            "timezone": "UTC",
             "last_selected_project_id": None,
             "created_at": now_iso,
             "updated_at": now_iso,
@@ -112,9 +113,9 @@ class UserRepository:
         return result
 
     def update_profile(self, user_id: str, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        """Updates user profile attributes (skills, academic_level, interests, last_selected_project_id, name)."""
+        """Updates user profile attributes (skills, academic_level, interests, timezone, last_selected_project_id, name)."""
         str_id = str(user_id).strip()
-        allowed_fields = {"name", "skills", "academic_level", "interests", "last_selected_project_id"}
+        allowed_fields = {"name", "skills", "academic_level", "interests", "timezone", "last_selected_project_id"}
         clean_updates = {k: v for k, v in updates.items() if k in allowed_fields}
         if not clean_updates:
             return self.find_by_id(str_id)

@@ -15,6 +15,29 @@ logger = logging.getLogger(__name__)
 # Global client cache
 _mongo_client = None
 _mongo_db = None
+_custom_mongo_db_active = False
+
+try:
+    from pymongo.errors import (
+        AutoReconnect as _PyMongoAutoReconnect,
+        ConnectionFailure as _PyMongoConnectionFailure,
+        NetworkTimeout as _PyMongoNetworkTimeout,
+        ServerSelectionTimeoutError as _PyMongoServerSelectionTimeoutError,
+    )
+    MONGO_CONNECTIVITY_ERRORS: tuple[type[BaseException], ...] = (
+        ConnectionError,
+        _PyMongoConnectionFailure,
+        _PyMongoServerSelectionTimeoutError,
+        _PyMongoNetworkTimeout,
+        _PyMongoAutoReconnect,
+    )
+except ImportError:  # pragma: no cover
+    MONGO_CONNECTIVITY_ERRORS = (ConnectionError,)
+
+
+def is_mongo_connectivity_error(exc: BaseException) -> bool:
+    """Return True strictly for OS/PyMongo database connectivity and timeout errors."""
+    return isinstance(exc, MONGO_CONNECTIVITY_ERRORS)
 
 
 def get_mongo_client(uri: Optional[str] = None):
@@ -62,9 +85,11 @@ def get_mongo_db(db_name: Optional[str] = None):
     """
     Returns the target database instance.
     Defaults to Config.MONGODB_DATABASE ('academic_mentor_integration').
-    Never silently switches back to another database.
+    Never silently falls back to live Atlas when a custom test DB override is active.
     """
     global _mongo_db
+    if _custom_mongo_db_active and db_name is None:
+        return _mongo_db
     target_db_name = db_name or Config.MONGODB_DATABASE
     if _mongo_db is not None and getattr(_mongo_db, "name", None) == target_db_name:
         return _mongo_db
@@ -229,6 +254,7 @@ def init_mongo_indexes(db_name: Optional[Any] = None):
         # 7. Documents & Generated Reports
         doc_col = db[Config.MONGODB_COLLECTION_DOCUMENTS]
         _safe_create_index(doc_col, "id", unique=True, background=True)
+        _safe_create_index(doc_col, "document_id", unique=True, background=True)
         _safe_create_index(doc_col, [("project_id", 1), ("student_id", 1), ("created_at", -1)], background=True)
 
         rep_col = db[Config.MONGODB_COLLECTION_GENERATED_REPORTS]
@@ -291,7 +317,86 @@ def init_mongo_indexes(db_name: Optional[Any] = None):
         _safe_create_index(tok_col, [("user_id", 1), ("created_at", -1)], background=True)
         _safe_create_index(tok_col, [("project_id", 1), ("created_at", -1)], background=True)
         _safe_create_index(tok_col, [("agent", 1), ("created_at", -1)], background=True)
+        _safe_create_index(tok_col, [("turn_id", 1)], background=True)
+        _safe_create_index(tok_col, [("conversation_id", 1), ("created_at", -1)], background=True)
+        _safe_create_index(tok_col, [("assistant_message_id", 1)], background=True)
         _safe_create_index(tok_col, [("created_at", -1)], background=True)
+
+        # 12. Conversational Mentor & Progress Tracking Collections
+        conv_col = db[Config.MONGODB_COLLECTION_AI_CONVERSATIONS]
+        _safe_create_index(conv_col, "conversation_id", unique=True, background=True)
+        _safe_create_index(conv_col, [("student_id", 1), ("project_id", 1), ("updated_at", -1)], background=True)
+
+        msg_col = db[Config.MONGODB_COLLECTION_AI_MESSAGES]
+        _safe_create_index(msg_col, "message_id", unique=True, background=True)
+        _safe_create_index(msg_col, [("conversation_id", 1), ("created_at", 1)], background=True)
+        _safe_create_index(msg_col, [("turn_id", 1)], background=True)
+        _safe_create_index(msg_col, [("student_id", 1), ("project_id", 1), ("created_at", -1)], background=True)
+
+        chk_col = db[Config.MONGODB_COLLECTION_STUDENT_CHECKINS]
+        _safe_create_index(chk_col, "checkin_id", unique=True, background=True)
+        _safe_create_index(chk_col, [("student_id", 1), ("project_id", 1), ("checkin_type", 1), ("period_key", 1)], unique=True, background=True)
+        _safe_create_index(chk_col, [("project_id", 1), ("created_at", -1)], background=True)
+
+        pu_col = db[Config.MONGODB_COLLECTION_PROGRESS_UPDATES]
+        _safe_create_index(pu_col, "update_id", unique=True, background=True)
+        _safe_create_index(pu_col, [("project_id", 1), ("created_at", -1)], background=True)
+        _safe_create_index(
+            pu_col,
+            [("project_id", 1), ("record_type", 1), ("created_at", -1)],
+            name="idx_progress_snapshots",
+            background=True,
+        )
+        _safe_create_index(pu_col, [("student_id", 1), ("created_at", -1)], background=True)
+
+        pr_col = db[Config.MONGODB_COLLECTION_PROGRESS_REPORTS]
+        _safe_create_index(pr_col, "report_id", unique=True, background=True)
+        _safe_create_index(pr_col, [("project_id", 1), ("report_type", 1), ("created_at", -1)], background=True)
+
+        blk_col = db[Config.MONGODB_COLLECTION_PROJECT_BLOCKERS]
+        _safe_create_index(blk_col, "blocker_id", unique=True, background=True)
+        _safe_create_index(blk_col, [("project_id", 1), ("status", 1), ("created_at", -1)], background=True)
+
+        ta_col = db[Config.MONGODB_COLLECTION_TIMELINE_ADJUSTMENTS]
+        _safe_create_index(ta_col, "adjustment_id", unique=True, background=True)
+        _safe_create_index(ta_col, [("project_id", 1), ("status", 1), ("created_at", -1)], background=True)
+
+        notif_col = db[Config.MONGODB_COLLECTION_NOTIFICATIONS]
+        _safe_create_index(notif_col, "notification_id", unique=True, background=True)
+        _safe_create_index(notif_col, [("student_id", 1), ("unread", 1), ("created_at", -1)], background=True)
+
+        conf_col = db[Config.MONGODB_COLLECTION_MENTOR_CONFIRMATIONS]
+        _safe_create_index(conf_col, "confirmation_id", unique=True, background=True)
+        _safe_create_index(conf_col, [("student_id", 1), ("project_id", 1), ("status", 1)], background=True)
+
+        csum_col = db[Config.MONGODB_COLLECTION_CONVERSATION_SUMMARIES]
+        _safe_create_index(csum_col, "summary_id", unique=True, background=True)
+        _safe_create_index(csum_col, [("project_id", 1), ("summary_type", 1), ("created_at", -1)], background=True)
+
+        # 13. Documentation Generation Agent Collections
+        docrep_col = db[Config.MONGODB_COLLECTION_DOCUMENTATION_REPORTS]
+        _safe_create_index(docrep_col, "doc_id", unique=True, background=True)
+        _safe_create_index(docrep_col, [("project_id", 1), ("capability", 1), ("version", -1)], background=True)
+        _safe_create_index(docrep_col, [("student_id", 1), ("created_at", -1)], background=True)
+
+        doctok_col = db[Config.MONGODB_COLLECTION_DOCUMENTATION_TOKEN_USAGE]
+        _safe_create_index(doctok_col, "usage_id", unique=True, background=True)
+        _safe_create_index(doctok_col, [("student_id", 1), ("created_at", -1)], background=True)
+        _safe_create_index(doctok_col, [("project_id", 1), ("capability", 1), ("created_at", -1)], background=True)
+        _safe_create_index(doctok_col, [("doc_id", 1), ("created_at", -1)], background=True)
+
+        # 14. Risk Assessment & Mitigation Agent Collection
+        risk_col = db[Config.MONGODB_COLLECTION_PROJECT_RISKS]
+        _safe_create_index(risk_col, "risk_id", unique=True, background=True)
+        _safe_create_index(risk_col, [("project_id", 1), ("status", 1), ("score", -1)], background=True)
+        _safe_create_index(risk_col, [("student_id", 1), ("created_at", -1)], background=True)
+        _safe_create_index(risk_col, [("project_id", 1), ("normalized_title", 1)], background=True)
+
+        # 15. Technology Stack Recommendation Agent Collection
+        tech_col = db[Config.MONGODB_COLLECTION_TECH_STACK]
+        _safe_create_index(tech_col, "report_id", unique=True, background=True)
+        _safe_create_index(tech_col, [("project_id", 1), ("created_at", -1)], background=True)
+        _safe_create_index(tech_col, [("student_id", 1), ("created_at", -1)], background=True)
 
         logger.info(f"MongoDB Atlas indexes initialized successfully on '{db.name}'.")
         return True
@@ -324,6 +429,7 @@ def serialize_mongo_doc(doc: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any
 
 
 def set_custom_mongo_db(custom_db):
-    """Helper to inject mock db for automated unit tests ONLY."""
-    global _mongo_db
+    """Helper to inject mock/custom db for automated unit tests ONLY."""
+    global _mongo_db, _custom_mongo_db_active
     _mongo_db = custom_db
+    _custom_mongo_db_active = custom_db is not None

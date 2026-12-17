@@ -149,13 +149,12 @@ export const TimelineView = () => {
           <span className="text-[11px] font-mono-tabular text-[#94A3B8] uppercase font-semibold block">
             Agent Analysis Stages (Clearly Distinguished from Manual Milestones)
           </span>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
             {[
               { name: 'Feasibility Analysis Agent', done: Boolean(feas), state: feas ? `Completed (${feas.verdict})` : 'Not Run' },
               { name: 'Scope Definition Agent', done: Boolean(scope), state: scope ? `Completed (v${scope.scopeVersion || 1})` : 'Awaiting' },
-              { name: 'Tech Stack Agent', done: false, state: 'Awaiting Integration' },
-              { name: 'Milestone Planning Agent', done: false, state: 'Awaiting Integration' },
-              { name: 'Roadmap Generation Agent', done: false, state: 'Awaiting Integration' }
+              { name: 'Tech Stack Agent', done: Boolean(project?.selectedTechnologies?.length), state: project?.selectedTechnologies?.length ? `${project.selectedTechnologies.length} Selected` : 'Ready' },
+              { name: 'Milestone Planning Agent', done: milestones.length > 0, state: milestones.length > 0 ? `${milestones.length} Milestone(s)` : 'Ready' }
             ].map((st) => (
               <div
                 key={st.name}

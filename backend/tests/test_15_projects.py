@@ -777,13 +777,35 @@ class TestDownstreamScopeContracts(unittest.TestCase):
 class TestAuthAndSecurityIntegration(unittest.TestCase):
     """
     Verifies authentication barriers, user registration, login verification,
-    and cross-student access isolation using Flask test client.
+    password hashing, and cross-student access isolation using isolated mongomock DB.
     """
 
     def setUp(self):
+        import mongomock
         from app import app
+        from config import Config
+        from db.mongo import ensure_indexes, set_custom_mongo_db, set_db_override
+        import routes.auth as auth_routes
+
+        self._client_mongo = mongomock.MongoClient()
+        self._mock_db = self._client_mongo[Config.MONGODB_DATABASE]
+        set_custom_mongo_db(self._mock_db)
+        set_db_override(self._mock_db)
+        ensure_indexes(self._mock_db)
+        auth_routes.user_repo._db = None
+
+        app.config["TESTING"] = True
         self.app = app
         self.client = app.test_client()
+
+    def tearDown(self):
+        from db.mongo import set_custom_mongo_db, set_db_override
+        import routes.auth as auth_routes
+
+        auth_routes.user_repo._db = None
+        set_db_override(None)
+        set_custom_mongo_db(None)
+        self._client_mongo.close()
 
     def test_registration_and_duplicate_rejection(self):
         import time
@@ -800,6 +822,12 @@ class TestAuthAndSecurityIntegration(unittest.TestCase):
         self.assertTrue(data1["success"])
         self.assertEqual(data1["user"]["email"], unique_email)
         self.assertEqual(data1["user"]["name"], "Jane Researcher")
+        self.assertNotIn("password", data1["user"])
+        self.assertNotIn("password_hash", data1["user"])
+
+        stored_user = self._mock_db["users"].find_one({"email": unique_email})
+        self.assertIsNotNone(stored_user)
+        self.assertNotEqual(stored_user.get("password_hash"), "SecurePassword123!")
 
         # 2. Register duplicate email -> Must return 409 Conflict
         res2 = self.client.post("/api/v1/auth/register", json={
@@ -809,8 +837,28 @@ class TestAuthAndSecurityIntegration(unittest.TestCase):
         })
         self.assertEqual(res2.status_code, 409)
 
+        # 3. Valid login succeeds
+        res3 = self.client.post("/api/v1/auth/login", json={
+            "email": unique_email,
+            "password": "SecurePassword123!"
+        })
+        self.assertEqual(res3.status_code, 200)
+        self.assertTrue(json.loads(res3.data)["success"])
+
     def test_invalid_login_rejection(self):
-        # Invalid password -> 401
+        # Register a student then test wrong password and unknown email -> 401
+        self.client.post("/api/v1/auth/register", json={
+            "name": "Real Student",
+            "email": "real.student@university.edu",
+            "password": "CorrectPassword123!"
+        })
+
+        res_wrong_pw = self.client.post("/api/v1/auth/login", json={
+            "email": "real.student@university.edu",
+            "password": "WrongPassword!"
+        })
+        self.assertEqual(res_wrong_pw.status_code, 401)
+
         res = self.client.post("/api/v1/auth/login", json={
             "email": "nonexistent@university.edu",
             "password": "WrongPassword!"

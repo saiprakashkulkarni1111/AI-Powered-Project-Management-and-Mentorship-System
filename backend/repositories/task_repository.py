@@ -15,17 +15,21 @@ from repositories.milestone_repository import MilestoneRepository
 
 logger = logging.getLogger("Aetheris.TaskRepository")
 
-VALID_KANBAN_STATUSES = {"backlog", "in_progress", "in_review", "completed"}
+VALID_KANBAN_STATUSES = {"backlog", "in_progress", "in_review", "completed", "blocked"}
 
 
 def _normalize_status(status: str) -> str:
     clean = (status or "backlog").strip().lower()
-    if clean in ("todo", "pending", "not started"):
+    if clean in ("todo", "pending", "not started", "not_started"):
         return "backlog"
-    if clean in ("in progress", "in_progress"):
+    if clean in ("in progress", "in_progress", "ongoing"):
         return "in_progress"
     if clean == "delayed":
         return "in_progress"
+    if clean == "blocked":
+        return "blocked"
+    if clean in ("completed", "done"):
+        return "completed"
     if clean in VALID_KANBAN_STATUSES:
         return clean
     return "backlog"
@@ -121,6 +125,10 @@ class TaskRepository:
             item["milestone"] = milestone_titles[mid]
         if not item.get("assignee") and item.get("assigned_member"):
             item["assignee"] = item["assigned_member"]
+        if item.get("dependencies") is None:
+            item["dependencies"] = []
+        if "completion_evidence" not in item:
+            item["completion_evidence"] = None
         if item.get("milestone_id") is not None:
             item["milestone_id"] = str(item["milestone_id"])
         if item.get("assigned_to") is not None:
@@ -209,6 +217,16 @@ class TaskRepository:
             except Exception:
                 pass
 
+        from services.progress_intelligence import (
+            sanitize_completion_evidence,
+            validate_task_dependencies,
+        )
+
+        clean_deps = validate_task_dependencies(
+            database, project_id, task_id, task_data.get("dependencies")
+        )
+        clean_evidence = sanitize_completion_evidence(task_data.get("completion_evidence"))
+
         payload = {
             "id": task_id,
             "task_id": task_id,
@@ -227,6 +245,8 @@ class TaskRepository:
             "dueDate": due_str,
             "due_date": due_str,
             "completed_at": now if status == "completed" else None,
+            "dependencies": clean_deps,
+            "completion_evidence": clean_evidence,
             "subtasks": subtasks,
             "checklist_percentage": _compute_checklist_percentage(subtasks),
             "tags": task_data.get("tags") or [],
@@ -266,9 +286,23 @@ class TaskRepository:
         allowed = {
             "title", "description", "status", "priority", "milestone",
             "milestone_id", "dueDate", "due_date", "start_date", "week_number",
-            "assigned_to", "subtasks", "tags", "assignee", "commitHash"
+            "assigned_to", "subtasks", "tags", "assignee", "commitHash",
+            "dependencies", "completion_evidence",
         }
         clean = {k: v for k, v in updates.items() if k in allowed}
+        if "dependencies" in clean:
+            from services.progress_intelligence import validate_task_dependencies
+
+            clean["dependencies"] = validate_task_dependencies(
+                database,
+                str(existing.get("project_id") or ""),
+                str(existing.get("id") or task_id),
+                clean["dependencies"],
+            )
+        if "completion_evidence" in clean:
+            from services.progress_intelligence import sanitize_completion_evidence
+
+            clean["completion_evidence"] = sanitize_completion_evidence(clean["completion_evidence"])
         if "status" in clean:
             clean["status"] = _normalize_status(clean["status"])
             clean["completed_at"] = datetime.now(timezone.utc).isoformat() if clean["status"] == "completed" else None
@@ -310,6 +344,20 @@ class TaskRepository:
         MilestoneRepository.recalculate_project_milestones(
             existing.get("project_id", ""), existing.get("student_id", ""), db=database
         )
+        if "status" in clean and clean["status"] != existing.get("status"):
+            try:
+                from agents.progress_tracking_agent import ProgressTrackingAgent
+                from repositories.project_repository import ProjectRepository
+
+                proj = ProjectRepository(db=database).get_project_by_id(str(existing.get("project_id") or ""))
+                if proj:
+                    ProgressTrackingAgent(database).evaluate_project_progress(
+                        proj,
+                        persist_snapshot=True,
+                        snapshot_source="kanban_status_update",
+                    )
+            except Exception as snap_exc:
+                logger.debug("Optional Kanban snapshot skipped: %s", snap_exc)
         return result
 
     @classmethod

@@ -444,15 +444,20 @@ class TestOrchestratorStateAndRouting:
         assert doc["scope_status"] == "stale"
 
     def test_missing_and_future_agent_handling(self):
-        """Test 31: Verifies registry documents future agents as unavailable without fake results."""
+        """Test 31: Verifies registry marks Tech Stack & Milestone active, removes redundant Roadmap Agent, and rejects unknown agents."""
         tech_meta = AgentRegistry.get_metadata("Tech Stack Recommendation Agent")
         assert tech_meta is not None
-        assert tech_meta.is_available is False
-        assert tech_meta.status_label == "awaiting_integration"
+        assert tech_meta.is_available is True
+        assert tech_meta.status_label == "active"
 
-        roadmap_meta = AgentRegistry.get_metadata("Roadmap Agent")
-        assert roadmap_meta is not None
-        assert roadmap_meta.is_available is False
+        ms_meta = AgentRegistry.get_metadata("Milestone and Timeline Planning Agent")
+        assert ms_meta is not None
+        assert ms_meta.is_available is True
+        assert ms_meta.status_label == "active"
+
+        assert AgentRegistry.get_metadata("Roadmap Agent") is None
+        assert AgentRegistry.get_metadata("Nonexistent Future Agent") is None
+        assert AgentRegistry.is_available("Nonexistent Future Agent") is False
 
 
 # =============================================================================

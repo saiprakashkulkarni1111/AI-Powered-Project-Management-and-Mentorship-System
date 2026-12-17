@@ -9,13 +9,22 @@ import logging
 import os
 import re
 import time
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import groq
 from groq import Groq
 from pydantic import BaseModel, ValidationError as PydanticValidationError
 
 from config import Config
+from services.token_budget_manager import (
+    estimate_messages_tokens,
+    estimate_tools_tokens,
+    get_cumulative_tpm_tracker,
+    get_effective_reasoning_effort,
+    get_groq_tpm_limit,
+    get_mentor_max_completion_tokens,
+    get_rate_limit_max_wait_seconds,
+)
 from services.token_usage_service import (
     empty_usage,
     extract_usage_metadata,
@@ -63,11 +72,25 @@ class GroqRateLimitError(GroqServiceError):
         super().__init__(message, status_code=429, retryable=True)
 
 
+class GroqPayloadTooLargeError(GroqServiceError):
+    """413 payload / TPM request-size exceeded error."""
+
+    def __init__(self, message: str = "Groq AI request exceeded the provider token-per-minute limit (HTTP 413)."):
+        super().__init__(message, status_code=413, retryable=True)
+
+
 class GroqAuthError(GroqServiceError):
     """401/403 authentication error."""
 
     def __init__(self, message: str = "Invalid or unauthorized Groq API key."):
         super().__init__(message, status_code=401, retryable=False)
+
+
+class GroqToolCallingUnsupportedError(GroqServiceError):
+    """422/400 error raised explicitly when a configured Groq model does not support native tool calling."""
+
+    def __init__(self, message: str = "Configured Groq model does not support native function/tool calling."):
+        super().__init__(message, status_code=422, retryable=False)
 
 
 def get_groq_api_key() -> str:
@@ -156,9 +179,16 @@ def _translate_groq_exception(exc: Exception, model_name: str, timeout_seconds: 
             f"Groq AI request timed out for model '{model_name}' (timeout {timeout_seconds:.0f}s)."
         )
 
+    if status_code == 413 or "request too large" in lower or "payload too large" in lower or "tokens_limit_exceeded" in lower:
+        return GroqPayloadTooLargeError(
+            f"Groq request exceeded token limit for '{model_name}' (HTTP 413). Reduce context/history or increase provider TPM quota."
+        )
+
     if isinstance(exc, groq.RateLimitError) or status_code == 429 or "rate limit" in lower:
+        tpm_cap = get_groq_tpm_limit()
         return GroqRateLimitError(
-            f"Groq API rate limit exceeded ({model_name}). Please wait a moment and retry."
+            f"Groq API rate limit exceeded for '{model_name}' (configured organization cap ~{tpm_cap} TPM). "
+            "Please wait a few seconds before retrying."
         )
 
     if isinstance(exc, (groq.AuthenticationError, groq.PermissionDeniedError)) or status_code in (401, 403):
@@ -192,16 +222,76 @@ def _translate_groq_exception(exc: Exception, model_name: str, timeout_seconds: 
     )
 
 
+def _is_payload_too_large_error(exc: Exception) -> bool:
+    if isinstance(exc, GroqPayloadTooLargeError):
+        return True
+    status_code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+    if status_code == 413:
+        return True
+    lower = str(exc).lower()
+    return "413" in lower and ("too large" in lower or "limit" in lower or "tpm" in lower) or "request too large" in lower or "tokens_limit_exceeded" in lower
+
+
+def _is_rate_limit_error(exc: Exception) -> bool:
+    if isinstance(exc, GroqRateLimitError) or isinstance(exc, groq.RateLimitError):
+        return True
+    status_code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+    if status_code == 429:
+        return True
+    return "rate limit" in str(exc).lower()
+
+
+def _extract_retry_after_seconds(exc: Exception, default_delay: float) -> float:
+    max_wait = get_rate_limit_max_wait_seconds()
+    resp = getattr(exc, "response", None)
+    headers = getattr(resp, "headers", None) if resp is not None else None
+    parsed: Optional[float] = None
+    if headers:
+        for key in ("retry-after", "Retry-After", "x-ratelimit-reset-tokens"):
+            raw = headers.get(key)
+            if not raw:
+                continue
+            s = str(raw).strip().lower()
+            try:
+                if s.endswith("ms"):
+                    parsed = float(s[:-2]) / 1000.0
+                elif s.endswith("s"):
+                    parsed = float(s[:-1])
+                else:
+                    parsed = float(s)
+                break
+            except ValueError:
+                continue
+    delay = parsed if parsed is not None else default_delay
+    return max(0.0, min(max_wait, delay))
+
+
 def _is_retryable_unavailable(exc: Exception) -> bool:
+    if _is_payload_too_large_error(exc) or _is_rate_limit_error(exc):
+        return False
     if isinstance(exc, GroqServiceError):
         return exc.status_code == 503
     status_code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
     if status_code == 503 or isinstance(exc, groq.InternalServerError):
         return True
     lower = str(exc).lower()
-    if status_code in (401, 403, 404, 429):
+    if status_code in (401, 403, 404, 413, 429):
         return False
     return "503" in lower or "service unavailable" in lower or "temporarily unavailable" in lower
+
+
+def _apply_optional_model_params(
+    kwargs: dict[str, Any],
+    model_name: str,
+    *,
+    max_completion_tokens: Optional[int] = None,
+    reasoning_effort: Optional[str] = None,
+) -> None:
+    if max_completion_tokens is not None and int(max_completion_tokens) > 0:
+        kwargs["max_completion_tokens"] = int(max_completion_tokens)
+    effort = get_effective_reasoning_effort(model_name, reasoning_effort)
+    if effort:
+        kwargs["reasoning_effort"] = effort
 
 
 def _discover_available_fallbacks(client: Any, primary_model: str) -> list[str]:
@@ -298,6 +388,8 @@ def _execute_chat_completion(
     timeout_seconds: float,
     temperature: float = 0.2,
     use_json_mode: bool = True,
+    max_completion_tokens: Optional[int] = None,
+    reasoning_effort: Optional[str] = None,
 ) -> Any:
     kwargs: dict[str, Any] = {
         "model": model_name,
@@ -307,13 +399,42 @@ def _execute_chat_completion(
     }
     if use_json_mode:
         kwargs["response_format"] = {"type": "json_object"}
+    _apply_optional_model_params(
+        kwargs,
+        model_name,
+        max_completion_tokens=max_completion_tokens,
+        reasoning_effort=reasoning_effort,
+    )
     try:
         return client.chat.completions.create(**kwargs)
     except groq.BadRequestError as bad_req:
-        if use_json_mode and "json" in str(bad_req).lower():
+        lower = str(bad_req).lower()
+        retried = False
+        if use_json_mode and "json" in lower and "response_format" in kwargs:
             kwargs.pop("response_format", None)
+            retried = True
+        if "reasoning_effort" in kwargs and "reasoning" in lower:
+            kwargs.pop("reasoning_effort", None)
+            retried = True
+        if retried:
             return client.chat.completions.create(**kwargs)
         raise
+
+
+def _shrink_chat_messages_for_413(chat_messages: list[dict[str, str]], stage: int) -> list[dict[str, str]]:
+    """Deterministic fallback reduction for structured completions on HTTP 413."""
+    if not chat_messages:
+        return chat_messages
+    sys_msgs = [m for m in chat_messages if m.get("role") == "system"]
+    other_msgs = [m for m in chat_messages if m.get("role") != "system"]
+    char_limit = 2400 if stage == 1 else 1200
+    trimmed_other = other_msgs[-2:] if stage == 1 else other_msgs[-1:]
+    out: list[dict[str, str]] = []
+    for m in sys_msgs[:1]:
+        out.append({"role": "system", "content": str(m.get("content") or "")[:char_limit]})
+    for m in trimmed_other:
+        out.append({"role": m.get("role", "user"), "content": str(m.get("content") or "")[:char_limit]})
+    return out
 
 
 def generate_structured_completion_with_usage(
@@ -323,6 +444,8 @@ def generate_structured_completion_with_usage(
     *,
     messages: Optional[list[dict[str, str]]] = None,
     temperature: float = 0.2,
+    max_completion_tokens: Optional[int] = None,
+    reasoning_effort: Optional[str] = None,
     notify_active_tracker: bool = True,
 ) -> tuple[str, dict[str, Any], str]:
     """Execute a structured JSON chat completion via Groq and return `(raw_text, usage_dict, model_used)`.
@@ -346,24 +469,61 @@ def generate_structured_completion_with_usage(
     response = None
     used_model = primary_model
     last_exc: Optional[Exception] = None
+    active_messages = list(chat_messages)
+    active_max_tokens = max_completion_tokens
+    reduction_stage = 0
+    rate_limit_attempt = 0
+    unavailable_attempt = 0
 
-    for attempt in range(max_retries + 1):
+    while True:
         try:
             response = _execute_chat_completion(
                 client,
                 primary_model,
-                chat_messages,
+                active_messages,
                 timeout_seconds=timeout_seconds,
                 temperature=temperature,
+                max_completion_tokens=active_max_tokens,
+                reasoning_effort=reasoning_effort,
             )
             used_model = primary_model
             last_exc = None
             break
         except Exception as exc:
             last_exc = exc
-            if _is_retryable_unavailable(exc) and attempt < max_retries:
-                delay = backoff_base * (2 ** attempt)
-                logger.warning("Groq primary model '%s' unavailable on attempt %d; retrying in %.1fs...", primary_model, attempt + 1, delay)
+            if _is_payload_too_large_error(exc) and reduction_stage < 2:
+                reduction_stage += 1
+                active_messages = _shrink_chat_messages_for_413(active_messages, reduction_stage)
+                if active_max_tokens is not None:
+                    active_max_tokens = max(128, active_max_tokens // 2)
+                logger.warning(
+                    "Groq HTTP 413 on structured completion (%s); reducing payload (stage %d) and retrying...",
+                    primary_model,
+                    reduction_stage,
+                )
+                continue
+            if _is_rate_limit_error(exc) and rate_limit_attempt < max_retries:
+                delay = _extract_retry_after_seconds(exc, backoff_base * (2 ** rate_limit_attempt))
+                rate_limit_attempt += 1
+                logger.warning(
+                    "Groq HTTP 429 on '%s' (attempt %d/%d); retrying in %.2fs...",
+                    primary_model,
+                    rate_limit_attempt,
+                    max_retries,
+                    delay,
+                )
+                if delay > 0:
+                    time.sleep(delay)
+                continue
+            if _is_retryable_unavailable(exc) and unavailable_attempt < max_retries:
+                delay = backoff_base * (2 ** unavailable_attempt)
+                unavailable_attempt += 1
+                logger.warning(
+                    "Groq primary model '%s' unavailable on attempt %d; retrying in %.1fs...",
+                    primary_model,
+                    unavailable_attempt,
+                    delay,
+                )
                 if delay > 0:
                     time.sleep(delay)
                 continue
@@ -379,9 +539,11 @@ def generate_structured_completion_with_usage(
                 response = _execute_chat_completion(
                     client,
                     fb_model,
-                    chat_messages,
+                    active_messages,
                     timeout_seconds=timeout_seconds,
                     temperature=temperature,
+                    max_completion_tokens=active_max_tokens,
+                    reasoning_effort=reasoning_effort,
                 )
                 used_model = fb_model
                 last_exc = None
@@ -402,6 +564,7 @@ def generate_structured_completion_with_usage(
         usage = report_llm_call_to_active_tracker(response, model_name=used_model)
     else:
         usage = extract_usage_metadata(response, model_name=used_model)
+    get_cumulative_tpm_tracker().record(usage.get("total_tokens", 0))
 
     raw_text = _extract_response_content(response)
     logger.info(
@@ -442,6 +605,8 @@ def invoke_groq_structured(
     system_instruction: Optional[str] = None,
     model_name: Optional[str] = None,
     temperature: float = 0.2,
+    max_completion_tokens: Optional[int] = None,
+    reasoning_effort: Optional[str] = None,
     notify_active_tracker: bool = False,
 ) -> tuple[BaseModel, str, str, dict[str, Any]]:
     """Invoke Groq structured JSON output, validate with Pydantic, and return `(model_obj, raw_text, model_used, usage)`."""
@@ -452,6 +617,8 @@ def invoke_groq_structured(
         model_name=model_name,
         messages=messages,
         temperature=temperature,
+        max_completion_tokens=max_completion_tokens,
+        reasoning_effort=reasoning_effort,
         notify_active_tracker=notify_active_tracker,
     )
     parsed = _parse_json_object(raw_text)
@@ -542,3 +709,287 @@ def generate_skill_questions(skill: str, count: int = 10) -> list[dict[str, Any]
     """Backwards-compatible helper returning generated skill assessment questions."""
     questions, _usage, _model = generate_skill_questions_with_usage(skill, count=count)
     return questions
+
+
+def _is_tool_calling_unsupported_error(exc: Exception) -> bool:
+    status_code = getattr(exc, "status_code", None)
+    lower = str(exc).lower()
+    if isinstance(exc, groq.BadRequestError) or status_code == 400:
+        indicators = (
+            "tool calling is not supported",
+            "tools is not supported",
+            "does not support tools",
+            "does not support function",
+            "tool_choice",
+            "function calling is not supported",
+            "tool_use_failed",
+        )
+        return any(ind in lower for ind in indicators)
+    return False
+
+
+def _extract_message_and_tool_calls(response: Any) -> dict[str, Any]:
+    choices = getattr(response, "choices", None)
+    if not isinstance(choices, list) or not choices:
+        return {"role": "assistant", "content": _extract_response_content(response), "tool_calls": []}
+
+    first = choices[0]
+    msg = getattr(first, "message", None)
+    if msg is None and isinstance(first, dict):
+        msg = first.get("message")
+
+    content = ""
+    raw_tool_calls = []
+    if msg is not None:
+        raw_content = getattr(msg, "content", None) if not isinstance(msg, dict) else msg.get("content")
+        content = str(raw_content) if raw_content is not None else ""
+        raw_tool_calls = (
+            getattr(msg, "tool_calls", None) if not isinstance(msg, dict) else msg.get("tool_calls")
+        ) or []
+
+    normalized_calls: list[dict[str, Any]] = []
+    for idx, tc in enumerate(raw_tool_calls):
+        if isinstance(tc, dict):
+            tc_id = str(tc.get("id") or f"call_{idx + 1}")
+            tc_type = str(tc.get("type") or "function")
+            fn_obj = tc.get("function") or {}
+            fn_name = str(fn_obj.get("name") or "")
+            fn_args = fn_obj.get("arguments")
+        else:
+            tc_id = str(getattr(tc, "id", None) or f"call_{idx + 1}")
+            tc_type = str(getattr(tc, "type", None) or "function")
+            fn_obj = getattr(tc, "function", None)
+            fn_name = str(getattr(fn_obj, "name", "") or "")
+            fn_args = getattr(fn_obj, "arguments", "{}")
+
+        if isinstance(fn_args, dict):
+            fn_args_str = json.dumps(fn_args)
+        elif fn_args is None:
+            fn_args_str = "{}"
+        else:
+            fn_args_str = str(fn_args)
+
+        if fn_name:
+            normalized_calls.append(
+                {
+                    "id": tc_id,
+                    "type": tc_type,
+                    "function": {"name": fn_name, "arguments": fn_args_str},
+                }
+            )
+
+    return {
+        "role": "assistant",
+        "content": content,
+        "tool_calls": normalized_calls,
+    }
+
+
+def _default_shrink_tool_payload(
+    stage: int,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    max_comp_tokens: int,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+    """Generic fallback payload reduction for tool completions when HTTP 413 occurs."""
+    sys_msgs = [m for m in messages if m.get("role") == "system"]
+    other_msgs = [m for m in messages if m.get("role") != "system"]
+    keep_tail = 4 if stage == 1 else 2
+    char_cap = 1600 if stage == 1 else 800
+    reduced_msgs: list[dict[str, Any]] = []
+    for sm in sys_msgs[:1]:
+        reduced_msgs.append({"role": "system", "content": str(sm.get("content") or "")[:char_cap]})
+    for om in other_msgs[-keep_tail:]:
+        copy_m = dict(om)
+        if copy_m.get("content"):
+            copy_m["content"] = str(copy_m["content"])[:char_cap]
+        reduced_msgs.append(copy_m)
+    reduced_tools = tools[:6] if (stage == 1 and len(tools) > 6) else (tools[:3] if stage >= 2 else tools)
+    reduced_max = max(256, int(max_comp_tokens * (0.65 if stage == 1 else 0.45)))
+    return reduced_msgs, reduced_tools, reduced_max
+
+
+def generate_tool_completion_with_usage(
+    *,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    tool_choice: str | dict[str, Any] = "auto",
+    model_name: Optional[str] = None,
+    temperature: float = 0.2,
+    max_tokens: Optional[int] = None,
+    reasoning_effort: Optional[str] = None,
+    payload_reducer: Optional[
+        Callable[
+            [int, list[dict[str, Any]], list[dict[str, Any]], int],
+            tuple[list[dict[str, Any]], list[dict[str, Any]], int],
+        ]
+    ] = None,
+    notify_active_tracker: bool = True,
+) -> tuple[dict[str, Any], dict[str, Any], str]:
+    """Execute a native Groq tool-calling chat completion.
+
+    Supports model-aware completion budgeting, supported reasoning-effort params,
+    automatic HTTP 413 payload reduction retries, bounded HTTP 429 retries, and
+    cumulative 60s TPM tracking.
+
+    Returns `(assistant_message_dict, usage_dict, model_used)`.
+    Explicitly raises `GroqToolCallingUnsupportedError` if configured models do not support tools.
+    """
+    client = get_groq_client()
+    primary_model = str(model_name or get_groq_model_name()).strip() or DEFAULT_GROQ_MODEL
+    timeout_seconds = get_groq_timeout_seconds()
+    max_retries = get_groq_retry_attempts()
+    backoff_base = get_groq_backoff_base()
+    tpm_tracker = get_cumulative_tpm_tracker()
+
+    active_messages = list(messages)
+    active_tools = list(tools)
+    active_max_tokens = int(max_tokens) if max_tokens is not None else get_mentor_max_completion_tokens()
+    active_tool_choice = tool_choice
+
+    # Cumulative 60s window pacing (bounded, only waits if retries are enabled)
+    if max_retries > 0:
+        est_needed = estimate_messages_tokens(active_messages) + estimate_tools_tokens(active_tools) + active_max_tokens
+        wait_needed = tpm_tracker.seconds_until_capacity(est_needed)
+        if wait_needed > 0:
+            bounded_wait = min(wait_needed, get_rate_limit_max_wait_seconds())
+            if bounded_wait > 0:
+                logger.info("Pacing Groq tool request by %.2fs to respect cumulative TPM window.", bounded_wait)
+                time.sleep(bounded_wait)
+
+    def _call_model(target_model: str) -> Any:
+        kwargs: dict[str, Any] = {
+            "model": target_model,
+            "messages": active_messages,
+            "temperature": temperature,
+            "timeout": timeout_seconds,
+        }
+        if active_tools and active_tool_choice != "none":
+            kwargs["tools"] = active_tools
+            kwargs["tool_choice"] = active_tool_choice
+        elif active_tools:
+            kwargs["tools"] = active_tools
+            kwargs["tool_choice"] = active_tool_choice
+        _apply_optional_model_params(
+            kwargs,
+            target_model,
+            max_completion_tokens=active_max_tokens,
+            reasoning_effort=reasoning_effort,
+        )
+        try:
+            return client.chat.completions.create(**kwargs)
+        except groq.BadRequestError as bad_req:
+            if "reasoning_effort" in kwargs and "reasoning" in str(bad_req).lower():
+                kwargs.pop("reasoning_effort", None)
+                return client.chat.completions.create(**kwargs)
+            raise
+
+    t0 = time.time()
+    response = None
+    used_model = primary_model
+    last_exc: Optional[Exception] = None
+    unsupported_primary = False
+    reduction_stage = 0
+    rate_limit_attempt = 0
+    unavailable_attempt = 0
+
+    while True:
+        try:
+            response = _call_model(primary_model)
+            used_model = primary_model
+            last_exc = None
+            break
+        except Exception as exc:
+            last_exc = exc
+            if _is_tool_calling_unsupported_error(exc):
+                unsupported_primary = True
+                logger.warning("Groq model '%s' rejected native tool calling: %s", primary_model, exc)
+                break
+            if _is_payload_too_large_error(exc) and reduction_stage < 2:
+                reduction_stage += 1
+                reducer = payload_reducer or _default_shrink_tool_payload
+                active_messages, active_tools, active_max_tokens = reducer(
+                    reduction_stage, active_messages, active_tools, active_max_tokens
+                )
+                logger.warning(
+                    "Groq HTTP 413 on tool completion (%s); reduced payload (stage %d) and retrying...",
+                    primary_model,
+                    reduction_stage,
+                )
+                continue
+            if _is_rate_limit_error(exc) and rate_limit_attempt < max_retries:
+                delay = _extract_retry_after_seconds(exc, backoff_base * (2 ** rate_limit_attempt))
+                rate_limit_attempt += 1
+                if payload_reducer and reduction_stage < 1:
+                    reduction_stage += 1
+                    active_messages, active_tools, active_max_tokens = payload_reducer(
+                        reduction_stage, active_messages, active_tools, active_max_tokens
+                    )
+                logger.warning(
+                    "Groq HTTP 429 on tool completion '%s' (attempt %d/%d); retrying in %.2fs...",
+                    primary_model,
+                    rate_limit_attempt,
+                    max_retries,
+                    delay,
+                )
+                if delay > 0:
+                    time.sleep(delay)
+                continue
+            if _is_retryable_unavailable(exc) and unavailable_attempt < max_retries:
+                delay = backoff_base * (2 ** unavailable_attempt)
+                unavailable_attempt += 1
+                if delay > 0:
+                    time.sleep(delay)
+                continue
+            if not _is_retryable_unavailable(exc):
+                raise _translate_groq_exception(exc, primary_model, timeout_seconds) from exc
+            break
+
+    if response is None:
+        fallbacks = _discover_available_fallbacks(client, primary_model)
+        for fb_model in fallbacks:
+            try:
+                logger.warning("Trying Groq fallback model '%s' for native tool calling...", fb_model)
+                response = _call_model(fb_model)
+                used_model = fb_model
+                last_exc = None
+                break
+            except Exception as fb_exc:
+                last_exc = fb_exc
+                if _is_tool_calling_unsupported_error(fb_exc):
+                    unsupported_primary = True
+                continue
+
+    if response is None:
+        if unsupported_primary and last_exc is not None and _is_tool_calling_unsupported_error(last_exc):
+            raise GroqToolCallingUnsupportedError(
+                f"Groq model '{primary_model}' (and fallbacks) do not support native tool calling: {last_exc}"
+            ) from last_exc
+        if unsupported_primary:
+            raise GroqToolCallingUnsupportedError(
+                f"Groq model '{primary_model}' does not support native tool calling."
+            )
+        raise _translate_groq_exception(
+            last_exc or GroqUnavailableError(f"Groq model '{primary_model}' unavailable."),
+            primary_model,
+            timeout_seconds,
+        )
+
+    elapsed = round(time.time() - t0, 2)
+    if notify_active_tracker:
+        usage = report_llm_call_to_active_tracker(response, model_name=used_model)
+    else:
+        usage = extract_usage_metadata(response, model_name=used_model)
+    tpm_tracker.record(usage.get("total_tokens", 0))
+
+    parsed_msg = _extract_message_and_tool_calls(response)
+    logger.info(
+        "Groq tool completion in %.2fs from '%s' (tool_calls=%d, total_tokens=%s).",
+        elapsed,
+        used_model,
+        len(parsed_msg.get("tool_calls") or []),
+        usage.get("total_tokens", 0),
+    )
+    if not parsed_msg.get("content") and not parsed_msg.get("tool_calls"):
+        raise GroqServiceError(f"Groq API returned an empty tool response for model '{used_model}'.", status_code=502)
+    return parsed_msg, usage, used_model

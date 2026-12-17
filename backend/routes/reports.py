@@ -23,8 +23,10 @@ from services.groq_service import (
     GroqRateLimitError,
     GroqUnavailableError,
     GroqServiceError,
+    GroqToolCallingUnsupportedError,
 )
 from services.mongodb_service import get_mongo_db, serialize_mongo_doc
+from services.milestone_service import ServiceError
 from services.token_usage_service import track_agent_tokens
 
 logger = logging.getLogger("Aetheris.ReportsRoute")
@@ -58,6 +60,8 @@ def generate_project_report_endpoint():
         return jsonify({"success": True, "data": doc}), 201
     except PermissionError as perm_err:
         return jsonify({"success": False, "error": str(perm_err)}), 403
+    except ServiceError as svc_err:
+        return jsonify({"success": False, "error": svc_err.message}), svc_err.status_code
     except ValueError as val_err:
         return jsonify({"success": False, "error": str(val_err)}), 400
     except GroqTimeoutError as t_err:
@@ -66,6 +70,8 @@ def generate_project_report_endpoint():
         return jsonify({"success": False, "error": str(r_err)}), 429
     except GroqUnavailableError as u_err:
         return jsonify({"success": False, "error": str(u_err)}), 503
+    except GroqToolCallingUnsupportedError as tc_err:
+        return jsonify({"success": False, "error": str(tc_err), "code": "TOOL_CALLING_UNSUPPORTED"}), 422
     except GroqServiceError as g_err:
         return jsonify({"success": False, "error": str(g_err)}), g_err.status_code
     except ConnectionError as db_err:
@@ -88,6 +94,9 @@ def list_project_generated_reports(project_id: str):
         return jsonify({"success": True, "count": len(items), "data": items}), 200
     except ConnectionError as db_err:
         return jsonify({"success": False, "error": str(db_err)}), 503
+    except Exception as exc:
+        logger.error(f"Mentor ask error: {exc}", exc_info=True)
+        return jsonify({"success": False, "error": "Failed to process mentor request."}), 500
 
 
 @reports_bp.route("/api/v1/reports/<report_id>", methods=["GET"])
@@ -148,8 +157,8 @@ def download_scope_pdf(report_id: str):
 @reports_bp.route("/api/mentor/ask", methods=["POST"])
 def ask_project_mentor():
     """
-    Real Gemini-backed Conversational Project Mentor endpoint grounded in
-    saved Feasibility & Scope reports, persisted to MongoDB Atlas 'chat_messages'.
+    Conversational Project Mentor endpoint (delegates to MentorService with native Groq tool calling,
+    contextual scope guardrails, persistent ai_conversations/ai_messages, and per-turn token tracking).
     """
     uid = _auth_uid()
     if not uid:
@@ -161,73 +170,54 @@ def ask_project_mentor():
     if not message:
         return jsonify({"success": False, "error": "Message is required."}), 400
 
-    db = get_mongo_db()
-    if db is None:
-        return jsonify({"success": False, "error": "MongoDB Atlas unavailable."}), 503
-
-    proj = ProjectRepository(db=db).get_project_by_id(project_id, student_id=uid) if project_id else None
-    feas = FeasibilityRepository(db=db).get_latest_by_project(project_id) if project_id else None
-    scope = ScopeRepository(db=db).get_latest_by_project(project_id, student_id=uid) if project_id else None
-
-    context_obj = {
-        "project_title": (proj or {}).get("project_title", "Student Project"),
-        "problem_statement": (proj or {}).get("problem_statement", ""),
-        "feasibility_verdict": (feas or {}).get("verdict"),
-        "feasibility_score": (feas or {}).get("feasibility_score"),
-        "concerns": ((feas or {}).get("feasibility_report") or {}).get("concerns", []),
-        "scope_overview": ((scope or {}).get("generated_scope") or {}).get("project_overview"),
-    }
-
-    sys_inst = (
-        "You are an Academic Capstone Mentor in AETHERIS. Answer the student's question concisely and helpfully "
-        "grounded strictly in their saved project, feasibility, and scope context. Return strict JSON: "
-        '{"answer": "your clear guidance"}'
-    )
-    with track_agent_tokens(
-        db,
-        agent="mentor_chat",
-        operation="mentor_ask",
-        user_id=uid,
-        project_id=str(project_id) if project_id else None,
-    ) as token_tracker:
-        raw = generate_structured_completion(
-            system_instruction=sys_inst,
-            user_content=f"Context:\n{json.dumps(context_obj, indent=2)}\n\nStudent Question: {message}",
-            model_name=get_groq_model_name(),
+    try:
+        from services.mentor_service import MentorService
+        res = MentorService().send_message(
+            student_id=uid,
+            message=message,
+            project_id=str(project_id) if project_id else None,
+            conversation_id=body.get("conversation_id"),
+            checkin_mode=body.get("checkin_mode"),
         )
-    answer = json.loads(raw).get("answer", "Please review your feasibility and scope recommendations.")
-    now_iso = datetime.now(timezone.utc).isoformat()
-
-    if project_id:
-        col = db[Config.MONGODB_COLLECTION_CHAT_MESSAGES]
-        col.insert_many([
-            {
-                "session_id": f"mentor_{project_id}",
-                "agent_id": "aetheris_mentor",
-                "project_id": str(project_id),
-                "student_id": uid,
-                "role": "student",
-                "content": message,
-                "created_at": now_iso,
+        return jsonify({
+            "success": True,
+            "data": {
+                "message": res["reply"],
+                "reply": res["reply"],
+                "turn_id": res["turn_id"],
+                "assistant_message_id": res.get("assistant_message_id"),
+                "conversation_id": res["conversation_id"],
+                "scope_classification": res["scope_classification"],
+                "tools_invoked": res["tools_invoked"],
+                "structured_results": res.get("structured_results", []),
+                "pending_confirmations": res["pending_confirmations"],
+                "timeline_proposals": res["timeline_proposals"],
+                "progress_snapshot": res["progress_snapshot"],
+                "token_usage": res["token_usage"],
+                "model_used": res["model_used"],
             },
-            {
-                "session_id": f"mentor_{project_id}",
-                "agent_id": "aetheris_mentor",
-                "project_id": str(project_id),
-                "student_id": uid,
-                "role": "mentor",
-                "content": answer,
-                "created_at": now_iso,
-            },
-        ])
-
-    return jsonify({
-        "success": True,
-        "data": {
-            "message": answer,
-            "token_usage": token_tracker.usage if token_tracker.usage.get("calls") else None,
-        },
-    }), 200
+        }), 200
+    except PermissionError as perm_err:
+        return jsonify({"success": False, "error": str(perm_err)}), 403
+    except ServiceError as svc_err:
+        return jsonify({"success": False, "error": svc_err.message}), svc_err.status_code
+    except ValueError as val_err:
+        return jsonify({"success": False, "error": str(val_err)}), 400
+    except GroqTimeoutError as t_err:
+        return jsonify({"success": False, "error": str(t_err)}), 504
+    except GroqRateLimitError as r_err:
+        return jsonify({"success": False, "error": str(r_err)}), 429
+    except GroqUnavailableError as u_err:
+        return jsonify({"success": False, "error": str(u_err)}), 503
+    except GroqToolCallingUnsupportedError as tc_err:
+        return jsonify({"success": False, "error": str(tc_err), "code": "TOOL_CALLING_UNSUPPORTED"}), 422
+    except GroqServiceError as g_err:
+        return jsonify({"success": False, "error": str(g_err)}), g_err.status_code
+    except ConnectionError as db_err:
+        return jsonify({"success": False, "error": str(db_err)}), 503
+    except Exception as exc:
+        logger.error(f"Mentor ask error: {exc}", exc_info=True)
+        return jsonify({"success": False, "error": "Failed to process mentor request."}), 500
 
 
 @reports_bp.route("/api/v1/projects/<project_id>/mentor/history", methods=["GET"])
@@ -235,13 +225,16 @@ def get_mentor_history(project_id: str):
     uid = _auth_uid()
     if not uid:
         return jsonify({"success": False, "error": "Authentication required."}), 401
-    db = get_mongo_db()
-    if db is None:
-        return jsonify({"success": False, "error": "MongoDB Atlas unavailable."}), 503
-    docs = list(
-        db[Config.MONGODB_COLLECTION_CHAT_MESSAGES]
-        .find({"project_id": str(project_id), "student_id": uid, "agent_id": "aetheris_mentor"})
-        .sort("created_at", 1)
-        .limit(50)
-    )
-    return jsonify({"success": True, "data": [serialize_mongo_doc(d) for d in docs]}), 200
+    try:
+        from services.mentor_service import MentorService
+        docs = MentorService().get_legacy_project_history(uid, project_id)
+        return jsonify({"success": True, "data": docs}), 200
+    except PermissionError as perm_err:
+        return jsonify({"success": False, "error": str(perm_err)}), 403
+    except ServiceError as svc_err:
+        return jsonify({"success": False, "error": svc_err.message}), svc_err.status_code
+    except ConnectionError as db_err:
+        return jsonify({"success": False, "error": str(db_err)}), 503
+    except Exception as exc:
+        logger.error(f"Mentor ask error: {exc}", exc_info=True)
+        return jsonify({"success": False, "error": "Failed to process mentor request."}), 500

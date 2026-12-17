@@ -6,7 +6,9 @@ auto-population, and bidirectional Kanban Task Board synchronization.
 """
 
 from datetime import date, datetime, timedelta, timezone
+import re
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from bson import ObjectId
 
@@ -14,7 +16,7 @@ from config import Config
 from db.mongo import id_match_candidates, parse_object_id, serialize_doc, serialize_docs
 
 MILESTONE_STATUSES = ("Not Started", "In Progress", "Completed", "Delayed")
-TASK_STATUSES = ("Pending", "In Progress", "Completed", "Delayed")
+TASK_STATUSES = ("Pending", "In Progress", "Completed", "Delayed", "Blocked")
 VALID_PRIORITIES = ("Low", "Medium", "High", "Critical", "P0", "P1", "P2")
 
 
@@ -55,6 +57,56 @@ def today_utc(reference_date: date | None = None) -> date:
     if reference_date is not None:
         return reference_date
     return datetime.now(timezone.utc).date()
+
+
+def resolve_student_local_date(
+    user_doc: dict[str, Any] | None = None,
+    *,
+    explicit_timezone: str | None = None,
+    reference_utc: datetime | None = None,
+) -> tuple[date, str]:
+    """Resolve current calendar date using the student's configured timezone (fallback UTC)."""
+    configured = (user_doc or {}).get("timezone")
+    chosen_tz = (
+        configured
+        if configured and str(configured).strip().upper() != "UTC"
+        else (explicit_timezone or configured or "UTC")
+    )
+    raw = str(chosen_tz or "UTC").strip() or "UTC"
+    tz_obj: Any = timezone.utc
+    tz_label = "UTC"
+
+    if raw.upper() not in ("UTC", "Z", "GMT"):
+        resolved = False
+        try:
+            tz_obj = ZoneInfo(raw)
+            tz_label = raw
+            resolved = True
+        except Exception:
+            pass
+        if not resolved:
+            try:
+                import pytz
+
+                tz_obj = pytz.timezone(raw)
+                tz_label = raw
+                resolved = True
+            except Exception:
+                pass
+        if not resolved:
+            m = re.match(r"^(?:UTC|GMT)?\s*([+-])(\d{1,2}):?(\d{2})?$", raw, re.IGNORECASE)
+            if m:
+                sign = 1 if m.group(1) == "+" else -1
+                hrs = int(m.group(2))
+                mins = int(m.group(3) or 0)
+                if hrs <= 14 and mins < 60:
+                    tz_obj = timezone(sign * timedelta(hours=hrs, minutes=mins))
+                    tz_label = raw
+
+    now_dt = reference_utc or utc_now()
+    if now_dt.tzinfo is None:
+        now_dt = now_dt.replace(tzinfo=timezone.utc)
+    return now_dt.astimezone(tz_obj).date(), tz_label
 
 
 def parse_date_value(value: Any, field_name: str) -> date:
@@ -100,8 +152,10 @@ def _ms_task_status(raw_status: Any) -> str:
     clean = str(raw_status or "Pending").strip().lower()
     if clean in ("completed", "done"):
         return "Completed"
-    if clean in ("in_progress", "in progress", "in_review", "in review"):
+    if clean in ("in_progress", "in progress", "in_review", "in review", "ongoing"):
         return "In Progress"
+    if clean == "blocked":
+        return "Blocked"
     if clean == "delayed":
         return "Delayed"
     if clean in ("pending", "backlog", "todo", "not started", "not_started"):
@@ -210,6 +264,9 @@ def get_authenticated_user(
         "email": user.get("email", ""),
         "role": user_role,
         "skills": list(user.get("skills") or []),
+        "academic_level": user.get("academic_level", "Undergraduate"),
+        "interests": user.get("interests", ""),
+        "timezone": user.get("timezone") or "UTC",
     }
 
 
@@ -315,6 +372,7 @@ def _resolve_project_members(db, project_doc: dict[str, Any]) -> list[dict[str, 
                     "role": (override.get("role") or user.get("role") or "student").strip(),
                     "skills": override_skills or merged_user_skills,
                     "responsibility": (override.get("responsibility") or "").strip(),
+                    "availability": (override.get("availability") or "").strip(),
                     "is_account_user": True,
                 }
             )
@@ -335,6 +393,7 @@ def _resolve_project_members(db, project_doc: dict[str, Any]) -> list[dict[str, 
                 "role": (prof.get("role") or "team member").strip(),
                 "skills": _normalize_str_list(prof.get("skills")),
                 "responsibility": (prof.get("responsibility") or "").strip(),
+                "availability": (prof.get("availability") or "").strip(),
                 "is_account_user": False,
             }
         )
@@ -658,6 +717,7 @@ def _sanitize_team_profiles(
                     "role": (item.get("role") or "team member").strip(),
                     "skills": _normalize_str_list(item.get("skills")),
                     "responsibility": (item.get("responsibility") or "").strip(),
+                    "availability": (item.get("availability") or "").strip(),
                 }
             )
     if not profiles and fallback_owner is not None:
@@ -1422,7 +1482,7 @@ def create_weekly_task(
     if not title:
         raise ValidationError("Task title is required.")
     raw_st = (payload.get("status") or "Pending").strip()
-    if raw_st not in TASK_STATUSES and raw_st.lower() not in ("backlog", "in_progress", "in_review", "completed", "pending", "delayed"):
+    if raw_st not in TASK_STATUSES and raw_st.lower() not in ("backlog", "in_progress", "in_review", "completed", "pending", "delayed", "blocked", "ongoing"):
         raise ValidationError(f"Task status must be one of: {', '.join(TASK_STATUSES)}.")
     if priority not in VALID_PRIORITIES:
         raise ValidationError(f"Priority must be one of: {', '.join(VALID_PRIORITIES)}.")
@@ -1558,7 +1618,7 @@ def update_weekly_task(
 
     if "status" in payload:
         raw_s = (payload.get("status") or "").strip()
-        if raw_s not in TASK_STATUSES and raw_s.lower() not in ("backlog", "in_progress", "in_review", "completed", "pending", "delayed"):
+        if raw_s not in TASK_STATUSES and raw_s.lower() not in ("backlog", "in_progress", "in_review", "completed", "pending", "delayed", "blocked", "ongoing"):
             raise ValidationError(f"Task status must be one of: {', '.join(TASK_STATUSES)}.")
         norm_s = _ms_task_status(raw_s)
         updates["status"] = norm_s

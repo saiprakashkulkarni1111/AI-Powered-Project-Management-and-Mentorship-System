@@ -251,10 +251,16 @@ def _smart_mock_gemini(*args, **kwargs):
 
 @pytest.fixture
 def isolated_env(monkeypatch):
-    """Provides isolated mongomock database + MockGridFS + mocked Gemini boundary."""
+    """Provides isolated mongomock database + MockGridFS + mocked Groq boundary."""
+    from types import SimpleNamespace
+    from db.mongo import set_db_override
+    from services.mentor_scope_guard import ScopeClassificationResult
+    from services.token_usage_service import report_llm_call_to_active_tracker
+
     client = mongomock.MongoClient()
     mock_db = client["academic_mentor_integration"]
     set_custom_mongo_db(mock_db)
+    set_db_override(mock_db)
 
     # Patch GridFS helper inside document_repository so binary upload/download works with mongomock
     monkeypatch.setattr("repositories.document_repository.get_gridfs", lambda db=None: MockGridFS(db or mock_db))
@@ -272,6 +278,96 @@ def isolated_env(monkeypatch):
     ):
         monkeypatch.setattr(target, _smart_mock_gemini)
 
+    def _mock_invoke_groq_structured(
+        prompt,
+        schema_cls=None,
+        system_instruction="",
+        model_name="openai/gpt-oss-120b",
+        temperature=0.0,
+        notify_active_tracker=True,
+        **_kwargs,
+    ):
+        usage = {
+            "provider": "groq",
+            "model_name": model_name or "openai/gpt-oss-120b",
+            "input_tokens": 60,
+            "output_tokens": 20,
+            "total_tokens": 80,
+            "token_usage_available": True,
+        }
+        if notify_active_tracker:
+            report_llm_call_to_active_tracker(usage)
+        if schema_cls is ScopeClassificationResult:
+            validated = ScopeClassificationResult(
+                classification="in_scope",
+                reasoning="Academic project mentoring question regarding dataset risk.",
+            )
+            return validated, validated.model_dump_json(), usage["model_name"], usage
+        raw_text = _smart_mock_gemini(system_instruction=system_instruction, user_content=prompt)
+        validated = schema_cls.model_validate_json(raw_text) if schema_cls else json.loads(raw_text)
+        return validated, raw_text, usage["model_name"], usage
+
+    def _mock_tool_completion(
+        messages,
+        tools,
+        tool_choice="auto",
+        model_name=None,
+        temperature=0.25,
+        notify_active_tracker=True,
+        **_kwargs,
+    ):
+        model_used = model_name or "openai/gpt-oss-120b"
+        has_tool_result = any(m.get("role") == "tool" for m in messages)
+        if not has_tool_result and tools and tool_choice != "none":
+            assistant_msg = {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_e2e_proj_1",
+                        "type": "function",
+                        "function": {"name": "get_project_details", "arguments": "{}"},
+                    }
+                ],
+            }
+            usage = {
+                "provider": "groq",
+                "model_name": model_used,
+                "input_tokens": 110,
+                "output_tokens": 18,
+                "total_tokens": 128,
+                "token_usage_available": True,
+            }
+        else:
+            assistant_msg = {
+                "role": "assistant",
+                "content": "Focus first on clean stratified splits between PhishTank and benign domains before tuning hyperparameters.",
+                "tool_calls": [],
+            }
+            usage = {
+                "provider": "groq",
+                "model_name": model_used,
+                "input_tokens": 150,
+                "output_tokens": 25,
+                "total_tokens": 175,
+                "token_usage_available": True,
+            }
+        if notify_active_tracker:
+            report_llm_call_to_active_tracker(usage)
+        return assistant_msg, usage, model_used
+
+    for target in (
+        "services.groq_service.invoke_groq_structured",
+        "services.mentor_scope_guard.invoke_groq_structured",
+    ):
+        monkeypatch.setattr(target, _mock_invoke_groq_structured)
+
+    for target in (
+        "services.groq_service.generate_tool_completion_with_usage",
+        "agents.conversational_mentor_agent.generate_tool_completion_with_usage",
+    ):
+        monkeypatch.setattr(target, _mock_tool_completion)
+
     # Preload teammate modules once safely
     from agents.reusable_scope_adapter import load_teammate_scope_modules
     load_teammate_scope_modules()
@@ -280,6 +376,7 @@ def isolated_env(monkeypatch):
     flask_app.config["SECRET_KEY"] = "test-secret-key"
 
     yield mock_db
+    set_db_override(None)
     set_custom_mongo_db(None)
 
 
@@ -531,7 +628,7 @@ class TestOrchestratorAndTeammateScopeAdapter:
 
         # Conversational mentor ask + persisted history
         mentor_ask = client.post("/api/v1/mentor/ask", json={"project_id": pid, "message": "What dataset risk should I tackle first?"})
-        assert mentor_ask.status_code == 200
+        assert mentor_ask.status_code == 200, mentor_ask.get_json()
         assert "PhishTank" in mentor_ask.get_json()["data"]["message"]
         mentor_hist = client.get(f"/api/v1/projects/{pid}/mentor/history")
         assert mentor_hist.status_code == 200

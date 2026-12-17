@@ -16,7 +16,7 @@ import os
 import re
 from datetime import datetime
 from typing import Tuple, Dict, Any, List
-
+from config import Config
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
@@ -30,7 +30,6 @@ from reportlab.platypus import (
     TableStyle,
     HRFlowable,
 )
-from xml.sax.saxutils import escape
 
 from repositories.feasibility_repository import FeasibilityRepository
 from repositories.scope_repository import ScopeRepository
@@ -38,6 +37,15 @@ from repositories.report_repository import ReportRepository
 from repositories.user_repository import UserRepository
 from repositories.project_repository import ProjectRepository
 from services.mongodb_service import get_mongo_db
+from services.pdf_font_service import (
+    FONT_BOLD,
+    FONT_REGULAR,
+    escape_pdf_paragraph_text,
+    normalize_pdf_text,
+    register_aetheris_fonts,
+)
+
+register_aetheris_fonts()
 
 
 def sanitize_filename(name: str) -> str:
@@ -49,27 +57,8 @@ def sanitize_filename(name: str) -> str:
 
 
 def _clean_text(text: Any) -> str:
-    """Normalizes tricky Unicode glyphs cleanly for standard PDF fonts & escapes XML."""
-    s = str(text if text is not None else "")
-    replacements = {
-        "\u2014": "-",
-        "\u2013": "-",
-        "\u2018": "'",
-        "\u2019": "'",
-        "\u201c": '"',
-        "\u201d": '"',
-        "\u2022": "*",
-        "\u2192": "->",
-        "\u2713": "[OK]",
-        "\u2715": "[X]",
-        "\u2265": ">=",
-        "\u2264": "<=",
-    }
-    for k, v in replacements.items():
-        s = s.replace(k, v)
-    # Remove unsupported control characters while keeping readable international Latin/punctuation
-    s = "".join(ch if (ord(ch) >= 32 or ch in "\n\r\t") else " " for ch in s)
-    return escape(s).replace("\n", "<br/>")
+    """Normalizes tricky Unicode glyphs & strips internal prompt markers cleanly for Unicode TTFont PDFs."""
+    return escape_pdf_paragraph_text(text)
 
 
 class _NumberedCanvas(canvas.Canvas):
@@ -92,8 +81,9 @@ class _NumberedCanvas(canvas.Canvas):
         super().save()
 
     def _draw_footer(self, page_count: int):
+        register_aetheris_fonts()
         self.saveState()
-        self.setFont("Helvetica", 8)
+        self.setFont(FONT_REGULAR, 8)
         self.setFillColor(colors.HexColor("#64748B"))
         self.setStrokeColor(colors.HexColor("#CBD5E1"))
         self.line(0.65 * inch, 0.55 * inch, letter[0] - 0.65 * inch, 0.55 * inch)
@@ -103,12 +93,13 @@ class _NumberedCanvas(canvas.Canvas):
 
 
 def _styles():
+    register_aetheris_fonts()
     base = getSampleStyleSheet()
     return {
         "brand": ParagraphStyle(
             "AetherisBrand",
             parent=base["Normal"],
-            fontName="Helvetica-Bold",
+            fontName=FONT_BOLD,
             fontSize=9,
             textColor=colors.HexColor("#0284C7"),
             spaceAfter=2,
@@ -116,7 +107,7 @@ def _styles():
         "title": ParagraphStyle(
             "ReportTitle",
             parent=base["Heading1"],
-            fontName="Helvetica-Bold",
+            fontName=FONT_BOLD,
             fontSize=17,
             leading=21,
             textColor=colors.HexColor("#0F172A"),
@@ -125,7 +116,7 @@ def _styles():
         "h2": ParagraphStyle(
             "SectionHeading",
             parent=base["Heading2"],
-            fontName="Helvetica-Bold",
+            fontName=FONT_BOLD,
             fontSize=12,
             leading=16,
             textColor=colors.HexColor("#0369A1"),
@@ -135,7 +126,7 @@ def _styles():
         "body": ParagraphStyle(
             "BodyText",
             parent=base["Normal"],
-            fontName="Helvetica",
+            fontName=FONT_REGULAR,
             fontSize=9.5,
             leading=13.5,
             textColor=colors.HexColor("#1E293B"),
@@ -144,7 +135,7 @@ def _styles():
         "bullet": ParagraphStyle(
             "BulletItem",
             parent=base["Normal"],
-            fontName="Helvetica",
+            fontName=FONT_REGULAR,
             fontSize=9.5,
             leading=13,
             leftIndent=14,
@@ -154,7 +145,7 @@ def _styles():
         "meta": ParagraphStyle(
             "MetaText",
             parent=base["Normal"],
-            fontName="Helvetica",
+            fontName=FONT_REGULAR,
             fontSize=8.5,
             leading=12,
             textColor=colors.HexColor("#334155"),
@@ -171,6 +162,7 @@ def _render_pdf(
     meta_rows: List[Tuple[str, str]],
     blocks: List[Dict[str, Any]],
 ) -> bytes:
+    register_aetheris_fonts()
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
         buf,
@@ -179,7 +171,7 @@ def _render_pdf(
         rightMargin=0.65 * inch,
         topMargin=0.65 * inch,
         bottomMargin=0.75 * inch,
-        title=report_title,
+        title=normalize_pdf_text(report_title),
         author="AETHERIS",
     )
     st = _styles()
@@ -205,6 +197,7 @@ def _render_pdf(
 
     meta_table = Table(header_data, colWidths=[1.15 * inch, 3.05 * inch, 1.0 * inch, 2.0 * inch])
     meta_table.setStyle(TableStyle([
+        ("FONTNAME", (0, 0), (-1, -1), FONT_REGULAR),
         ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
         ("BOX", (0, 0), (-1, -1), 0.75, colors.HexColor("#CBD5E1")),
         ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E2E8F0")),
@@ -229,7 +222,7 @@ def _render_pdf(
                 story.append(Paragraph("None recorded.", st["body"]))
             else:
                 for it in items:
-                    story.append(Paragraph(f"*  {_clean_text(it)}", st["bullet"]))
+                    story.append(Paragraph(f"&#8226;  {_clean_text(it)}", st["bullet"]))
         elif kind == "table":
             rows = blk.get("rows") or []
             col_widths = blk.get("col_widths")
@@ -243,6 +236,8 @@ def _render_pdf(
                     ])
                 tbl = Table(formatted_rows, colWidths=col_widths, repeatRows=1)
                 tbl.setStyle(TableStyle([
+                    ("FONTNAME", (0, 0), (-1, -1), FONT_REGULAR),
+                    ("FONTNAME", (0, 0), (-1, 0), FONT_BOLD),
                     ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E0F2FE")),
                     ("BOX", (0, 0), (-1, -1), 0.75, colors.HexColor("#94A3B8")),
                     ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),

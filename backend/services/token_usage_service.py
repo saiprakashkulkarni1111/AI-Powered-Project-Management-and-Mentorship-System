@@ -23,6 +23,11 @@ AGENT_LABELS = {
     "skill_assessment": "Skill Assessment Agent",
     "report_generator": "Project Report Generator",
     "mentor_chat": "Academic Mentor Chat",
+    "conversational_mentor": "Conversational Mentor Agent",
+    "progress_tracking_agent": "Progress Tracking Agent",
+    "risk_assessment_agent": "Risk Assessment Agent",
+    "documentation_agent": "Documentation Generation Agent",
+    "tech_stack_agent": "Tech Stack Recommendation Agent",
 }
 
 
@@ -61,7 +66,10 @@ def empty_usage() -> dict[str, Any]:
         "completion_tokens": 0,
         "total_tokens": 0,
         "calls": 0,
+        "llm_call_count": 0,
         "usage_available": False,
+        "usage_unavailable_calls": 0,
+        "call_breakdown": [],
         "by_model": {},
     }
 
@@ -82,7 +90,19 @@ def extract_usage_metadata(response: Any, model_name: Optional[str] = None) -> d
             "completion_tokens": 0,
             "total_tokens": 0,
             "calls": 1,
+            "llm_call_count": 1,
             "usage_available": False,
+            "usage_unavailable_calls": 1,
+            "call_breakdown": [
+                {
+                    "call_index": 1,
+                    "model": model_key,
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "total_tokens": 0,
+                    "usage_available": False,
+                }
+            ],
             "by_model": {
                 model_key: {
                     "prompt_tokens": 0,
@@ -107,8 +127,6 @@ def extract_usage_metadata(response: Any, model_name: Optional[str] = None) -> d
 
     has_any = any(v is not None for v in (prompt_raw, completion_raw, total_raw))
     prompt_tokens = prompt_raw or 0
-    # Include thinking tokens in output/completion only if reported separately and total omits candidates?
-    # Keep actual reported candidates/completion tokens exact; preserve provider's total_token_count when given.
     completion_tokens = completion_raw or 0
     if total_raw is not None:
         total_tokens = total_raw
@@ -122,7 +140,19 @@ def extract_usage_metadata(response: Any, model_name: Optional[str] = None) -> d
         "completion_tokens": completion_tokens,
         "total_tokens": total_tokens,
         "calls": 1,
+        "llm_call_count": 1,
         "usage_available": bool(has_any),
+        "usage_unavailable_calls": 0 if has_any else 1,
+        "call_breakdown": [
+            {
+                "call_index": 1,
+                "model": model_key,
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "total_tokens": total_tokens,
+                "usage_available": bool(has_any),
+            }
+        ],
         "by_model": {
             model_key: {
                 "prompt_tokens": prompt_tokens,
@@ -141,12 +171,28 @@ def merge_usage(base: Optional[dict[str, Any]], addition: Optional[dict[str, Any
     for part in (base, addition):
         if not isinstance(part, dict):
             continue
+        p_calls = _safe_int(part.get("calls"))
+        if p_calls is None:
+            p_calls = _safe_int(part.get("llm_call_count")) or 0
         result["prompt_tokens"] += _safe_int(part.get("prompt_tokens")) or 0
         result["completion_tokens"] += _safe_int(part.get("completion_tokens")) or 0
         result["total_tokens"] += _safe_int(part.get("total_tokens")) or 0
-        result["calls"] += _safe_int(part.get("calls")) or 0
+        result["calls"] += p_calls
+        result["llm_call_count"] = result["calls"]
         if part.get("usage_available"):
             result["usage_available"] = True
+        unavail = _safe_int(part.get("usage_unavailable_calls"))
+        if unavail is not None:
+            result["usage_unavailable_calls"] += unavail
+        elif p_calls > 0 and not part.get("usage_available"):
+            result["usage_unavailable_calls"] += p_calls
+
+        for item in part.get("call_breakdown") or []:
+            if not isinstance(item, dict):
+                continue
+            entry_item = dict(item)
+            entry_item["call_index"] = len(result["call_breakdown"]) + 1
+            result["call_breakdown"].append(entry_item)
 
         for mod_name, mod_stats in (part.get("by_model") or {}).items():
             if not isinstance(mod_stats, dict):
@@ -233,24 +279,47 @@ def record_token_usage(
     user_str = str(user_id).strip() if user_id is not None and str(user_id).strip() else None
     proj_str = str(project_id).strip() if project_id is not None and str(project_id).strip() else None
 
+    meta = dict(metadata or {})
+    turn_id = meta.get("turn_id")
+    conversation_id = meta.get("conversation_id")
+    assistant_message_id = meta.get("assistant_message_id")
+    execution_id = meta.get("execution_id")
+    execution_status = meta.get("execution_status") or meta.get("outcome") or "completed"
+    is_deterministic = bool(
+        meta.get("is_deterministic")
+        or (
+            normalized["calls"] == 0
+            and str(execution_status).startswith(("deterministic", "blocked_by_scope"))
+        )
+    )
+
     doc = {
         "usage_id": f"tok_{uuid.uuid4().hex[:12]}",
+        "turn_id": str(turn_id) if turn_id else None,
+        "conversation_id": str(conversation_id) if conversation_id else None,
+        "assistant_message_id": str(assistant_message_id) if assistant_message_id else None,
+        "execution_id": str(execution_id) if execution_id else None,
+        "execution_status": str(execution_status),
+        "is_deterministic": is_deterministic,
         "agent": str(agent).strip() or "unknown",
         "agent_label": AGENT_LABELS.get(str(agent).strip(), str(agent).strip()),
         "operation": str(operation).strip() or "unknown",
-        "provider": str(provider).strip() or "gemini",
+        "provider": str(provider).strip() or "groq",
         "model": resolved_model,
         "prompt_tokens": normalized["prompt_tokens"],
         "completion_tokens": normalized["completion_tokens"],
         "total_tokens": normalized["total_tokens"],
         "calls": normalized["calls"],
+        "llm_call_count": normalized["calls"],
         "usage_available": bool(normalized.get("usage_available", False)),
+        "usage_unavailable_calls": int(normalized.get("usage_unavailable_calls") or 0),
+        "call_breakdown": list(normalized.get("call_breakdown") or []),
         "by_model": normalized.get("by_model") or {},
         "user_id": user_str,
         "user_oid": _safe_oid(user_id),
         "project_id": proj_str,
         "project_oid": _safe_oid(project_id),
-        "metadata": metadata or {},
+        "metadata": meta,
         "created_at": now,
     }
 
@@ -323,6 +392,24 @@ class ScopedTokenTracker:
 _ACTIVE_TRACKER: ContextVar[Optional[ScopedTokenTracker]] = ContextVar(
     "aetheris_active_token_tracker", default=None
 )
+_ACTIVE_CALL_STAGE: ContextVar[Optional[dict[str, str]]] = ContextVar(
+    "aetheris_active_token_call_stage", default=None
+)
+
+
+def has_active_token_tracker() -> bool:
+    """Return True when an outer ScopedTokenTracker is active in the current ContextVar."""
+    return _ACTIVE_TRACKER.get() is not None
+
+
+@contextmanager
+def token_call_stage(stage: str, agent: Optional[str] = None) -> Iterator[None]:
+    """Tag inner LLM calls with the logical stage/nested agent name for per-turn breakdown."""
+    token = _ACTIVE_CALL_STAGE.set({"stage": str(stage), "agent": str(agent) if agent else ""})
+    try:
+        yield
+    finally:
+        _ACTIVE_CALL_STAGE.reset(token)
 
 
 def report_llm_call_to_active_tracker(
@@ -331,6 +418,14 @@ def report_llm_call_to_active_tracker(
 ) -> dict[str, Any]:
     """Extract usage from an LLM response and add it once to the innermost active tracker."""
     usage = extract_usage_metadata(response, model_name=model_name)
+    stage_info = _ACTIVE_CALL_STAGE.get()
+    if stage_info and usage.get("call_breakdown"):
+        for item in usage["call_breakdown"]:
+            if stage_info.get("stage"):
+                item["stage"] = stage_info["stage"]
+            if stage_info.get("agent"):
+                item["agent"] = stage_info["agent"]
+                item["agent_label"] = AGENT_LABELS.get(stage_info["agent"], stage_info["agent"])
     tracker = _ACTIVE_TRACKER.get()
     if tracker is not None:
         tracker.add_call(usage, model_name=model_name)
@@ -385,6 +480,8 @@ def build_usage_query(
     user_id: Any = None,
     project_id: Any = None,
     agent: Optional[str] = None,
+    conversation_id: Optional[str] = None,
+    turn_id: Optional[str] = None,
     allowed_project_ids: Optional[list[str]] = None,
 ) -> dict[str, Any]:
     """Build a safe MongoDB filter scoped to authorized user/project parameters."""
@@ -421,6 +518,12 @@ def build_usage_query(
     if agent and str(agent).strip():
         and_clauses.append({"agent": str(agent).strip()})
 
+    if conversation_id and str(conversation_id).strip():
+        and_clauses.append({"conversation_id": str(conversation_id).strip()})
+
+    if turn_id and str(turn_id).strip():
+        and_clauses.append({"turn_id": str(turn_id).strip()})
+
     if not and_clauses:
         return {}
     if len(and_clauses) == 1:
@@ -434,11 +537,13 @@ def aggregate_token_usage(
     user_id: Any = None,
     project_id: Any = None,
     agent: Optional[str] = None,
+    conversation_id: Optional[str] = None,
+    turn_id: Optional[str] = None,
     allowed_project_ids: Optional[list[str]] = None,
     limit: int = 50,
     offset: int = 0,
 ) -> dict[str, Any]:
-    """Aggregate totals, agent breakdown, model breakdown, and recent history."""
+    """Aggregate cumulative totals (agent/model/project/conversation) plus verified per-turn records."""
     target_db = db if db is not None else get_mongo_db()
     if target_db is None:
         raise ConnectionError("MongoDB Atlas unavailable.")
@@ -449,6 +554,8 @@ def aggregate_token_usage(
         user_id=user_id,
         project_id=project_id,
         agent=agent,
+        conversation_id=conversation_id,
+        turn_id=turn_id,
         allowed_project_ids=allowed_project_ids,
     )
 
@@ -461,12 +568,15 @@ def aggregate_token_usage(
     by_agent: dict[str, dict[str, Any]] = {}
     by_model: dict[str, dict[str, Any]] = {}
     by_project: dict[str, dict[str, Any]] = {}
+    by_conversation: dict[str, dict[str, Any]] = {}
+    by_turn: list[dict[str, Any]] = []
 
     for d in all_docs:
         p = int(d.get("prompt_tokens") or 0)
         c = int(d.get("completion_tokens") or 0)
         t = int(d.get("total_tokens") or 0)
-        calls = int(d.get("calls") or 1)
+        raw_calls = d.get("llm_call_count") if d.get("llm_call_count") is not None else d.get("calls")
+        calls = int(raw_calls) if raw_calls is not None else 1
         total_prompt += p
         total_completion += c
         total_tokens += t
@@ -528,13 +638,63 @@ def aggregate_token_usage(
             p_entry["calls"] += calls
             p_entry["operations_count"] += 1
 
+        cid = d.get("conversation_id")
+        if cid:
+            cid_str = str(cid)
+            c_entry = by_conversation.setdefault(
+                cid_str,
+                {
+                    "conversation_id": cid_str,
+                    "project_id": str(pid) if pid else None,
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "total_tokens": 0,
+                    "llm_call_count": 0,
+                    "turns_count": 0,
+                    "last_activity": d.get("created_at").isoformat() if hasattr(d.get("created_at"), "isoformat") else str(d.get("created_at") or ""),
+                },
+            )
+            c_entry["prompt_tokens"] += p
+            c_entry["completion_tokens"] += c
+            c_entry["total_tokens"] += t
+            c_entry["llm_call_count"] += calls
+            c_entry["turns_count"] += 1
+
+        tid = d.get("turn_id")
+        if tid:
+            ser = serialize_mongo_doc(d) or {}
+            by_turn.append({
+                "usage_id": ser.get("usage_id"),
+                "turn_id": str(tid),
+                "conversation_id": str(cid) if cid else None,
+                "assistant_message_id": ser.get("assistant_message_id"),
+                "project_id": str(pid) if pid else None,
+                "agent": ag,
+                "agent_label": ser.get("agent_label") or AGENT_LABELS.get(ag, ag),
+                "operation": ser.get("operation"),
+                "execution_status": ser.get("execution_status"),
+                "is_deterministic": bool(ser.get("is_deterministic") or (calls == 0 and t == 0)),
+                "model": mod,
+                "prompt_tokens": p,
+                "completion_tokens": c,
+                "total_tokens": t,
+                "calls": calls,
+                "llm_call_count": calls,
+                "usage_available": bool(ser.get("usage_available", False)),
+                "usage_unavailable_calls": int(ser.get("usage_unavailable_calls") or 0),
+                "call_breakdown": ser.get("call_breakdown") or [],
+                "created_at": ser.get("created_at"),
+            })
+
     safe_offset = max(0, int(offset or 0))
     safe_limit = max(1, min(200, int(limit or 50)))
     sliced_history = [serialize_mongo_doc(doc) for doc in all_docs[safe_offset : safe_offset + safe_limit]]
+    sliced_turns = by_turn[safe_offset : safe_offset + safe_limit]
 
     agents_sorted = sorted(by_agent.values(), key=lambda x: x["total_tokens"], reverse=True)
     models_sorted = sorted(by_model.values(), key=lambda x: x["total_tokens"], reverse=True)
     projects_sorted = sorted(by_project.values(), key=lambda x: x["total_tokens"], reverse=True)
+    conversations_sorted = sorted(by_conversation.values(), key=lambda x: str(x.get("last_activity") or ""), reverse=True)
 
     return {
         "summary": {
@@ -542,11 +702,17 @@ def aggregate_token_usage(
             "completion_tokens": total_completion,
             "total_tokens": total_tokens,
             "calls": total_calls,
+            "llm_call_count": total_calls,
             "records_count": len(all_docs),
+            "turns_count": len(by_turn),
+            "scope_label": "cumulative",
         },
         "by_agent": agents_sorted,
         "by_model": models_sorted,
         "by_project": projects_sorted,
+        "by_conversation": conversations_sorted,
+        "by_turn": sliced_turns,
+        "total_turns_count": len(by_turn),
         "history": sliced_history,
         "total_history_count": len(all_docs),
     }

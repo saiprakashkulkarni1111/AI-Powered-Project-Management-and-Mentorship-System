@@ -10,23 +10,31 @@ import { TechStackWorkspace } from './TechStackWorkspace';
 import { MilestonePlannerWorkspace } from './milestoneAgent/MilestonePlannerWorkspace';
 import { ReportsWorkspace } from './ReportsWorkspace';
 import { AiTokenUsagePanel } from './AiTokenUsagePanel';
+import { MentorWorkspace } from './MentorWorkspace';
+import { ProgressTrackingWorkspace } from './ProgressTrackingWorkspace';
+import { DocumentationAgentWorkspace } from './documentationAgent/DocumentationAgentWorkspace';
+import { RiskAssessmentWorkspace } from './RiskAssessmentWorkspace';
 import {
   LayoutDashboard,
   Award,
   FolderGit2,
   ShieldCheck,
+  ShieldAlert,
   Compass,
   Cpu,
   CalendarDays,
   Layers,
   FolderOpen,
   FileText,
+  FileCheck2,
   Sparkles,
   Plus,
   User,
   Activity,
   ArrowRight,
-  BarChart3
+  BarChart3,
+  MessageSquare,
+  TrendingUp
 } from 'lucide-react';
 import { Badge } from '../common/Badge';
 
@@ -38,7 +46,11 @@ const STUDENT_NAV_WORKSPACES = [
   { id: 'scope', label: 'Scope Definition Agent', icon: Compass },
   { id: 'tech_stack', label: 'Technology Stack Agent', icon: Cpu },
   { id: 'milestones', label: 'Milestone & Timeline Agent', icon: CalendarDays },
+  { id: 'progress_tracker', label: 'Progress Tracker', icon: TrendingUp },
+  { id: 'risks', label: 'Risk Assessment', icon: ShieldAlert },
+  { id: 'mentor', label: 'Conversational Mentor', icon: MessageSquare },
   { id: 'kanban', label: 'Kanban Task Board', icon: Layers },
+  { id: 'documentation', label: 'Documentation Agent', icon: FileCheck2 },
   { id: 'documents', label: 'Document Library', icon: FolderOpen },
   { id: 'reports', label: 'Project Reports', icon: FileText },
   { id: 'token_usage', label: 'AI Token Usage', icon: BarChart3 },
@@ -339,18 +351,18 @@ export const StudentDashboard = () => {
 
               <div className="grid grid-cols-2 gap-2">
                 <button
-                  onClick={() => setActiveStudentView(hasProject ? 'milestones' : 'discovery')}
+                  onClick={() => setActiveStudentView(hasProject ? 'mentor' : 'discovery')}
                   className="py-2 px-3 rounded-xl bg-[#00F2FE]/10 hover:bg-[#00F2FE]/20 text-[#00F2FE] border border-[#00F2FE]/30 text-xs font-medium flex items-center justify-center gap-1.5"
                 >
-                  <CalendarDays className="w-3.5 h-3.5" />
-                  <span>{hasProject ? 'Milestone Planner' : 'New Project'}</span>
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>{hasProject ? 'AI Mentor' : 'New Project'}</span>
                 </button>
                 <button
-                  onClick={() => setActiveStudentView('feasibility')}
+                  onClick={() => setActiveStudentView('progress_tracker')}
                   className="py-2 px-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] text-white border border-white/[0.1] text-xs font-medium flex items-center justify-center gap-1.5"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-[#F59E0B]" />
-                  <span>Feasibility</span>
+                  <TrendingUp className="w-3.5 h-3.5 text-[#14B8A6]" />
+                  <span>Progress</span>
                 </button>
               </div>
             </div>
@@ -450,6 +462,18 @@ export const StudentDashboard = () => {
 
       {/* 11. AI Token Usage Analytics */}
       {resolvedView === 'token_usage' && <AiTokenUsagePanel project={project} />}
+
+      {/* 12. Conversational Mentor Agent */}
+      {resolvedView === 'mentor' && <MentorWorkspace />}
+
+      {/* 13. Progress Tracking Agent */}
+      {resolvedView === 'progress_tracker' && <ProgressTrackingWorkspace />}
+
+      {/* 14. Documentation Generation Agent */}
+      {resolvedView === 'documentation' && <DocumentationAgentWorkspace />}
+
+      {/* 15. Risk Assessment & Mitigation Agent */}
+      {resolvedView === 'risks' && <RiskAssessmentWorkspace />}
     </div>
   );
 };

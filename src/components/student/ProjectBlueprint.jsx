@@ -49,16 +49,14 @@ const agentStages = [
   'Feasibility Analysis Agent',
   'Scope Definition Agent',
   'Technology Stack Agent',
-  'Milestone Planning Agent',
-  'Project Roadmap Agent'
+  'Milestone Planning Agent'
 ];
 
 const agentPipelineMetadata = [
   { id: 'feasibility_analysis', name: 'Feasibility Analysis Agent', number: 1, isAvailable: true },
   { id: 'scope_definition', name: 'Scope Definition Agent', number: 2, isAvailable: true },
-  { id: 'tech_stack_recommendation', name: 'Technology Stack Agent', number: 3, isAvailable: false },
-  { id: 'milestone_timeline_planning', name: 'Milestone Planning Agent', number: 4, isAvailable: true },
-  { id: 'roadmap_generation', name: 'Project Roadmap Agent', number: 5, isAvailable: false }
+  { id: 'tech_stack_recommendation', name: 'Technology Stack Agent', number: 3, isAvailable: true },
+  { id: 'milestone_timeline_planning', name: 'Milestone Planning Agent', number: 4, isAvailable: true }
 ];
 
 export const ProjectBlueprint = () => {

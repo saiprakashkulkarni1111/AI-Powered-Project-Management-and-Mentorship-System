@@ -19,28 +19,25 @@ class ProjectRepository:
 
     @property
     def collection(self):
-        db = self._db or get_mongo_db()
+        db = self._db if self._db is not None else get_mongo_db()
         if db is None:
-            raise RuntimeError("MongoDB Atlas database unavailable for project repository.")
+            raise ConnectionError("MongoDB Atlas database unavailable for project repository.")
         return db[Config.MONGODB_COLLECTION_PROJECTS]
 
     def get_projects_by_student(self, student_id: str, limit: int = 50) -> List[Dict[str, Any]]:
         """Retrieves all projects belonging to the authenticated student in reverse chronological order."""
         str_uid = str(student_id).strip()
-        try:
-            cursor = self.collection.find(
-                {"student_id": str_uid},
-                sort=[("updated_at", -1)]
-            ).limit(limit)
-            return [serialize_mongo_doc(doc) for doc in cursor]
-        except Exception as exc:
-            logger.error(f"Error fetching projects for student '{str_uid}': {exc}")
-            return []
+        cursor = self.collection.find(
+            {"student_id": str_uid},
+            sort=[("updated_at", -1)]
+        ).limit(limit)
+        return [serialize_mongo_doc(doc) for doc in cursor]
 
     def get_project_by_id(self, project_id: str, student_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """
         Retrieves a project by its canonical project_id (or ObjectId / legacy id).
         If student_id is provided, enforces student isolation (cannot access others' projects).
+        Database exceptions propagate so callers do not confuse DB errors with 404 Not Found.
         """
         pid = str(project_id).strip()
         id_or = [{"project_id": pid}, {"id": pid}, {"code": pid}]
@@ -61,12 +58,8 @@ class ProjectRepository:
                 ]
             }
 
-        try:
-            doc = self.collection.find_one(query)
-            return serialize_mongo_doc(doc)
-        except Exception as exc:
-            logger.error(f"Error fetching project '{pid}': {exc}")
-            return None
+        doc = self.collection.find_one(query)
+        return serialize_mongo_doc(doc)
 
     def upsert_project(self, project_data: Dict[str, Any], student_id: str) -> Dict[str, Any]:
         """
@@ -142,6 +135,24 @@ class ProjectRepository:
             logger.info(f"Updated project '{project_id}' for student '{str_uid}' in Atlas.")
 
         return self.get_project_by_id(project_id, student_id=str_uid)
+
+    def update_project_fields(
+        self,
+        project_id: str,
+        fields: Dict[str, Any],
+        student_id: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Safely update a subset of fields on an owned project record."""
+        query: Dict[str, Any] = {"$or": [{"project_id": str(project_id)}, {"id": str(project_id)}]}
+        if student_id is not None:
+            query["student_id"] = str(student_id)
+        existing = self.collection.find_one(query)
+        if not existing:
+            return None
+        updates = dict(fields or {})
+        updates.setdefault("updated_at", datetime.now(timezone.utc).isoformat())
+        self.collection.update_one({"_id": existing["_id"]}, {"$set": updates})
+        return self.get_project_by_id(str(project_id), student_id=student_id)
 
     def update_feasibility_metadata(
         self,

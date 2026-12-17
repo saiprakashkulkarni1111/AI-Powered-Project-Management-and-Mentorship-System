@@ -11,10 +11,17 @@ from datetime import datetime, timezone
 from typing import List, Optional, Dict, Any, Tuple
 
 from bson import ObjectId
+from pymongo.errors import DuplicateKeyError
 from config import Config
 from services.mongodb_service import get_mongo_db, get_gridfs, serialize_mongo_doc
 
 logger = logging.getLogger("Aetheris.DocumentRepository")
+
+_INVALID_DOC_IDS = {"", "none", "null", "undefined", "nan"}
+
+
+class DocumentConflictError(Exception):
+    """Raised when a document save hits an unresolvable unique identifier conflict."""
 
 
 def _format_bytes(num_bytes: int) -> str:
@@ -52,28 +59,59 @@ class DocumentRepository:
         cursor = col.find({"student_id": str(student_id)}).sort("created_at", -1)
         return [serialize_mongo_doc(d) for d in cursor]
 
+    @staticmethod
+    def _normalize_doc_id(raw_value: Any) -> Optional[str]:
+        if raw_value is None:
+            return None
+        text = str(raw_value).strip()
+        if not text or text.lower() in _INVALID_DOC_IDS:
+            return None
+        return text
+
+    @classmethod
+    def resolve_document_ids(cls, doc_data: Dict[str, Any]) -> Tuple[str, str, bool]:
+        """
+        Resolve canonical non-null (`id`, `document_id`) pair for the `documents` collection.
+        Returns `(id_val, document_id_val, explicit_id_supplied)`.
+        """
+        raw_id = cls._normalize_doc_id(doc_data.get("id"))
+        raw_doc_id = cls._normalize_doc_id(doc_data.get("document_id"))
+        if raw_id and raw_doc_id:
+            return raw_id, raw_doc_id, True
+        if raw_id:
+            return raw_id, raw_id, True
+        if raw_doc_id:
+            return raw_doc_id, raw_doc_id, True
+        generated = f"doc_{uuid.uuid4().hex[:12]}"
+        return generated, generated, False
+
     @classmethod
     def get_document_by_id(cls, doc_id: str, db=None) -> Optional[Dict[str, Any]]:
-        """Retrieve a single document metadata record by unique ID."""
+        """Retrieve a single document metadata record by unique `id` or `document_id`."""
         col = cls._collection(db)
-        doc = col.find_one({"id": str(doc_id)})
+        norm_id = str(doc_id)
+        doc = col.find_one({"$or": [{"id": norm_id}, {"document_id": norm_id}]})
         return serialize_mongo_doc(doc)
 
     @classmethod
     def create_document(cls, doc_data: Dict[str, Any], db=None) -> Dict[str, Any]:
-        """Insert or update metadata for a document record in MongoDB Atlas."""
+        """Insert or update metadata for a document record in MongoDB Atlas with non-null `document_id`."""
         col = cls._collection(db)
         now = datetime.now(timezone.utc).isoformat()
-        doc_id = str(doc_data.get("id") or f"doc_{uuid.uuid4().hex[:10]}")
+        doc_id, document_id, explicit_id = cls.resolve_document_ids(doc_data)
 
         payload = {
             "id": doc_id,
+            "document_id": document_id,
             "project_id": str(doc_data.get("project_id") or ""),
             "student_id": str(doc_data.get("student_id") or ""),
             "name": str(doc_data.get("name") or doc_data.get("title") or "Untitled Deliverable"),
             "title": str(doc_data.get("title") or doc_data.get("name") or "Untitled Deliverable"),
             "category": str(doc_data.get("category") or "Reference Document"),
             "document_source": str(doc_data.get("document_source") or "uploaded"),  # uploaded | generated
+            "document_type": doc_data.get("document_type"),
+            "capability": doc_data.get("capability"),
+            "documentation_doc_id": doc_data.get("documentation_doc_id"),
             "report_type": doc_data.get("report_type"),
             "source_report_id": doc_data.get("source_report_id"),
             "size": str(doc_data.get("size") or "1 KB"),
@@ -91,9 +129,75 @@ class DocumentRepository:
             "updated_at": now,
         }
 
-        col.update_one({"id": doc_id}, {"$set": payload}, upsert=True)
-        logger.info(f"Document '{doc_id}' ('{payload['name']}') saved to Atlas.")
-        return serialize_mongo_doc(payload)
+        existing = col.find_one({"$or": [{"id": doc_id}, {"document_id": document_id}]})
+        if existing:
+            if (
+                existing.get("student_id")
+                and payload.get("student_id")
+                and str(existing["student_id"]) != str(payload["student_id"])
+            ):
+                raise PermissionError("Access denied: document identifier belongs to another student.")
+            if not doc_data.get("created_at") and existing.get("created_at"):
+                payload["created_at"] = existing["created_at"]
+            payload["id"] = cls._normalize_doc_id(existing.get("id")) or doc_id
+            payload["document_id"] = cls._normalize_doc_id(existing.get("document_id")) or document_id
+            try:
+                col.update_one({"_id": existing["_id"]}, {"$set": payload})
+            except DuplicateKeyError:
+                logger.warning("DuplicateKeyError updating existing document '%s'.", payload["id"])
+                raise DocumentConflictError(
+                    "Unable to save document due to a duplicate identifier conflict. Please try again."
+                )
+            logger.info(f"Document '{payload['id']}' ('{payload['name']}') updated in Atlas.")
+            return serialize_mongo_doc(payload)
+
+        max_attempts = 4 if not explicit_id else 2
+        for attempt in range(max_attempts):
+            try:
+                col.insert_one(dict(payload))
+                logger.info(f"Document '{payload['id']}' ('{payload['name']}') saved to Atlas.")
+                return serialize_mongo_doc(payload)
+            except DuplicateKeyError:
+                race_existing = col.find_one(
+                    {"$or": [{"id": payload["id"]}, {"document_id": payload["document_id"]}]}
+                )
+                if race_existing:
+                    if (
+                        race_existing.get("student_id")
+                        and payload.get("student_id")
+                        and str(race_existing["student_id"]) != str(payload["student_id"])
+                    ):
+                        raise PermissionError(
+                            "Access denied: document identifier belongs to another student."
+                        )
+                    if explicit_id:
+                        if not doc_data.get("created_at") and race_existing.get("created_at"):
+                            payload["created_at"] = race_existing["created_at"]
+                        payload["id"] = cls._normalize_doc_id(race_existing.get("id")) or payload["id"]
+                        payload["document_id"] = (
+                            cls._normalize_doc_id(race_existing.get("document_id"))
+                            or payload["document_id"]
+                        )
+                        try:
+                            col.update_one({"_id": race_existing["_id"]}, {"$set": payload})
+                        except DuplicateKeyError:
+                            raise DocumentConflictError(
+                                "Unable to save document due to a duplicate identifier conflict. Please try again."
+                            )
+                        return serialize_mongo_doc(payload)
+                if not explicit_id and attempt < max_attempts - 1:
+                    fresh_id = f"doc_{uuid.uuid4().hex[:12]}"
+                    payload["id"] = fresh_id
+                    payload["document_id"] = fresh_id
+                    continue
+                logger.warning("DuplicateKeyError inserting document '%s'.", payload["id"])
+                raise DocumentConflictError(
+                    "Unable to save document due to a duplicate identifier conflict. Please try again."
+                )
+
+        raise DocumentConflictError(
+            "Unable to save document due to a duplicate identifier conflict. Please try again."
+        )
 
     @classmethod
     def store_uploaded_file(
@@ -150,6 +254,7 @@ class DocumentRepository:
         return cls.create_document(
             {
                 "id": doc_id,
+                "document_id": doc_id,
                 "project_id": str(project_id),
                 "student_id": str(student_id),
                 "name": safe_name,
@@ -202,7 +307,7 @@ class DocumentRepository:
             raise ConnectionError("MongoDB Atlas unavailable.")
         col = cls._collection(database)
 
-        query: Dict[str, Any] = {"id": str(doc_id)}
+        query: Dict[str, Any] = {"$or": [{"id": str(doc_id)}, {"document_id": str(doc_id)}]}
         if student_id:
             query["student_id"] = str(student_id)
 
@@ -234,7 +339,7 @@ class DocumentRepository:
 
         now_iso = datetime.now(timezone.utc).isoformat()
         result = col.update_one(
-            {"id": str(doc_id)},
+            {"$or": [{"id": str(doc_id)}, {"document_id": str(doc_id)}]},
             {
                 "$push": {"annotations": annotation},
                 "$set": {"updatedAt": now_iso, "updated_at": now_iso},
@@ -248,7 +353,10 @@ class DocumentRepository:
         col = cls._collection(db)
         now_iso = datetime.now(timezone.utc).isoformat()
         result = col.update_one(
-            {"id": str(doc_id), "annotations.id": annotation_id},
+            {
+                "$or": [{"id": str(doc_id)}, {"document_id": str(doc_id)}],
+                "annotations.id": annotation_id,
+            },
             {
                 "$set": {
                     "annotations.$.resolved": True,
