@@ -53,7 +53,7 @@ export const TopNavigation = () => {
           <span className="text-[#CBD5E1]">Workspace:</span>
           <span className="font-semibold text-white">
             {role === 'student' && "Student Capstone Execution"}
-            {role === 'mentor' && "Faculty Advisory & Oversight"}
+            {(role === 'mentor' || role === 'faculty') && "Faculty Advisory & Oversight"}
             {role === 'admin' && "Department Governance Console"}
           </span>
           <span className="text-[#CBD5E1]">•</span>

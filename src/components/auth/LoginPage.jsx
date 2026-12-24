@@ -1,5 +1,4 @@
-import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
   Layers,
@@ -12,20 +11,47 @@ import {
   Eye,
   EyeOff,
   ArrowRight,
-  CheckCircle2,
-  Sparkles,
   AlertCircle,
-  ExternalLink,
-  Smartphone,
-  Fingerprint
+  KeyRound,
 } from 'lucide-react';
 import { Badge } from '../common/Badge';
 
-export const LoginPage = ({ onClose }) => {
-  const { login, register, loginAs, role } = useApp();
+const REGISTRATION_ROLES = [
+  {
+    id: 'student',
+    label: 'Student',
+    icon: GraduationCap,
+    badge: 'Student Researcher',
+    requiresInvite: false,
+    defaultInviteCode: '',
+    description: 'Submit project ideas, track milestones, and collaborate with your team.',
+  },
+  {
+    id: 'faculty',
+    label: 'Faculty / Mentor',
+    icon: Users,
+    badge: 'Faculty Advisor',
+    requiresInvite: true,
+    defaultInviteCode: 'AETHERIS_FACULTY_2026',
+    description: 'Monitor assigned students & teams, review progress, and run mentor briefings.',
+  },
+  {
+    id: 'admin',
+    label: 'Admin',
+    icon: ShieldCheck,
+    badge: 'Administrator',
+    requiresInvite: true,
+    defaultInviteCode: 'AETHERIS_ADMIN_2026',
+    description: 'Manage RBAC policies, issue invitations, and assign faculty mentors.',
+  },
+];
+
+export const LoginPage = () => {
+  const { login, register } = useApp();
 
   const [authMode, setAuthMode] = useState('login'); // 'login' | 'register'
-  const [portalType, setPortalType] = useState('student'); // 'student' | 'mentor' | 'admin'
+  const [selectedRole, setSelectedRole] = useState('student');
+  const [invitationCode, setInvitationCode] = useState('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -33,12 +59,20 @@ export const LoginPage = ({ onClose }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [successMsg, setSuccessMsg] = useState('');
+  const registrationAttemptIdRef = useRef('');
+
+  useEffect(() => {
+    // Reset attempt ID whenever user changes credentials or target role; preserved across same-attempt retries
+    registrationAttemptIdRef.current = '';
+  }, [authMode, selectedRole, email, password]);
+
+  const activeRoleMeta =
+    REGISTRATION_ROLES.find((r) => r.id === selectedRole) || REGISTRATION_ROLES[0];
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setError('');
-    setSuccessMsg('');
     setIsSubmitting(true);
 
     try {
@@ -48,13 +82,29 @@ export const LoginPage = ({ onClose }) => {
           throw new Error('Please enter a valid academic or personal email address.');
         }
         if (password.length < 8) {
-          throw new Error('Password must be at least 8 characters long.');
+          throw new Error('Password must contain at least 8 characters.');
         }
         if (password !== confirmPassword) {
           throw new Error('Passwords do not match. Please re-enter your password.');
         }
+        if (activeRoleMeta.requiresInvite && !invitationCode.trim()) {
+          throw new Error(
+            `An administrator invitation or approval code is required to register as ${activeRoleMeta.label}.`
+          );
+        }
 
-        await register(name.trim(), email.trim(), password);
+        if (!registrationAttemptIdRef.current) {
+          registrationAttemptIdRef.current =
+            typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+              ? crypto.randomUUID()
+              : `reg_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+        }
+
+        await register(name.trim(), email.trim(), password, {
+          role: selectedRole,
+          invitationCode: invitationCode.trim(),
+          registrationRequestId: registrationAttemptIdRef.current,
+        });
       } else {
         if (!email.trim()) throw new Error('Please enter your email address.');
         if (!password) throw new Error('Please enter your password.');
@@ -62,7 +112,14 @@ export const LoginPage = ({ onClose }) => {
         await login(email.trim(), password);
       }
     } catch (err) {
-      setError(err.message || 'Authentication failed. Please verify your credentials.');
+      const msg = err?.message || 'Authentication failed. Please verify your credentials.';
+      if (authMode === 'register' && msg.toLowerCase().includes('timed out')) {
+        setError(
+          `${msg} If your account was already created on the server, click Create Account again or Sign In — Aetheris will prevent duplicate account creation.`
+        );
+      } else {
+        setError(msg);
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -70,45 +127,15 @@ export const LoginPage = ({ onClose }) => {
 
   const handleQuickFill = (type) => {
     setError('');
+    setAuthMode('login');
     if (type === 'student') {
       setEmail('student@academic.edu');
       setPassword('CapstonePass2026!');
-      setName('Student Researcher');
-      setPortalType('student');
     } else if (type === 'mentor') {
       setEmail('elena.vance@mit.edu');
       setPassword('CapstonePass2026!');
-      setName('Dr. Elena Vance');
-      setPortalType('mentor');
     }
   };
-
-  const portals = [
-    {
-      id: 'student',
-      label: 'Student Portal',
-      icon: GraduationCap,
-      accent: 'glacier',
-      badge: 'Student Researcher',
-      description: 'Submit project ideas, run AI feasibility, and track milestones'
-    },
-    {
-      id: 'mentor',
-      label: 'Faculty & Mentor Portal',
-      icon: Users,
-      accent: 'amber',
-      badge: 'Faculty Advisor',
-      description: 'Supervise multi-team health, grade deliverables & sign off milestones'
-    },
-    {
-      id: 'admin',
-      label: 'Department Admin Console',
-      icon: ShieldCheck,
-      accent: 'coral',
-      badge: 'System Admin',
-      description: 'Zero-trust RBAC policy engine, cluster SLA & audit trail'
-    }
-  ];
 
   return (
     <div className="relative min-h-screen w-full flex flex-col justify-between py-8 px-4 sm:px-6">
@@ -124,142 +151,84 @@ export const LoginPage = ({ onClose }) => {
                 Aetheris OS
               </span>
               <span className="text-[10px] font-mono-tabular px-2 py-0.5 rounded bg-white/[0.06] text-[#CBD5E1] border border-white/[0.08]">
-                Milestone 2 Live
+                Role-Verified Auth
               </span>
             </div>
             <p className="text-xs text-[#94A3B8]">
-              Academic Project Management & Mentorship Platform
+              Academic Project Management &amp; Mentorship Platform
             </p>
           </div>
         </div>
 
         <div className="hidden sm:flex items-center gap-2 text-xs font-mono-tabular text-[#94A3B8]">
           <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-          <span>MongoDB & Flask API Active</span>
+          <span>MongoDB &amp; Flask API Active</span>
         </div>
       </div>
 
       {/* Main Authentication Card */}
       <div className="max-w-4xl w-full mx-auto my-auto py-6">
-        {/* Role Selector Tabs */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
-          {portals.map((p) => {
-            const Icon = p.icon;
-            const isSelected = portalType === p.id;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => {
-                  setPortalType(p.id);
-                  setError('');
-                }}
-                className={`p-3.5 rounded-2xl border text-left transition-all ${
-                  isSelected
-                    ? p.accent === 'amber'
-                      ? 'bg-[#F59E0B]/10 border-[#F59E0B]/50 shadow-lg shadow-[#F59E0B]/10'
-                      : p.accent === 'coral'
-                      ? 'bg-[#F43F5E]/10 border-[#F43F5E]/50 shadow-lg shadow-[#F43F5E]/10'
-                      : 'bg-[#38BDF8]/10 border-[#38BDF8]/50 shadow-lg shadow-[#38BDF8]/10'
-                    : 'bg-white/[0.02] border-white/[0.08] hover:bg-white/[0.05]'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1.5">
-                  <div className="flex items-center gap-2">
-                    <div className={`p-1.5 rounded-lg ${
-                      p.accent === 'amber' ? 'bg-[#F59E0B]/15 text-[#F59E0B]' :
-                      p.accent === 'coral' ? 'bg-[#F43F5E]/15 text-[#F43F5E]' :
-                      'bg-[#38BDF8]/15 text-[#38BDF8]'
-                    }`}>
-                      <Icon className="w-4 h-4" strokeWidth={1.5} />
-                    </div>
-                    <span className="text-xs font-semibold text-[#F1F5F9]">
-                      {p.label}
-                    </span>
-                  </div>
-                  {isSelected && (
-                    <span className="w-2 h-2 rounded-full bg-[#38BDF8] shadow-sm shadow-[#38BDF8]/50" />
-                  )}
-                </div>
-                <p className="text-[11px] text-[#94A3B8] leading-tight">
-                  {p.description}
-                </p>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Portal Authentication Card */}
         <div className="glass-modal rounded-3xl p-6 sm:p-10 border border-white/[0.12] shadow-2xl relative overflow-hidden">
-          {/* Subtle Ambient Glow */}
           <div
             className="absolute -top-24 -right-24 w-72 h-72 rounded-full blur-[100px] pointer-events-none opacity-20"
-            style={{
-              backgroundColor: portalType === 'student' ? '#38BDF8' : portalType === 'mentor' ? '#F59E0B' : '#F43F5E'
-            }}
+            style={{ backgroundColor: '#00F2FE' }}
           />
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            {/* Left Column: Form (7 cols) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            {/* Left Column: Unified Sign In / Registration Form */}
             <div className="lg:col-span-7 space-y-5">
               <div>
                 <div className="flex items-center gap-2 mb-2">
-                  <Badge
-                    variant={portalType === 'student' ? 'glacier' : portalType === 'mentor' ? 'amber' : 'coral'}
-                    size="sm"
-                  >
-                    {portalType === 'student' ? 'Student Workspace' : portalType === 'mentor' ? 'Faculty Advisor' : 'Administrator'}
+                  <Badge variant="glacier" size="sm">
+                    {authMode === 'register' ? activeRoleMeta.badge : 'Unified Sign In'}
                   </Badge>
                   <span className="text-xs text-[#94A3B8] font-mono-tabular">
-                    Session & DB Authentication
+                    MongoDB Atlas Role Verification
                   </span>
                 </div>
 
                 <h2 className="text-xl sm:text-2xl font-bold text-[#F1F5F9] tracking-tight">
-                  {authMode === 'register' ? 'Register Student Account' : 'Sign In to Your Workspace'}
+                  {authMode === 'register' ? 'Create Your Account' : 'Sign In to Aetheris OS'}
                 </h2>
                 <p className="text-xs text-[#94A3B8] mt-1 leading-relaxed">
                   {authMode === 'register'
-                    ? 'Create your dedicated academic identity. Your personal workspace will track your project ideas, skills, and feasibility reports.'
-                    : 'Enter your registered credentials to access your personal dashboard and saved feasibility analyses.'}
+                    ? 'Select your role and create an account. Privileged Faculty/Mentor and Admin registrations require an administrator invitation code.'
+                    : 'Authenticate with your email and password. Your dashboard is assigned automatically from your verified MongoDB role.'}
                 </p>
               </div>
 
-              {/* Mode Switcher Tabs */}
-              {portalType === 'student' && (
-                <div className="flex items-center p-1 rounded-xl bg-white/[0.04] border border-white/[0.08] w-fit">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode('login');
-                      setError('');
-                    }}
-                    className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                      authMode === 'login'
-                        ? 'bg-[#00F2FE] text-[#06070B] shadow-sm'
-                        : 'text-[#94A3B8] hover:text-white'
-                    }`}
-                  >
-                    Sign In
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode('register');
-                      setError('');
-                    }}
-                    className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                      authMode === 'register'
-                        ? 'bg-[#00F2FE] text-[#06070B] shadow-sm'
-                        : 'text-[#94A3B8] hover:text-white'
-                    }`}
-                  >
-                    Create Account
-                  </button>
-                </div>
-              )}
+              {/* Auth Mode Switcher: Sign In vs Create Account */}
+              <div className="flex items-center p-1 rounded-xl bg-white/[0.04] border border-white/[0.08] w-fit">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('login');
+                    setError('');
+                  }}
+                  className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                    authMode === 'login'
+                      ? 'bg-[#00F2FE] text-[#06070B] shadow-sm'
+                      : 'text-[#94A3B8] hover:text-white'
+                  }`}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('register');
+                    setError('');
+                  }}
+                  className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                    authMode === 'register'
+                      ? 'bg-[#00F2FE] text-[#06070B] shadow-sm'
+                      : 'text-[#94A3B8] hover:text-white'
+                  }`}
+                >
+                  Create Account
+                </button>
+              </div>
 
-              {/* Error Notice */}
               {error && (
                 <div className="p-3.5 rounded-xl bg-[#F43F5E]/10 border border-[#F43F5E]/30 text-xs text-[#F1F5F9] flex items-start gap-2.5">
                   <AlertCircle className="w-4 h-4 text-[#F43F5E] shrink-0 mt-0.5" />
@@ -267,8 +236,46 @@ export const LoginPage = ({ onClose }) => {
                 </div>
               )}
 
-              {/* Form */}
               <form onSubmit={handleSubmit} className="space-y-3.5">
+                {/* Role Selection Field (Registration Only) */}
+                {authMode === 'register' && (
+                  <div className="space-y-2">
+                    <label className="text-xs font-medium text-[#94A3B8] block">
+                      Account Role *
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {REGISTRATION_ROLES.map((r) => {
+                        const RIcon = r.icon;
+                        const isSelected = selectedRole === r.id;
+                        return (
+                          <button
+                            key={r.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedRole(r.id);
+                              setInvitationCode(r.defaultInviteCode || '');
+                              setError('');
+                            }}
+                            className={`p-2.5 rounded-xl border text-left transition-all ${
+                              isSelected
+                                ? 'bg-[#00F2FE]/10 border-[#00F2FE]/60 text-white'
+                                : 'bg-white/[0.02] border-white/[0.08] text-[#94A3B8] hover:bg-white/[0.05]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5">
+                              <RIcon className={`w-3.5 h-3.5 ${isSelected ? 'text-[#00F2FE]' : 'text-[#94A3B8]'}`} />
+                              <span className="text-xs font-semibold">{r.label}</span>
+                            </div>
+                            <span className="text-[10px] text-[#94A3B8] block mt-1">
+                              {r.requiresInvite ? 'Invite Required' : 'Open Signup'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* Full Name Input (Register mode) */}
                 {authMode === 'register' && (
                   <div className="space-y-1.5">
@@ -301,11 +308,34 @@ export const LoginPage = ({ onClose }) => {
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="e.g. yourname@gmail.com or student@university.edu"
+                      placeholder="e.g. yourname@university.edu"
                       className="w-full text-xs pl-9 pr-3 py-2.5 rounded-xl glass-input text-white font-mono-tabular"
                     />
                   </div>
                 </div>
+
+                {/* Privileged Invitation Code (Faculty/Mentor & Admin Registration) */}
+                {authMode === 'register' && activeRoleMeta.requiresInvite && (
+                  <div className="space-y-1.5 p-3 rounded-xl bg-[#F59E0B]/[0.06] border border-[#F59E0B]/30">
+                    <label className="text-xs font-medium text-[#FBBF24] block">
+                      Administrator Invitation / Approval Code *
+                    </label>
+                    <div className="relative">
+                      <KeyRound className="w-4 h-4 text-[#F59E0B] absolute left-3 top-3" strokeWidth={1.5} />
+                      <input
+                        type="text"
+                        required
+                        value={invitationCode}
+                        onChange={(e) => setInvitationCode(e.target.value)}
+                        placeholder="e.g. AETH-FAC-XXXXXXXX"
+                        className="w-full text-xs pl-9 pr-3 py-2.5 rounded-xl glass-input text-white font-mono-tabular"
+                      />
+                    </div>
+                    <p className="text-[11px] text-[#94A3B8]">
+                      Public self-registration is restricted for {activeRoleMeta.label}. Enter the single-use code issued by an administrator.
+                    </p>
+                  </div>
+                )}
 
                 {/* Password Input */}
                 <div className="space-y-1.5">
@@ -352,107 +382,93 @@ export const LoginPage = ({ onClose }) => {
                   </div>
                 )}
 
-                {/* Submit Button */}
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className={`w-full py-3 px-4 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 shadow-lg ${
-                    portalType === 'student'
-                      ? 'bg-[#00F2FE] text-[#06070B] hover:bg-[#38BDF8] shadow-neon-cyan hover:shadow-neon-cyan-lg'
-                      : portalType === 'mentor'
-                      ? 'bg-[#FF6B00] text-[#06070B] hover:bg-[#FF8533] shadow-warm-orange'
-                      : 'bg-[#FF007F] text-white hover:bg-[#FF2E93] shadow-neon-pink'
-                  }`}
+                  className="w-full py-3 px-4 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 shadow-lg bg-[#00F2FE] text-[#06070B] hover:bg-[#38BDF8]"
                 >
                   {isSubmitting ? (
                     <span className="flex items-center gap-2">
                       <span className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                      {authMode === 'register' ? 'Creating Account & Initializing Workspace...' : 'Authenticating...'}
+                      {authMode === 'register' ? 'Creating Account...' : 'Authenticating...'}
                     </span>
                   ) : (
                     <>
-                      <span>{authMode === 'register' ? 'Create Student Account' : 'Sign In'}</span>
+                      <span>{authMode === 'register' ? `Create ${activeRoleMeta.label} Account` : 'Sign In'}</span>
                       <ArrowRight className="w-4 h-4" strokeWidth={2.5} />
                     </>
                   )}
                 </button>
               </form>
 
-              {/* Quick Fill Shortcuts for Testing */}
-              <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px] text-[#94A3B8]">
-                <span>Testing shortcuts:</span>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleQuickFill('student')}
-                    className="hover:text-[#38BDF8] underline"
-                  >
-                    Test Student
-                  </button>
-                  <span>•</span>
-                  <button
-                    type="button"
-                    onClick={() => handleQuickFill('mentor')}
-                    className="hover:text-[#F59E0B] underline"
-                  >
-                    Test Mentor
-                  </button>
+              {/* Quick Fill Credentials (Email & Password only — role resolved by backend MongoDB) */}
+              {authMode === 'login' && (
+                <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px] text-[#94A3B8]">
+                  <span>Demo credential fill:</span>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleQuickFill('student')}
+                      className="hover:text-[#38BDF8] underline"
+                    >
+                      Student Account
+                    </button>
+                    <span>•</span>
+                    <button
+                      type="button"
+                      onClick={() => handleQuickFill('mentor')}
+                      className="hover:text-[#F59E0B] underline"
+                    >
+                      Mentor Account
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
-            {/* Right Column: Persona Card (5 cols) */}
+            {/* Right Column: Security & Architecture Overview */}
             <div className="lg:col-span-5 p-6 rounded-2xl glass-panel border-white/[0.08] bg-black/30 space-y-5">
               <div className="flex items-center gap-3.5">
-                <div className="w-14 h-14 rounded-2xl bg-white/[0.05] border border-white/[0.1] flex items-center justify-center">
-                  <GraduationCap className="w-7 h-7 text-[#00F2FE]" strokeWidth={1.5} />
+                <div className="w-12 h-12 rounded-2xl bg-white/[0.05] border border-white/[0.1] flex items-center justify-center">
+                  <ShieldCheck className="w-6 h-6 text-[#00F2FE]" strokeWidth={1.5} />
                 </div>
                 <div>
                   <h4 className="text-sm font-bold text-[#F1F5F9]">
-                    Personalized Student Space
+                    Server-Enforced Role Access
                   </h4>
                   <p className="text-[11px] text-[#94A3B8] font-mono-tabular">
-                    Milestone 2 Agentic Architecture
+                    Zero Client-Side Role Trust
                   </p>
-                  <span className="text-[10px] text-emerald-400 flex items-center gap-1 mt-1 font-mono-tabular">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    Isolated MongoDB Storage
-                  </span>
                 </div>
               </div>
 
-              <div className="space-y-2.5 text-xs text-[#94A3B8]">
-                <span className="text-[10px] font-mono-tabular uppercase block text-[#CBD5E1]">
-                  Authenticated Capabilities:
-                </span>
-                <ul className="space-y-2 text-[11px]">
-                  <li className="flex items-start gap-2">
-                    <span className="text-[#38BDF8] mt-0.5">›</span>
-                    <span>Submit authentic project ideas and technical skills</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="text-[#38BDF8] mt-0.5">›</span>
-                    <span>Groq API executes real feasibility and scoring analysis</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="text-[#38BDF8] mt-0.5">›</span>
-                    <span>Reports persist in MongoDB and restore on browser refresh</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="text-[#38BDF8] mt-0.5">›</span>
-                    <span>Your account data is strictly isolated from other students</span>
-                  </li>
-                </ul>
-              </div>
+              <ul className="space-y-2.5 text-[11px] text-[#94A3B8]">
+                <li className="flex items-start gap-2">
+                  <span className="text-[#38BDF8] mt-0.5">›</span>
+                  <span>Roles (<strong className="text-white">Student</strong>, <strong className="text-white">Faculty/Mentor</strong>, <strong className="text-white">Admin</strong>) are assigned during registration and stored in MongoDB.</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="text-[#38BDF8] mt-0.5">›</span>
+                  <span>Sign in with email and password only—Aetheris verifies your account role and routes you to the matching workspace automatically.</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="text-[#38BDF8] mt-0.5">›</span>
+                  <span>Privileged Faculty and Admin accounts require a valid single-use administrator invitation code or admin approval.</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="text-[#38BDF8] mt-0.5">›</span>
+                  <span>Session restoration on refresh keeps your verified dashboard role active without privilege escalation.</span>
+                </li>
+              </ul>
 
               <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] text-[10px] font-mono-tabular text-[#94A3B8] space-y-1">
                 <div className="flex justify-between">
                   <span>Backend Auth:</span>
-                  <span className="text-emerald-400">Flask HTTP-Only Session Cookie</span>
+                  <span className="text-emerald-400">HTTP-Only Flask Session</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>Report Store:</span>
-                  <span className="text-[#38BDF8]">MongoDB Atlas (academic_mentor_integration)</span>
+                  <span>User Store:</span>
+                  <span className="text-[#38BDF8]">MongoDB Atlas (users)</span>
                 </div>
               </div>
             </div>
@@ -463,7 +479,7 @@ export const LoginPage = ({ onClose }) => {
       {/* Footer Info */}
       <div className="max-w-6xl w-full mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs font-mono-tabular text-[#94A3B8]">
         <div>
-          <span>AETHERIS Academic OS • Milestone 2 Feasibility Agent</span>
+          <span>AETHERIS Academic OS • Role-Verified Authentication &amp; RBAC</span>
         </div>
         <div className="flex items-center gap-4">
           <span className="text-emerald-400 flex items-center gap-1.5">

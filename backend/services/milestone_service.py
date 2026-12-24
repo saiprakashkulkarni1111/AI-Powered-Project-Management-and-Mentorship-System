@@ -250,7 +250,7 @@ def get_authenticated_user(
         legacy_id = user.get("id")
 
     user_role = (user.get("role") or "student").lower()
-    if user_role not in ("student", "mentor", "admin"):
+    if user_role not in ("student", "mentor", "faculty", "admin"):
         raise ForbiddenError("Your account role does not have access to this workspace.")
 
     canonical_uid = str(user.get("student_id") or user.get("id") or user["_id"])

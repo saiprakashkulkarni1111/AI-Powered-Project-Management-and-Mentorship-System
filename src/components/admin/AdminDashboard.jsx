@@ -2,16 +2,12 @@ import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { RBACMatrix } from './RBACMatrix';
 import { SystemAnalytics } from './SystemAnalytics';
-import { AuditLogsViewer } from './AuditLogsViewer';
-import { 
-  ShieldCheck, 
-  Terminal, 
-  BarChart3, 
-  Lock, 
-  Layers, 
-  Server, 
-  Key,
-  FileCheck
+import { FacultyAssignmentsPanel } from './FacultyAssignmentsPanel';
+import {
+  ShieldCheck,
+  BarChart3,
+  Server,
+  Users
 } from 'lucide-react';
 import { Badge } from '../common/Badge';
 
@@ -37,11 +33,11 @@ export const AdminDashboard = () => {
               Academic Security & RBAC Governance Operations
             </h1>
             <p className="text-xs text-[#94A3B8] max-w-2xl leading-relaxed">
-              Enforce least-privilege role matrices, monitor compute cluster utilization, and inspect cryptographic audit trails across all 48 Capstone research teams.
+              Enforce least-privilege role matrices, manage faculty-to-project supervision mappings, and monitor platform utilization telemetry.
             </p>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-5 mt-5 border-t border-white/[0.06] text-xs font-mono-tabular">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-5 mt-5 border-t border-white/[0.06] text-xs font-mono-tabular">
             <div>
               <span className="text-[10px] text-[#94A3B8] block">Policy Engine</span>
               <span className="font-semibold text-emerald-400">
@@ -51,19 +47,13 @@ export const AdminDashboard = () => {
             <div>
               <span className="text-[10px] text-[#94A3B8] block">RBAC Roles</span>
               <span className="font-semibold text-[#F1F5F9]">
-                5 Defined Personas
+                Student • Faculty • Admin
               </span>
             </div>
             <div>
-              <span className="text-[10px] text-[#94A3B8] block">Total Monitored Users</span>
+              <span className="text-[10px] text-[#94A3B8] block">Assignment Source</span>
               <span className="font-semibold text-[#38BDF8]">
-                222 Registered
-              </span>
-            </div>
-            <div>
-              <span className="text-[10px] text-[#94A3B8] block">Audit Integrity</span>
-              <span className="font-semibold text-emerald-400">
-                SHA-256 Validated
+                MongoDB Project Mapping
               </span>
             </div>
           </div>
@@ -87,17 +77,17 @@ export const AdminDashboard = () => {
               <span className="text-emerald-400">Strict (Origin Whitelist)</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-[#94A3B8]">JWT Secret Expiry:</span>
-              <span className="text-[#F1F5F9]">86,400s (Rolling)</span>
+              <span className="text-[#94A3B8]">Session RBAC:</span>
+              <span className="text-[#F1F5F9]">Backend Enforced</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-[#94A3B8]">Audit Merkle Depth:</span>
-              <span className="text-[#38BDF8]">Level 16 Tree</span>
+              <span className="text-[#94A3B8]">MongoDB Atlas:</span>
+              <span className="text-[#38BDF8]">Connected</span>
             </div>
           </div>
 
           <div className="text-[11px] font-mono-tabular text-[#94A3B8] text-center pt-1">
-            System uptime: 99.98% • Latency: 24ms p99
+            Role governance &amp; assignment controls active
           </div>
         </div>
       </div>
@@ -106,8 +96,8 @@ export const AdminDashboard = () => {
       <div className="flex items-center gap-1.5 p-1 rounded-xl bg-white/[0.03] border border-white/[0.08] w-fit">
         {[
           { id: 'matrix', label: 'RBAC Permission Matrix', icon: ShieldCheck },
+          { id: 'assignments', label: 'Faculty Assignments', icon: Users },
           { id: 'analytics', label: 'Platform Analytics', icon: BarChart3 },
-          { id: 'audit', label: 'Monospace Audit Trail', icon: Terminal },
         ].map((tab) => {
           const Icon = tab.icon;
           const isActive = activeAdminView === tab.id;
@@ -130,8 +120,8 @@ export const AdminDashboard = () => {
 
       {/* Render Active View */}
       {activeAdminView === 'matrix' && <RBACMatrix />}
+      {activeAdminView === 'assignments' && <FacultyAssignmentsPanel />}
       {activeAdminView === 'analytics' && <SystemAnalytics />}
-      {activeAdminView === 'audit' && <AuditLogsViewer />}
 
     </div>
   );

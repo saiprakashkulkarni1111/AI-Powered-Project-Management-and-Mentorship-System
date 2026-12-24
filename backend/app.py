@@ -1,5 +1,8 @@
 
-from flask import Flask, jsonify
+import os
+import sys
+import threading
+from flask import Flask, jsonify, request, session
 try:
     from flask_cors import CORS
 except ImportError:
@@ -7,6 +10,8 @@ except ImportError:
     def CORS(app, *args, **kwargs):
         pass
 from config import Config
+from db.mongo import id_match_candidates
+from services.mongodb_service import get_mongo_db, init_mongo_indexes
 try:
     from routes.auth import auth_bp
 except Exception:
@@ -32,10 +37,50 @@ from routes.progress import progress_bp
 from routes.documentation import documentation_bp
 from routes.risk import risk_bp
 from routes.tech_stack import tech_stack_bp
-from services.mongodb_service import init_mongo_indexes
+from routes.faculty_mentor import faculty_mentor_bp
 from services.workflow_runner import workflow_runner
 
 app = Flask(__name__)
+
+
+@app.before_request
+def enforce_protected_route_rbac():
+    """Defense-in-depth RBAC guard for faculty and admin route prefixes backed by MongoDB roles."""
+    if request.method == "OPTIONS":
+        return None
+    path = request.path or ""
+    is_admin_path = path.startswith("/api/v1/admin/") or path.startswith("/api/v1/faculty/assignments")
+    is_faculty_path = path.startswith("/api/v1/faculty/")
+    if not is_admin_path and not is_faculty_path:
+        return None
+
+    uid = session.get("user_id")
+    email = session.get("email") or session.get("user_email")
+    if not uid and not email:
+        return jsonify({"success": False, "error": "Authentication required."}), 401
+
+    db = get_mongo_db()
+    if db is None:
+        return None
+
+    clauses = []
+    if uid is not None and str(uid).strip():
+        cands = id_match_candidates(uid)
+        if cands:
+            clauses.extend([{"_id": {"$in": cands}}, {"id": {"$in": cands}}, {"student_id": {"$in": cands}}])
+    if email and isinstance(email, str) and email.strip():
+        clauses.append({"email": email.strip().lower()})
+
+    user = db[Config.MONGODB_COLLECTION_USERS].find_one({"$or": clauses}, {"role": 1}) if clauses else None
+    if not user:
+        return jsonify({"success": False, "error": "Authenticated user account was not found."}), 401
+
+    role = str(user.get("role") or "student").strip().lower()
+    if is_admin_path and role != "admin":
+        return jsonify({"success": False, "error": "Access denied: administrator role is required."}), 403
+    if is_faculty_path and role not in ("mentor", "faculty", "admin"):
+        return jsonify({"success": False, "error": "Access denied: faculty or mentor role is required."}), 403
+    return None
 
 # Application configuration
 app.config["SECRET_KEY"] = Config.SECRET_KEY
@@ -76,13 +121,37 @@ app.register_blueprint(progress_bp)
 app.register_blueprint(documentation_bp)
 app.register_blueprint(risk_bp)
 app.register_blueprint(tech_stack_bp)
+app.register_blueprint(faculty_mentor_bp)
 
-# Attempt MongoDB index initialization and crash recovery
-try:
-    init_mongo_indexes()
-    workflow_runner.recover_interrupted_workflows()
-except Exception as _e:
-    pass
+_startup_lock = threading.Lock()
+_startup_started = False
+
+
+def _schedule_startup_maintenance():
+    """Run Atlas index verification and crash recovery asynchronously once in serving processes."""
+    global _startup_started
+    if app.config.get("TESTING") or os.getenv("PYTEST_CURRENT_TEST") or "pytest" in sys.modules:
+        return
+    # Skip in Flask/Werkzeug stat-reloader parent process so startup does not run twice
+    if __name__ == "__main__" and os.environ.get("WERKZEUG_RUN_MAIN") != "true":
+        return
+    with _startup_lock:
+        if _startup_started:
+            return
+        _startup_started = True
+
+    def _bg():
+        try:
+            init_mongo_indexes()
+            workflow_runner.recover_interrupted_workflows()
+        except Exception:
+            pass
+
+    threading.Thread(target=_bg, name="AetherisStartupMaintenance", daemon=True).start()
+
+
+if __name__ != "__main__":
+    _schedule_startup_maintenance()
 
 
 @app.route("/")
@@ -94,4 +163,5 @@ def home():
 
 
 if __name__ == "__main__":
+    _schedule_startup_maintenance()
     app.run(debug=True, port=5000)

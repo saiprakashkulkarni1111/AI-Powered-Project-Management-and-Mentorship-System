@@ -31,7 +31,7 @@ const AppContent = () => {
           {/* Main Dynamic Workspace based on Active Role */}
           <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 pb-20">
             {role === 'student' && <StudentDashboard />}
-            {role === 'mentor' && <MentorDashboard />}
+            {(role === 'mentor' || role === 'faculty') && <MentorDashboard />}
             {role === 'admin' && <AdminDashboard />}
           </main>
         </>

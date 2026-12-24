@@ -28,6 +28,7 @@ AGENT_LABELS = {
     "risk_assessment_agent": "Risk Assessment Agent",
     "documentation_agent": "Documentation Generation Agent",
     "tech_stack_agent": "Tech Stack Recommendation Agent",
+    "automated_mentor_summaries": "Automated Mentor Summaries",
 }
 
 

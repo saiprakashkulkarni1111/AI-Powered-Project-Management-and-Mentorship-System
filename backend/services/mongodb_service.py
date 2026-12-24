@@ -398,6 +398,34 @@ def init_mongo_indexes(db_name: Optional[Any] = None):
         _safe_create_index(tech_col, [("project_id", 1), ("created_at", -1)], background=True)
         _safe_create_index(tech_col, [("student_id", 1), ("created_at", -1)], background=True)
 
+        # 16. Automated Mentor Summaries Collection
+        msum_col = db[Config.MONGODB_COLLECTION_MENTOR_SUMMARIES]
+        _safe_create_index(msum_col, "summary_id", unique=True, background=True)
+        _safe_create_index(
+            msum_col,
+            [("faculty_id", 1), ("entity_type", 1), ("entity_key", 1)],
+            unique=True,
+            background=True,
+        )
+        _safe_create_index(msum_col, [("project_id", 1), ("updated_at", -1)], background=True)
+
+        # 17. Role Invitations & Approval Requests
+        inv_col = db[Config.MONGODB_COLLECTION_ROLE_INVITATIONS]
+        _safe_create_index(inv_col, "invite_id", unique=True, background=True)
+        _safe_create_index(inv_col, "code_hash", unique=True, background=True)
+
+        req_col = db[Config.MONGODB_COLLECTION_ROLE_REQUESTS]
+        _safe_create_index(req_col, "request_id", unique=True, background=True)
+        _safe_create_index(req_col, [("email", 1), ("status", 1)], background=True)
+
+        # 18. Centralized Faculty-Student/Team/Project Assignments Collection
+        fa_col = db[Config.MONGODB_COLLECTION_FACULTY_ASSIGNMENTS]
+        _safe_create_index(fa_col, "assignment_id", unique=True, background=True)
+        _safe_create_index(fa_col, "faculty_id", unique=True, background=True)
+        _safe_create_index(fa_col, "student_ids", background=True)
+        _safe_create_index(fa_col, "team_ids", background=True)
+        _safe_create_index(fa_col, "project_ids", background=True)
+
         logger.info(f"MongoDB Atlas indexes initialized successfully on '{db.name}'.")
         return True
     except Exception as exc:

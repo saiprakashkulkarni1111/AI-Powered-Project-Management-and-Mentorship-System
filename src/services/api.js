@@ -146,10 +146,26 @@ export const api = {
     });
   },
 
-  register: async ({ name, email, password, academic_level = 'Undergraduate' }) => {
+  register: async ({
+    name,
+    email,
+    password,
+    role = 'student',
+    invitation_code = '',
+    registration_request_id = '',
+    academic_level = 'Undergraduate'
+  }) => {
     return await request('/api/v1/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ name, email, password, academic_level })
+      body: JSON.stringify({
+        name,
+        email,
+        password,
+        role,
+        ...(invitation_code ? { invitation_code } : {}),
+        ...(registration_request_id ? { registration_request_id } : {}),
+        academic_level
+      })
     });
   },
 
@@ -1319,5 +1335,152 @@ export const techStackApi = {
         assess_tech_risks: assessTechRisks,
       }),
       timeout: 120000,
+    }),
+};
+
+// ============================================================
+// Faculty Automated Mentor Summaries API
+// ============================================================
+
+export const facultyMentorApi = {
+  getSummaries: ({ priority = '', search = '', needsConsultation = false, onTrack = false } = {}) => {
+    const params = new URLSearchParams();
+    if (priority) params.append('priority', priority);
+    if (search) params.append('search', search);
+    if (needsConsultation) params.append('needs_consultation', 'true');
+    if (onTrack) params.append('on_track', 'true');
+    const qs = params.toString();
+    return request(`/api/v1/faculty/mentor-summaries${qs ? `?${qs}` : ''}`);
+  },
+
+  getStudentDetail: (studentId) =>
+    request(`/api/v1/faculty/mentor-summaries/${encodeURIComponent(studentId)}`),
+
+  getTeamDetail: (teamId) =>
+    request(`/api/v1/faculty/mentor-summaries/team/${encodeURIComponent(teamId)}`),
+
+  generateSummaries: ({
+    projectId = null,
+    teamId = null,
+    studentId = null,
+    force = false,
+    attentionOnly = false,
+  } = {}) =>
+    request('/api/v1/faculty/mentor-summaries/generate', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...(projectId ? { project_id: projectId } : {}),
+        ...(teamId ? { team_id: teamId } : {}),
+        ...(studentId ? { student_id: studentId } : {}),
+        force,
+        attention_only: attentionOnly,
+      }),
+      timeout: 180000,
+    }),
+
+  listMentors: () => request('/api/v1/projects/advisors'),
+
+  assignProjectAdvisor: (projectId, mentorId) =>
+    request(`/api/v1/projects/${encodeURIComponent(projectId)}/advisor`, {
+      method: 'PUT',
+      body: JSON.stringify({ mentor_id: mentorId || null }),
+    }),
+
+  getMyAssignments: () => request('/api/v1/faculty/my-assignments'),
+
+  getAdminFacultyMembers: () => request('/api/v1/admin/faculty-members'),
+
+  getAdminStudents: () => request('/api/v1/admin/students'),
+
+  getAdminTeamsProjects: () => request('/api/v1/admin/teams-projects'),
+
+  getAssignments: () => request('/api/v1/admin/faculty-assignments'),
+
+  getFacultyAssignment: (facultyId) =>
+    request(`/api/v1/admin/faculty-assignments/${encodeURIComponent(facultyId)}`),
+
+  saveFacultyAssignment: ({
+    facultyId,
+    projectIds = [],
+    mode = 'replace',
+  }) =>
+    request('/api/v1/admin/faculty-assignments', {
+      method: 'POST',
+      body: JSON.stringify({
+        faculty_id: facultyId,
+        project_ids: projectIds,
+        mode,
+      }),
+    }),
+
+  updateFacultyAssignment: (facultyId, { projectIds = [] }) =>
+    request(`/api/v1/admin/faculty-assignments/${encodeURIComponent(facultyId)}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        project_ids: projectIds,
+      }),
+    }),
+
+  deleteFacultyAssignment: (facultyId, { projectIds = null } = {}) =>
+    request(`/api/v1/admin/faculty-assignments/${encodeURIComponent(facultyId)}`, {
+      method: 'DELETE',
+      body: JSON.stringify({
+        ...(projectIds ? { project_ids: projectIds } : {}),
+      }),
+    }),
+
+  assignFacultyTarget: ({ facultyId, projectId = null, studentId = null, teamId = null }) =>
+    request('/api/v1/faculty/assignments', {
+      method: 'POST',
+      body: JSON.stringify({
+        faculty_id: facultyId,
+        ...(projectId ? { project_id: projectId } : {}),
+        ...(studentId ? { student_id: studentId } : {}),
+        ...(teamId ? { team_id: teamId } : {}),
+      }),
+    }),
+
+  unassignFacultyTarget: ({ facultyId, projectId = null, studentId = null, teamId = null }) =>
+    request('/api/v1/faculty/assignments', {
+      method: 'DELETE',
+      body: JSON.stringify({
+        faculty_id: facultyId,
+        ...(projectId ? { project_id: projectId } : {}),
+        ...(studentId ? { student_id: studentId } : {}),
+        ...(teamId ? { team_id: teamId } : {}),
+      }),
+    }),
+};
+
+export const adminAuthApi = {
+  listInvitations: () => request('/api/v1/admin/invitations'),
+
+  createInvitation: ({ targetRole = 'faculty', email = '', expiresInHours = 72 }) =>
+    request('/api/v1/admin/invitations', {
+      method: 'POST',
+      body: JSON.stringify({
+        target_role: targetRole,
+        ...(email ? { email } : {}),
+        expires_in_hours: expiresInHours,
+      }),
+    }),
+
+  revokeInvitation: (inviteId) =>
+    request(`/api/v1/admin/invitations/${encodeURIComponent(inviteId)}`, {
+      method: 'DELETE',
+    }),
+
+  submitRoleRequest: ({ requestedRole, reason = '' }) =>
+    request('/api/v1/auth/role-requests', {
+      method: 'POST',
+      body: JSON.stringify({ requested_role: requestedRole, reason }),
+    }),
+
+  listRoleRequests: () => request('/api/v1/admin/role-requests'),
+
+  decideRoleRequest: (requestId, decision) =>
+    request(`/api/v1/admin/role-requests/${encodeURIComponent(requestId)}/decision`, {
+      method: 'POST',
+      body: JSON.stringify({ decision }),
     }),
 };

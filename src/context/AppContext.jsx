@@ -21,7 +21,7 @@ function formatUserObject(user) {
     interests: user.interests || '',
     timezone: user.timezone || 'UTC',
     lastSelectedProjectId: user.last_selected_project_id || null,
-    badge: roleVal === 'admin' ? 'System Admin' : roleVal === 'mentor' ? 'Faculty Advisor' : 'Student Researcher',
+    badge: roleVal === 'admin' ? 'System Admin' : (roleVal === 'mentor' || roleVal === 'faculty') ? 'Faculty Advisor' : 'Student Researcher',
     title: roleVal === 'student' ? 'Student Researcher' : 'Faculty Member',
     avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80"
   };
@@ -52,6 +52,8 @@ function formatProjectObject(p, userObj) {
     expectedOutcome: p.expected_outcome || '',
     createdAt: p.created_at || null,
     updatedAt: p.updated_at || null,
+    mentorId: p.mentor_id || null,
+    facultyId: p.faculty_id || null,
     progress: typeof p.progress === 'number' ? p.progress : 0,
     isNewProject: false,
     teamProfiles: Array.isArray(p.team_profiles) ? p.team_profiles : [],
@@ -115,9 +117,11 @@ export const AppProvider = ({ children }) => {
   const [role, setRole] = useState('student');
 
   const users = {
-    student: authUser || { name: 'Student Researcher', email: '', badge: 'Student Researcher' },
-    mentor: { name: "Dr. Elena Vance", email: "elena.vance@mit.edu", badge: "Faculty Advisor" },
-    admin: { name: "Marcus Thorne", email: "marcus.thorne@admin.edu", badge: "System Admin" }
+    student: authUser?.role === 'student' ? authUser : { name: 'Student Researcher', email: '', badge: 'Student Researcher' },
+    mentor: (authUser?.role === 'mentor' || authUser?.role === 'faculty')
+      ? authUser
+      : { name: "Dr. Elena Vance", email: "elena.vance@mit.edu", badge: "Faculty Advisor" },
+    admin: authUser?.role === 'admin' ? authUser : { name: "Marcus Thorne", email: "marcus.thorne@admin.edu", badge: "System Admin" }
   };
 
   const currentUser = authUser;
@@ -170,7 +174,7 @@ export const AppProvider = ({ children }) => {
   const [selectedDocument, setSelectedDocument] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeStudentView, setActiveStudentView] = useState('dashboard');
-  const [activeMentorView, setActiveMentorView] = useState('teams');
+  const [activeMentorView, setActiveMentorView] = useState('summaries');
   const [activeAdminView, setActiveAdminView] = useState('matrix');
 
   const clearWorkspaceData = useCallback(() => {
@@ -454,6 +458,22 @@ export const AppProvider = ({ children }) => {
     await refreshNotifications();
   }, [clearWorkspaceData, loadFullProjectWorkspace, refreshNotifications]);
 
+  const initializeAuthenticatedWorkspace = useCallback(async (userObj) => {
+    const normalizedRole = String(userObj?.role || 'student').toLowerCase();
+    if (normalizedRole === 'student') {
+      await restoreStudentSession(userObj);
+      return;
+    }
+
+    // Faculty, mentor, and admin sessions must not run student-only project/feasibility restoration
+    clearWorkspaceData();
+    if (normalizedRole === 'mentor' || normalizedRole === 'faculty') {
+      setActiveMentorView('summaries');
+    } else if (normalizedRole === 'admin') {
+      setActiveAdminView('matrix');
+    }
+  }, [clearWorkspaceData, restoreStudentSession]);
+
   // Verify authenticated session on initial mount / browser reload
   useEffect(() => {
     let isMounted = true;
@@ -473,7 +493,7 @@ export const AppProvider = ({ children }) => {
             skills: userObj.skills || [],
             interests: userObj.interests || ''
           });
-          await restoreStudentSession(userObj);
+          await initializeAuthenticatedWorkspace(userObj);
         } else if (isMounted) {
           setShowLoginPage(true);
         }
@@ -515,14 +535,21 @@ export const AppProvider = ({ children }) => {
         skills: userObj.skills || [],
         interests: userObj.interests || ''
       });
-      await restoreStudentSession(userObj);
+      await initializeAuthenticatedWorkspace(userObj);
       return userObj;
     }
     throw new Error(res.message || 'Login failed');
   };
 
-  const register = async (name, email, password) => {
-    const res = await api.register({ name, email, password });
+  const register = async (name, email, password, options = {}) => {
+    const res = await api.register({
+      name,
+      email,
+      password,
+      role: options.role || 'student',
+      invitation_code: options.invitationCode || '',
+      registration_request_id: options.registrationRequestId || ''
+    });
     if (res.success && res.user) {
       const userObj = formatUserObject(res.user);
       setAuthUser(userObj);
@@ -536,18 +563,25 @@ export const AppProvider = ({ children }) => {
         skills: userObj.skills || [],
         interests: userObj.interests || ''
       });
-      clearWorkspaceData();
+      await initializeAuthenticatedWorkspace(userObj);
       return userObj;
     }
     throw new Error(res.message || 'Registration failed');
   };
 
   const loginAs = (newRole) => {
-    if (authUser && authUser.role === 'student' && newRole !== 'student') {
-      alert("Access Denied: Student accounts cannot escalate privileges.");
+    if (!authUser) return;
+    const verifiedRole = String(authUser.role || 'student').toLowerCase();
+    const requested = String(newRole || '').toLowerCase();
+    const sameRoleGroup =
+      requested === verifiedRole ||
+      ((verifiedRole === 'mentor' || verifiedRole === 'faculty') &&
+        (requested === 'mentor' || requested === 'faculty'));
+    if (!sameRoleGroup) {
+      alert('Access Denied: Dashboard role is strictly determined by your authenticated MongoDB account.');
       return;
     }
-    setRole(newRole);
+    setRole(verifiedRole);
     setShowLoginPage(false);
   };
 

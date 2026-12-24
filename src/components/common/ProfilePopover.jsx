@@ -18,9 +18,7 @@ export const ProfilePopover = ({ isOpen, onClose }) => {
   const { 
     currentUser, 
     role, 
-    loginAs, 
     logout, 
-    users 
   } = useApp();
 
   const popoverRef = useRef(null);
@@ -38,37 +36,12 @@ export const ProfilePopover = ({ isOpen, onClose }) => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [isOpen, onClose]);
 
-  const portals = [
-    {
-      id: 'student',
-      label: 'Student Portal Login',
-      user: users.student,
-      icon: GraduationCap,
-      accent: 'glacier',
-      desc: role === 'student' ? `${currentUser.name} • ${currentUser.title || 'Student'}` : 'Alex Mercer • Demo Student'
-    },
-    {
-      id: 'mentor',
-      label: 'Faculty & Mentor Portal Login',
-      user: users.mentor,
-      icon: Users,
-      accent: 'amber',
-      desc: 'Dr. Elena Vance • Faculty Advisor'
-    },
-    {
-      id: 'admin',
-      label: 'Admin Console Login',
-      user: users.admin,
-      icon: ShieldCheck,
-      accent: 'coral',
-      desc: 'Marcus Thorne • System Admin'
-    }
-  ];
-
-  const handlePortalSwitch = (targetRole) => {
-    loginAs(targetRole);
-    onClose();
-  };
+  const roleMeta = role === 'admin'
+    ? { label: 'Department Admin Console', icon: ShieldCheck, accent: 'coral', badge: 'Administrator' }
+    : (role === 'mentor' || role === 'faculty')
+    ? { label: 'Faculty Advisory & Oversight', icon: Users, accent: 'amber', badge: 'Faculty / Mentor' }
+    : { label: 'Student Capstone Workspace', icon: GraduationCap, accent: 'glacier', badge: 'Student Researcher' };
+  const RoleIcon = roleMeta.icon;
 
   const handleLogout = () => {
     logout();
@@ -118,49 +91,31 @@ export const ProfilePopover = ({ isOpen, onClose }) => {
             </div>
           </div>
 
-          {/* Sample Login Portals Section */}
-          <div className="p-3 space-y-1.5 border-b border-white/[0.06]">
-            <span className="text-[10px] font-mono-tabular text-[#CBD5E1] uppercase px-2 block">
-              Sample Login Portals:
+          {/* Verified MongoDB Role Summary (Strict RBAC — no client-side escalation) */}
+          <div className="p-3 space-y-2 border-b border-white/[0.06]">
+            <span className="text-[10px] font-mono-tabular text-[#CBD5E1] uppercase px-1 block">
+              Verified Access Level
             </span>
-
-            {portals.map((p) => {
-              const Icon = p.icon;
-              const isCurrent = role === p.id;
-              return (
-                <button
-                  key={p.id}
-                  onClick={() => handlePortalSwitch(p.id)}
-                  className={`w-full flex items-center justify-between p-2 rounded-xl text-left text-xs transition-all ${
-                    isCurrent
-                      ? 'bg-white/[0.08] text-white border border-[#00F2FE]/40 shadow-sm shadow-[#00F2FE]/20'
-                      : 'text-[#CBD5E1] hover:text-white hover:bg-white/[0.03] border border-transparent'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <div className={`p-1.5 rounded-lg ${
-                      p.accent === 'amber' ? 'bg-[#FF6B00]/15 text-[#FF8533]' :
-                      p.accent === 'coral' ? 'bg-[#FF007F]/15 text-[#FF2E93]' :
-                      'bg-[#00F2FE]/15 text-[#00F2FE]'
-                    }`}>
-                      <Icon className="w-3.5 h-3.5" strokeWidth={1.5} />
-                    </div>
-                    <div>
-                      <span className="font-semibold text-xs block leading-tight text-white">
-                        {p.label}
-                      </span>
-                      <span className="text-[10px] text-[#CBD5E1] font-mono-tabular">
-                        {p.desc}
-                      </span>
-                    </div>
-                  </div>
-
-                  {isCurrent && (
-                    <Check className="w-3.5 h-3.5 text-[#00F2FE] shrink-0" strokeWidth={2} />
-                  )}
-                </button>
-              );
-            })}
+            <div className="w-full flex items-center justify-between p-2.5 rounded-xl bg-white/[0.05] border border-[#00F2FE]/30 text-xs">
+              <div className="flex items-center gap-2.5">
+                <div className={`p-1.5 rounded-lg ${
+                  roleMeta.accent === 'amber' ? 'bg-[#FF6B00]/15 text-[#FF8533]' :
+                  roleMeta.accent === 'coral' ? 'bg-[#FF007F]/15 text-[#FF2E93]' :
+                  'bg-[#00F2FE]/15 text-[#00F2FE]'
+                }`}>
+                  <RoleIcon className="w-3.5 h-3.5" strokeWidth={1.5} />
+                </div>
+                <div>
+                  <span className="font-semibold text-xs block leading-tight text-white">
+                    {roleMeta.label}
+                  </span>
+                  <span className="text-[10px] text-[#CBD5E1] font-mono-tabular">
+                    Role stored in MongoDB: {String(role || 'student')}
+                  </span>
+                </div>
+              </div>
+              <Check className="w-3.5 h-3.5 text-[#00F2FE] shrink-0" strokeWidth={2} />
+            </div>
           </div>
 
           {/* Sign Out Button */}
