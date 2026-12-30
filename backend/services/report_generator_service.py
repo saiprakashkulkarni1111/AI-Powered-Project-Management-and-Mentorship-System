@@ -21,7 +21,9 @@ from repositories.workflow_repository import WorkflowRepository
 from repositories.document_repository import DocumentRepository
 from repositories.report_repository import ReportRepository
 from repositories.user_repository import UserRepository
-from services.groq_service import generate_structured_completion, get_groq_model_name
+from services.groq_service import generate_structured_completion as _default_report_generate_structured, get_groq_model_name
+
+generate_structured_completion = _default_report_generate_structured
 from services.mongodb_service import get_mongo_db
 from services.token_usage_service import track_agent_tokens
 
@@ -216,11 +218,22 @@ class ReportGeneratorService:
             "Generate the structured Academic Project Synopsis JSON."
         )
 
-        raw = generate_structured_completion(
-            system_instruction=sys_inst,
-            user_content=user_prompt,
-            model_name=get_groq_model_name(),
-        )
+        if generate_structured_completion is not _default_report_generate_structured:
+            raw = generate_structured_completion(
+                system_instruction=sys_inst,
+                user_content=user_prompt,
+                model_name=get_groq_model_name(),
+            )
+        else:
+            from services.llm_provider_router import call_routed_structured_legacy
+            raw, _u, _m = call_routed_structured_legacy(
+                agent="report_generator",
+                system_instruction=sys_inst,
+                user_content=user_prompt,
+                model_name=get_groq_model_name(),
+                reasoning_effort="low",
+                notify_active_tracker=True,
+            )
         parsed = json.loads(raw)
         return parsed, {"feasibility_score": feas.get("feasibility_score"), "scope_version": scope.get("scope_version")}
 
@@ -275,11 +288,22 @@ class ReportGeneratorService:
             "Generate the structured Project Methodology JSON."
         )
 
-        raw = generate_structured_completion(
-            system_instruction=sys_inst,
-            user_content=user_prompt,
-            model_name=get_groq_model_name(),
-        )
+        if generate_structured_completion is not _default_report_generate_structured:
+            raw = generate_structured_completion(
+                system_instruction=sys_inst,
+                user_content=user_prompt,
+                model_name=get_groq_model_name(),
+            )
+        else:
+            from services.llm_provider_router import call_routed_structured_legacy
+            raw, _u, _m = call_routed_structured_legacy(
+                agent="report_generator",
+                system_instruction=sys_inst,
+                user_content=user_prompt,
+                model_name=get_groq_model_name(),
+                reasoning_effort="low",
+                notify_active_tracker=True,
+            )
         parsed = json.loads(raw)
         return parsed, {"modules_count": len(scope_gen.get("core_modules") or [])}
 
@@ -338,11 +362,22 @@ class ReportGeneratorService:
             "project_overview (str), reporting_period (str), recorded_issues (list[str]), next_planned_activities (list[str])."
         )
 
-        raw = generate_structured_completion(
-            system_instruction=sys_inst,
-            user_content=f"<VERIFIED_MONGODB_RECORDS>\n{json.dumps(verified_facts, indent=2)}\n</VERIFIED_MONGODB_RECORDS>",
-            model_name=get_groq_model_name(),
-        )
+        if generate_structured_completion is not _default_report_generate_structured:
+            raw = generate_structured_completion(
+                system_instruction=sys_inst,
+                user_content=f"<VERIFIED_MONGODB_RECORDS>\n{json.dumps(verified_facts, indent=2)}\n</VERIFIED_MONGODB_RECORDS>",
+                model_name=get_groq_model_name(),
+            )
+        else:
+            from services.llm_provider_router import call_routed_structured_legacy
+            raw, _u, _m = call_routed_structured_legacy(
+                agent="report_generator",
+                system_instruction=sys_inst,
+                user_content=f"<VERIFIED_MONGODB_RECORDS>\n{json.dumps(verified_facts, indent=2)}\n</VERIFIED_MONGODB_RECORDS>",
+                model_name=get_groq_model_name(),
+                reasoning_effort="low",
+                notify_active_tracker=True,
+            )
         narrative = json.loads(raw)
 
         sections = {

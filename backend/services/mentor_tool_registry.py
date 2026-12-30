@@ -377,6 +377,129 @@ def _handle_get_student_profile(ctx: ToolExecutionContext, _args: EmptyArgs) -> 
     }
 
 
+def _handle_get_assigned_faculty_mentor(ctx: ToolExecutionContext, _args: EmptyArgs) -> dict[str, Any]:
+    """Retrieve verified assigned faculty mentor(s) for the authenticated student's active project.
+
+    Strictly checks ownership via `ctx.project_doc` and never exposes credentials or other teams' data.
+    """
+    proj = _require_project(ctx)
+    pid = _canonical_project_str(proj)
+    db = ctx.db
+    if db is None:
+        return {"assigned": False, "faculty_mentors": [], "message": "Database is currently unavailable."}
+
+    faculty_id_candidates: set[str] = set()
+    sources: dict[str, set[str]] = {}
+
+    def _record_ref(fid: Any, source: str) -> None:
+        clean = str(fid or "").strip()
+        if clean:
+            faculty_id_candidates.add(clean)
+            sources.setdefault(clean, set()).add(source)
+
+    # 1. Explicit advisor/mentor/faculty fields directly on the verified project document
+    for field in ("mentor_id", "faculty_id", "advisor_id", "supervisor_id"):
+        raw = proj.get(field)
+        if isinstance(raw, list):
+            for item in raw:
+                _record_ref(item, "project_record")
+        elif raw:
+            _record_ref(raw, "project_record")
+
+    # 2. Linked team record for this exact project_id
+    team_ids_for_project: set[str] = set()
+    teams_col_name = getattr(Config, "MONGODB_COLLECTION_TEAMS", "teams")
+    try:
+        if teams_col_name in db.list_collection_names():
+            for tdoc in db[teams_col_name].find({"project_id": pid}):
+                tid = str(tdoc.get("team_id") or tdoc.get("id") or tdoc.get("_id") or "").strip()
+                if tid:
+                    team_ids_for_project.add(tid)
+                for field in ("mentor_id", "faculty_id", "advisor_id", "supervisor_id"):
+                    if tdoc.get(field):
+                        _record_ref(tdoc.get(field), "team_record")
+    except Exception:
+        pass
+
+    # 3. `faculty_assignments` collection (project-based primary; legacy student/team only when `project_ids` absent)
+    fa_col_name = getattr(Config, "MONGODB_COLLECTION_FACULTY_ASSIGNMENTS", "faculty_assignments")
+    try:
+        if fa_col_name in db.list_collection_names():
+            for fa in db[fa_col_name].find({}):
+                fa_fid = str(fa.get("faculty_id") or "").strip()
+                if not fa_fid:
+                    continue
+                if "project_ids" in fa:
+                    proj_ids = {str(x).strip() for x in (fa.get("project_ids") or []) if str(x).strip()}
+                    if pid in proj_ids:
+                        _record_ref(fa_fid, "faculty_assignments")
+                else:
+                    s_ids = {str(x).strip() for x in (fa.get("student_ids") or []) if str(x).strip()}
+                    t_ids = {str(x).strip() for x in (fa.get("team_ids") or []) if str(x).strip()}
+                    if str(ctx.student_id) in s_ids or t_ids.intersection(team_ids_for_project):
+                        _record_ref(fa_fid, "faculty_assignments")
+    except Exception:
+        pass
+
+    if not faculty_id_candidates:
+        return {
+            "assigned": False,
+            "project_id": pid,
+            "faculty_mentors": [],
+            "message": "No faculty mentor is currently assigned to this project in MongoDB.",
+        }
+
+    # Resolve safe public faculty profile fields only (never expose password_hash, tokens, or secrets)
+    users_col = db[getattr(Config, "MONGODB_COLLECTION_USERS", "users")]
+    mentors: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for fid in sorted(faculty_id_candidates):
+        doc = users_col.find_one(
+            {"$or": [{"id": fid}, {"student_id": fid}, {"email": fid.lower()}]},
+            {
+                "_id": 0,
+                "id": 1,
+                "student_id": 1,
+                "name": 1,
+                "email": 1,
+                "role": 1,
+                "department": 1,
+                "academic_level": 1,
+            },
+        )
+        if not doc:
+            continue
+        canonical_fid = str(doc.get("id") or doc.get("student_id") or fid)
+        if canonical_fid in seen_ids:
+            continue
+        seen_ids.add(canonical_fid)
+        mentors.append(
+            {
+                "faculty_id": canonical_fid,
+                "name": doc.get("name") or "Assigned Faculty Mentor",
+                "email": doc.get("email") or "",
+                "role": str(doc.get("role") or "faculty").strip().lower(),
+                "department": doc.get("department") or doc.get("academic_level") or "",
+                "assignment_sources": sorted(sources.get(fid) or set()),
+            }
+        )
+
+    if not mentors:
+        return {
+            "assigned": False,
+            "project_id": pid,
+            "faculty_mentors": [],
+            "message": "A faculty assignment reference exists, but the corresponding faculty profile could not be retrieved.",
+        }
+
+    return {
+        "assigned": True,
+        "project_id": pid,
+        "count": len(mentors),
+        "faculty_mentors": mentors,
+    }
+
+
 def _handle_get_project_details(ctx: ToolExecutionContext, _args: EmptyArgs) -> dict[str, Any]:
     proj = _require_project(ctx)
     feas = FeasibilityRepository(db=ctx.db).get_latest_by_project(_canonical_project_str(proj))
@@ -1350,6 +1473,15 @@ def _build_registry() -> dict[str, ToolSpec]:
             },
             handler=_handle_get_token_usage,
         ),
+        ToolSpec(
+            name="get_assigned_faculty_mentor",
+            description="Retrieve the verified faculty mentor/advisor assigned to the authenticated student's active project from MongoDB.",
+            category="read_only",
+            requires_confirmation=False,
+            args_model=EmptyArgs,
+            parameters_schema={"type": "object", "properties": {}, "required": []},
+            handler=_handle_get_assigned_faculty_mentor,
+        ),
         # State-changing tools
         ToolSpec(
             name="update_task_status",
@@ -1824,6 +1956,7 @@ def is_read_only_tool(tool_name: str) -> bool:
 
 _COMPACT_TOOL_DESCRIPTIONS: dict[str, str] = {
     "get_student_profile": "Get student profile & skills.",
+    "get_assigned_faculty_mentor": "Get assigned faculty mentor/advisor name, email & role for this project.",
     "get_project_details": "Get active project title, domain, stack, objectives, deadline.",
     "get_project_scope": "Get project in-scope/out-of-scope features and deliverables.",
     "get_project_progress": "Get completion %, task/milestone stats, health, forecast.",
@@ -1909,7 +2042,7 @@ def select_relevant_tool_schemas(
     """Dynamically select only relevant compact tool schemas for the current turn.
 
     Reduces prompt tool-schema footprint from ~2,000+ tokens down to ~300-650 tokens
-    while preserving native Groq tool calling for every relevant capability.
+    while preserving native tool calling for every relevant capability.
     """
     if not has_project:
         return [_compact_schema(TOOL_REGISTRY["get_student_profile"])]
@@ -1925,10 +2058,93 @@ def select_relevant_tool_schemas(
     if llm_guidance_mode in ("technical_difficulty", "guidance_followup"):
         _add("report_blocker", "get_unresolved_blockers", "get_project_details", "get_tasks", "recommend_next_tasks")
     else:
-        if any(k in lower for k in ("progress", "completion", "percentage", "status", "health", "forecast", "summary", "how am i doing")):
-            _add("get_project_progress", "evaluate_project_health", "calculate_project_completion")
-        if any(k in lower for k in ("task", "completed", "finished", "done", "working on", "pending", "todo", "recommend", "next", "what should i")):
-            _add("get_tasks", "update_task_status", "recommend_next_tasks")
+        is_faculty_q = any(
+            k in lower
+            for k in (
+                "faculty",
+                "advisor",
+                "supervisor",
+                "professor",
+                "guide",
+                "assigned mentor",
+                "our mentor",
+                "my mentor",
+            )
+        )
+        is_team_q = any(
+            k in lower
+            for k in (
+                "team",
+                "teammate",
+                "member",
+                "everyone",
+                "leader",
+                "my role",
+                "our role",
+                "who ",
+                "whose",
+                "workload",
+                "distribute",
+                "balance",
+                "assign",
+                "reassign",
+                "responsib",
+                "contributor",
+            )
+        )
+        is_task_q = any(
+            k in lower
+            for k in (
+                "task",
+                "completed",
+                "finished",
+                "done",
+                "working on",
+                "pending",
+                "todo",
+                "recommend",
+                "next",
+                "should i",
+                "should we",
+            )
+        )
+        is_task_mutation = any(
+            k in lower
+            for k in (
+                "mark ",
+                "update ",
+                "set ",
+                "change ",
+                "i completed",
+                "i finished",
+                "we completed",
+                "we finished",
+                "done with",
+                "wrapped up",
+            )
+        )
+
+        # Combined team + task question: prioritize every tool needed to separate the user's vs teammates' work
+        if is_team_q and is_task_q:
+            _add(
+                "get_project_team",
+                "get_team_member_tasks",
+                "get_tasks",
+                "get_student_profile",
+                "get_project_details",
+                "recommend_next_tasks",
+                "get_assigned_faculty_mentor",
+            )
+        elif is_faculty_q:
+            _add("get_assigned_faculty_mentor", "get_project_team")
+
+        if any(k in lower for k in ("progress", "completion", "percentage", "status", "health", "forecast", "summary", "how am i doing", "how are we doing", "how is our project")):
+            _add("get_project_progress", "get_milestones", "get_tasks", "evaluate_project_health")
+        if is_task_q:
+            _add("get_tasks")
+            if is_task_mutation:
+                _add("update_task_status")
+            _add("get_team_member_tasks", "recommend_next_tasks", "get_student_profile")
         if any(k in lower for k in ("milestone", "phase")):
             _add("get_milestones", "update_milestone_status", "get_tasks")
         if any(k in lower for k in ("deadline", "due", "overdue", "delay", "late", "behind", "timeline", "schedule", "extend", "adjust")):
@@ -1956,21 +2172,23 @@ def select_relevant_tool_schemas(
                 "get_document_details",
                 "generate_progress_summary",
             )
-        if any(k in lower for k in ("team", "teammate", "member", "who ", "whose", "workload", "distribute", "balance", "assign", "reassign", "responsib", "contributor")):
+        if is_team_q:
             _add(
                 "get_project_team",
-                "get_team_workload",
                 "get_team_member_tasks",
                 "get_team_member_details",
+                "get_team_workload",
+                "get_student_profile",
+                "get_assigned_faculty_mentor",
+                "get_team_progress_summary",
                 "recommend_task_assignment",
                 "assign_task_to_team_member",
                 "reassign_project_task",
                 "add_project_team_member",
                 "update_team_member_details",
-                "get_team_progress_summary",
             )
-        if any(k in lower for k in ("scope", "objective", "tech", "stack", "project", "detail", "overview")):
-            _add("get_project_details", "get_tech_stack_recommendations", "get_project_scope")
+        if any(k in lower for k in ("scope", "objective", "tech", "stack", "project", "detail", "overview", "implement", "auth", "jwt", "session", "database", "api", "backend", "frontend", "deploy")):
+            _add("get_project_details", "get_project_scope", "get_tech_stack_recommendations")
         if any(k in lower for k in ("token", "usage", "cost")):
             _add("get_token_usage")
         if any(k in lower for k in ("history", "previous", "earlier", "we discussed")):
@@ -1978,16 +2196,17 @@ def select_relevant_tool_schemas(
         if any(k in lower for k in ("profile", "skill", "my level")):
             _add("get_student_profile")
 
-    # Sensible compact fallback for general queries so tools remain available if needed
+    # Sensible compact fallback for general queries so read tools remain available when needed
     if not selected:
         _add(
             "get_project_progress",
             "get_tasks",
+            "get_milestones",
+            "get_project_details",
+            "get_project_team",
+            "get_assigned_faculty_mentor",
             "recommend_next_tasks",
             "get_upcoming_deadlines",
-            "get_project_details",
-            "update_task_status",
-            "report_blocker",
         )
 
     return [_compact_schema(TOOL_REGISTRY[name]) for name in selected[:max_tools]]

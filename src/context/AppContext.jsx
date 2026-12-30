@@ -4,12 +4,18 @@ import {
   rbacMatrixData
 } from '../data/mockData';
 import { api, documentationApi, mapScopeDocument, progressAgentApi } from '../services/api';
+import { formatLocalCompactDateTime } from '../utils/dateFormat';
 
 const AppContext = createContext();
 
 function formatUserObject(user) {
   const uid = String(user.student_id || user.id);
   const roleVal = user.role || 'student';
+  const isStudent = roleVal === 'student';
+  const onboardingRequired = isStudent ? user.onboarding_required !== false : false;
+  const onboardingCompleted = isStudent
+    ? user.onboarding_completed === true || user.onboarding_required === false
+    : true;
   return {
     id: uid,
     student_id: uid,
@@ -17,11 +23,19 @@ function formatUserObject(user) {
     email: user.email,
     role: roleVal,
     skills: user.skills || [],
+    selectedTechnologies: user.selected_technologies || user.skills || [],
+    noPriorKnowledge: Boolean(user.no_prior_knowledge),
+    skillProfile: user.skill_profile || {},
+    onboardingRequired,
+    onboardingCompleted,
+    onboardingStatus: user.onboarding_status || (onboardingCompleted ? 'completed' : 'pending_tech_selection'),
+    onboardingCompletedAt: user.onboarding_completed_at || null,
+    onboardingAssessmentId: user.onboarding_assessment_id || null,
     academicLevel: user.academic_level || 'Undergraduate',
     interests: user.interests || '',
     timezone: user.timezone || 'UTC',
     lastSelectedProjectId: user.last_selected_project_id || null,
-    badge: roleVal === 'admin' ? 'System Admin' : roleVal === 'mentor' ? 'Faculty Advisor' : 'Student Researcher',
+    badge: roleVal === 'admin' ? 'System Admin' : (roleVal === 'mentor' || roleVal === 'faculty') ? 'Faculty Advisor' : 'Student Researcher',
     title: roleVal === 'student' ? 'Student Researcher' : 'Faculty Member',
     avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80"
   };
@@ -52,6 +66,8 @@ function formatProjectObject(p, userObj) {
     expectedOutcome: p.expected_outcome || '',
     createdAt: p.created_at || null,
     updatedAt: p.updated_at || null,
+    mentorId: p.mentor_id || null,
+    facultyId: p.faculty_id || null,
     progress: typeof p.progress === 'number' ? p.progress : 0,
     isNewProject: false,
     teamProfiles: Array.isArray(p.team_profiles) ? p.team_profiles : [],
@@ -115,9 +131,11 @@ export const AppProvider = ({ children }) => {
   const [role, setRole] = useState('student');
 
   const users = {
-    student: authUser || { name: 'Student Researcher', email: '', badge: 'Student Researcher' },
-    mentor: { name: "Dr. Elena Vance", email: "elena.vance@mit.edu", badge: "Faculty Advisor" },
-    admin: { name: "Marcus Thorne", email: "marcus.thorne@admin.edu", badge: "System Admin" }
+    student: authUser?.role === 'student' ? authUser : { name: 'Student Researcher', email: '', badge: 'Student Researcher' },
+    mentor: (authUser?.role === 'mentor' || authUser?.role === 'faculty')
+      ? authUser
+      : { name: "Dr. Elena Vance", email: "elena.vance@mit.edu", badge: "Faculty Advisor" },
+    admin: authUser?.role === 'admin' ? authUser : { name: "Marcus Thorne", email: "marcus.thorne@admin.edu", badge: "System Admin" }
   };
 
   const currentUser = authUser;
@@ -159,18 +177,37 @@ export const AppProvider = ({ children }) => {
   const [documentationDocs, setDocumentationDocs] = useState([]);
   const [documentationTokenUsage, setDocumentationTokenUsage] = useState(null);
   const [mentorPendingPrompt, setMentorPendingPrompt] = useState(null);
+  const [pendingMentorConnectTarget, setPendingMentorConnectTarget] = useState(null);
+  const [mentorStudioOpen, setMentorStudioOpen] = useState(false);
+  const [mentorStudioMinimized, setMentorStudioMinimized] = useState(false);
+  const [activeMentorConvId, setActiveMentorConvId] = useState(null);
 
   // UI States
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [showLoginPage, setShowLoginPage] = useState(true);
-  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
-  const [aiActiveTab, setAiActiveTab] = useState('recommendations');
   const [createTaskModalOpen, setCreateTaskModalOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [selectedDocument, setSelectedDocument] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeStudentView, setActiveStudentView] = useState('dashboard');
-  const [activeMentorView, setActiveMentorView] = useState('teams');
+  const [activeStudentView, setActiveStudentViewState] = useState(() => {
+    if (typeof window === 'undefined') return 'dashboard';
+    try {
+      const saved = window.sessionStorage.getItem('aetheris_active_student_view');
+      return saved && saved !== 'reports' ? saved : 'dashboard';
+    } catch {
+      return 'dashboard';
+    }
+  });
+  const setActiveStudentView = useCallback((view) => {
+    const next = view === 'reports' ? 'documents' : view || 'dashboard';
+    setActiveStudentViewState(next);
+    try {
+      window.sessionStorage.setItem('aetheris_active_student_view', next);
+    } catch {
+      // non-fatal
+    }
+  }, []);
+  const [activeMentorView, setActiveMentorView] = useState('summaries');
   const [activeAdminView, setActiveAdminView] = useState('matrix');
 
   const clearWorkspaceData = useCallback(() => {
@@ -360,10 +397,14 @@ export const AppProvider = ({ children }) => {
           res.notifications.map((n) => ({
             id: n.notification_id || n.id,
             type: n.type || 'feedback',
+            source: n.source || 'ai_mentor',
             title: n.title,
             message: n.message,
-            unread: Boolean(n.unread),
-            time: n.created_at ? new Date(n.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''
+            projectId: n.project_id || null,
+            metadata: n.metadata || {},
+            createdAt: n.created_at || null,
+            unread: n.unread !== undefined ? Boolean(n.unread) : !(n.read || n.is_read),
+            time: formatLocalCompactDateTime(n.created_at, ''),
           }))
         );
       }
@@ -454,6 +495,26 @@ export const AppProvider = ({ children }) => {
     await refreshNotifications();
   }, [clearWorkspaceData, loadFullProjectWorkspace, refreshNotifications]);
 
+  const initializeAuthenticatedWorkspace = useCallback(async (userObj) => {
+    const normalizedRole = String(userObj?.role || 'student').toLowerCase();
+    if (normalizedRole === 'student') {
+      if (userObj.onboardingCompleted) {
+        await restoreStudentSession(userObj);
+      } else {
+        clearWorkspaceData();
+      }
+      return;
+    }
+    // Faculty, mentor, and admin sessions must not run student-only project/feasibility restoration
+    clearWorkspaceData();
+    if (normalizedRole === 'mentor' || normalizedRole === 'faculty') {
+      setActiveMentorView('summaries');
+      await refreshNotifications();
+    } else if (normalizedRole === 'admin') {
+      setActiveAdminView('matrix');
+    }
+  }, [clearWorkspaceData, restoreStudentSession, refreshNotifications]);
+
   // Verify authenticated session on initial mount / browser reload
   useEffect(() => {
     let isMounted = true;
@@ -471,9 +532,10 @@ export const AppProvider = ({ children }) => {
             email: userObj.email,
             academicLevel: userObj.academicLevel || 'Undergraduate',
             skills: userObj.skills || [],
-            interests: userObj.interests || ''
+            interests: userObj.interests || '',
+            skillProfile: userObj.skillProfile || {},
           });
-          await restoreStudentSession(userObj);
+          await initializeAuthenticatedWorkspace(userObj);
         } else if (isMounted) {
           setShowLoginPage(true);
         }
@@ -513,16 +575,26 @@ export const AppProvider = ({ children }) => {
         email: userObj.email,
         academicLevel: userObj.academicLevel || 'Undergraduate',
         skills: userObj.skills || [],
-        interests: userObj.interests || ''
+        interests: userObj.interests || '',
+        skillProfile: userObj.skillProfile || {},
       });
-      await restoreStudentSession(userObj);
+      await initializeAuthenticatedWorkspace(userObj);
       return userObj;
     }
     throw new Error(res.message || 'Login failed');
   };
 
-  const register = async (name, email, password) => {
-    const res = await api.register({ name, email, password });
+  const register = async (name, email, password, extras = {}) => {
+    const res = await api.register({
+      name,
+      email,
+      password,
+      role: extras.role || 'student',
+      invitation_code: extras.invitationCode || '',
+      registration_request_id: extras.registrationRequestId || '',
+      academic_level: extras.academic_level || 'Undergraduate',
+      interests: extras.interests || '',
+    });
     if (res.success && res.user) {
       const userObj = formatUserObject(res.user);
       setAuthUser(userObj);
@@ -534,20 +606,118 @@ export const AppProvider = ({ children }) => {
         email: userObj.email,
         academicLevel: userObj.academicLevel || 'Undergraduate',
         skills: userObj.skills || [],
-        interests: userObj.interests || ''
+        interests: userObj.interests || '',
+        skillProfile: userObj.skillProfile || {},
       });
-      clearWorkspaceData();
+      await initializeAuthenticatedWorkspace(userObj);
       return userObj;
     }
     throw new Error(res.message || 'Registration failed');
   };
 
+  const refreshCurrentUser = useCallback(async () => {
+    const res = await api.getCurrentUser();
+    if (res?.authenticated && res.user) {
+      const userObj = formatUserObject(res.user);
+      setAuthUser(userObj);
+      setRole(userObj.role);
+      setStudentProfile({
+        id: userObj.id,
+        name: userObj.name,
+        email: userObj.email,
+        academicLevel: userObj.academicLevel || 'Undergraduate',
+        skills: userObj.skills || [],
+        interests: userObj.interests || '',
+        skillProfile: userObj.skillProfile || {},
+      });
+      return userObj;
+    }
+    return null;
+  }, []);
+
+  const completeStudentOnboarding = useCallback(async () => {
+    const updatedUser = await refreshCurrentUser();
+    if (updatedUser && updatedUser.onboardingCompleted) {
+      setShowLoginPage(false);
+      setActiveStudentView('dashboard');
+      await restoreStudentSession(updatedUser);
+    }
+    return updatedUser;
+  }, [refreshCurrentUser, restoreStudentSession]);
+
+  // Listen for server-side 403 ONBOARDING_REQUIRED events
+  useEffect(() => {
+    const onOnboardingRequired = () => {
+      setAuthUser((prev) =>
+        prev && prev.role === 'student'
+          ? { ...prev, onboardingRequired: true, onboardingCompleted: false }
+          : prev
+      );
+    };
+    window.addEventListener('aetheris:onboarding-required', onOnboardingRequired);
+    return () => window.removeEventListener('aetheris:onboarding-required', onOnboardingRequired);
+  }, []);
+
+  // Periodic visibility-aware notification refresh for authenticated students & faculty/mentors
+  useEffect(() => {
+    if (!authUser || showLoginPage) return;
+    const normRole = String(authUser.role || 'student').toLowerCase();
+    if (normRole === 'admin') return;
+    if (normRole === 'student' && authUser.onboardingRequired && !authUser.onboardingCompleted) return;
+
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      refreshNotifications();
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [authUser, showLoginPage, refreshNotifications]);
+
+  // Redirect any stale saved 'reports' student view safely to Document Library
+  useEffect(() => {
+    if (activeStudentView === 'reports') {
+      setActiveStudentView('documents');
+    }
+  }, [activeStudentView]);
+
+  const openNotificationTarget = useCallback(
+    async (item) => {
+      if (!item) return;
+      await markNotificationRead(item.id);
+      const isMc =
+        item.source === 'mentor_connect' ||
+        String(item.type || '').startsWith('mentor_connect_');
+      if (isMc && item.metadata?.conversation_id) {
+        const normRole = String(authUser?.role || role || 'student').toLowerCase();
+        setPendingMentorConnectTarget({
+          conversationId: item.metadata.conversation_id,
+          documentId: item.metadata.document_id || item.metadata.document_ids?.[0] || null,
+          reminderId: item.metadata.reminder_id || null,
+          type: item.type,
+          ts: Date.now(),
+        });
+        if (normRole === 'faculty' || normRole === 'mentor') {
+          setActiveMentorView('connect');
+        } else if (normRole === 'student') {
+          setActiveStudentView('mentor_connect');
+        }
+      }
+    },
+    [authUser?.role, role] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
   const loginAs = (newRole) => {
-    if (authUser && authUser.role === 'student' && newRole !== 'student') {
-      alert("Access Denied: Student accounts cannot escalate privileges.");
+    if (!authUser) return;
+    const verifiedRole = String(authUser.role || 'student').toLowerCase();
+    const requested = String(newRole || '').toLowerCase();
+    const sameRoleGroup =
+      requested === verifiedRole ||
+      ((verifiedRole === 'mentor' || verifiedRole === 'faculty') &&
+        (requested === 'mentor' || requested === 'faculty'));
+    if (!sameRoleGroup) {
+      alert('Access Denied: Dashboard role is strictly determined by your authenticated MongoDB account.');
       return;
     }
-    setRole(newRole);
+    setRole(verifiedRole);
     setShowLoginPage(false);
   };
 
@@ -1246,20 +1416,27 @@ export const AppProvider = ({ children }) => {
         notifications,
         markNotificationRead,
         markAllNotificationsRead,
+        openNotificationTarget,
+        pendingMentorConnectTarget,
+        setPendingMentorConnectTarget,
+        mentorStudioOpen,
+        setMentorStudioOpen,
+        mentorStudioMinimized,
+        setMentorStudioMinimized,
+        activeMentorConvId,
+        setActiveMentorConvId,
         recommendations,
         applyRecommendationToBoard,
         commandPaletteOpen,
         setCommandPaletteOpen,
-        aiDrawerOpen,
-        setAiDrawerOpen,
-        aiActiveTab,
-        setAiActiveTab,
         createTaskModalOpen,
         setCreateTaskModalOpen,
         authModalOpen,
         setAuthModalOpen,
         showLoginPage,
         setShowLoginPage,
+        refreshCurrentUser,
+        completeStudentOnboarding,
         loginAs,
         logout,
         searchQuery,

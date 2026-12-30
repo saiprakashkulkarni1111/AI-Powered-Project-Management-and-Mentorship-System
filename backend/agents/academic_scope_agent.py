@@ -18,12 +18,14 @@ from config import Config
 from schemas.scope_schema import AcademicScopeInput, AcademicScopeReport
 from agents.reusable_scope_adapter import ReusableScopeAdapter
 from services.groq_service import (
-    generate_structured_completion,
+    generate_structured_completion as _default_scope_generate_structured,
     get_groq_model_name,
     GroqServiceError,
     GroqUnavailableError,
     GroqRateLimitError,
 )
+
+generate_structured_completion = _default_scope_generate_structured
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +103,17 @@ class AcademicScopeAgent:
                 "safety_rules": teammate_eval.get("safety_rules_applied", []),
                 "knowledge_sources": teammate_eval.get("knowledge_sources_used", []),
             }
+
+        try:
+            from services.skill_assessment_service import build_student_skill_context
+            from services.mongodb_service import get_mongo_db
+            # Note: PyMongo Database objects do not implement __bool__; always compare with None explicitly.
+            skill_db = self._db if self._db is not None else get_mongo_db()
+            skill_ctx = build_student_skill_context(skill_db, validated_input.student_id)
+            if skill_ctx:
+                payload["student_skill_profile"] = skill_ctx
+        except Exception:
+            pass
 
         clean_json_str = json.dumps(payload, indent=2).replace("</FEASIBILITY_CONTEXT>", "[ESCAPED_TAG]")
 
@@ -182,11 +195,24 @@ class AcademicScopeAgent:
 
         for attempt in range(1, 3):
             try:
-                raw_json = generate_structured_completion(
-                    system_instruction=self.system_prompt,
-                    user_content=user_prompt,
-                    model_name=self.model_name,
-                )
+                if generate_structured_completion is not _default_scope_generate_structured:
+                    raw_json = generate_structured_completion(
+                        system_instruction=self.system_prompt,
+                        user_content=user_prompt,
+                        model_name=self.model_name,
+                    )
+                else:
+                    from services.llm_provider_router import call_routed_structured_legacy
+                    raw_json, _u, used_m = call_routed_structured_legacy(
+                        agent="scope_agent",
+                        system_instruction=self.system_prompt,
+                        user_content=user_prompt,
+                        model_name=self.model_name,
+                        reasoning_effort="low",
+                        notify_active_tracker=True,
+                    )
+                    if used_m:
+                        self.model_name = used_m
 
                 parsed_dict = json.loads(raw_json)
                 report = AcademicScopeReport(**parsed_dict)

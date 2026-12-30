@@ -100,23 +100,65 @@ def test_live_gemini_feasibility_speed_optional():
     """Opt-in legacy Gemini latency benchmark kept strictly conditional on Gemini credentials."""
     from google import genai
     from google.genai import types
+    from pydantic import ValidationError
 
     api_key = os.getenv("GEMINI_API_KEY") or getattr(Config, "GEMINI_API_KEY", None)
     model_name = os.getenv("GEMINI_MODEL") or getattr(Config, "GEMINI_MODEL", "gemini-2.5-flash")
-    client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=20000))
+    timeout_seconds = max(1, int(getattr(Config, "GEMINI_HTTP_TIMEOUT", 90) or 90))
+    timeout_ms = timeout_seconds * 1000
+    max_output_tokens = int(getattr(Config, "GEMINI_DEFAULT_MAX_OUTPUT_TOKENS", 4096) or 4096)
+
+    client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=timeout_ms))
     system_prompt = load_feasibility_prompt()
 
     t0 = time.perf_counter()
-    res = client.models.generate_content(
-        model=model_name,
-        contents=json.dumps(SAMPLE_SUBMISSION),
-        config=types.GenerateContentConfig(
-            system_instruction=system_prompt,
-            response_mime_type="application/json",
-            temperature=0.2,
-        ),
-    )
+    try:
+        res = client.models.generate_content(
+            model=model_name,
+            contents=json.dumps(SAMPLE_SUBMISSION),
+            config=types.GenerateContentConfig(
+                system_instruction=system_prompt,
+                response_mime_type="application/json",
+                temperature=0.2,
+                max_output_tokens=max_output_tokens,
+            ),
+        )
+    except Exception as exc:
+        elapsed = time.perf_counter() - t0
+        status_code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+        err_text = str(exc)
+        err_lower = err_text.lower()
+        if status_code == 504 or "deadline_exceeded" in err_lower or "504" in err_lower:
+            pytest.fail(
+                f"PROVIDER_TIMEOUT (HTTP 504 / DEADLINE_EXCEEDED): model={model_name}, "
+                f"elapsed={elapsed:.2f}s, configured_timeout_ms={timeout_ms}"
+            )
+        pytest.fail(
+            f"GEMINI_API_ERROR (code={status_code}, type={type(exc).__name__}): "
+            f"model={model_name}, elapsed={elapsed:.2f}s, detail={err_text[:240]}"
+        )
+
     elapsed = time.perf_counter() - t0
-    validated = RawAgentFeasibilityOutput(**json.loads(res.text))
+    candidates = getattr(res, "candidates", None) or []
+    finish_reason = getattr(candidates[0], "finish_reason", None) if candidates else None
+    raw_text = getattr(res, "text", None)
+    try:
+        parsed = json.loads(raw_text or "")
+        validated = RawAgentFeasibilityOutput(**parsed)
+    except (json.JSONDecodeError, TypeError, ValidationError) as exc:
+        pytest.fail(
+            f"RESPONSE_PARSE_ERROR ({type(exc).__name__}): model={model_name}, "
+            f"elapsed={elapsed:.2f}s, finish_reason={finish_reason}, "
+            f"response_len={len(raw_text or '')}, detail={str(exc)[:240]}"
+        )
+
+    print(
+        f"GEMINI_BENCHMARK_OK: model={model_name}, elapsed={elapsed:.2f}s, "
+        f"timeout_ms={timeout_ms}, max_output_tokens={max_output_tokens}, "
+        f"finish_reason={finish_reason}, verdict={validated.verdict}"
+    )
     assert validated.verdict is not None
-    assert elapsed < 30.0
+    assert elapsed < 30.0, (
+        f"LATENCY_SLA_EXCEEDED: model={model_name}, elapsed={elapsed:.2f}s >= 30.0s "
+        f"(configured_timeout_ms={timeout_ms})"
+    )

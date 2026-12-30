@@ -19,6 +19,7 @@ import {
   RefreshCw,
   Layers,
   AlertTriangle,
+  ArrowRight,
   Cpu
 } from 'lucide-react';
 
@@ -249,6 +250,18 @@ export const ScopeAgentWorkspace = () => {
               ? 'Regenerate Scope Definition'
               : 'Generate Scope Definition'}
           </button>
+          {currentScope && (
+            <button
+              type="button"
+              onClick={() => setActiveStudentView('tech_stack')}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#00F2FE] hover:bg-[#38BDF8] text-[#06070B] text-xs font-bold transition-all"
+              data-testid="continue-to-tech-stack-btn"
+            >
+              <Cpu className="w-3.5 h-3.5" />
+              <span>Continue to Technology Stack</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
 

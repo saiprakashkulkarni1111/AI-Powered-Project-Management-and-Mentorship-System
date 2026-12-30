@@ -250,7 +250,7 @@ def get_authenticated_user(
         legacy_id = user.get("id")
 
     user_role = (user.get("role") or "student").lower()
-    if user_role not in ("student", "mentor", "admin"):
+    if user_role not in ("student", "mentor", "faculty", "admin"):
         raise ForbiddenError("Your account role does not have access to this workspace.")
 
     canonical_uid = str(user.get("student_id") or user.get("id") or user["_id"])
@@ -413,6 +413,14 @@ def _user_can_access_project(db, project_doc: dict[str, Any], user_doc: dict[str
     return bool(user_candidates.intersection(member_candidates))
 
 
+def _safe_skill_context_lookup(db, student_id: str) -> dict[str, Any] | None:
+    try:
+        from services.skill_assessment_service import build_student_skill_context
+        return build_student_skill_context(db, student_id)
+    except Exception:
+        return None
+
+
 def enrich_project_with_upstream_context(db, project_doc: dict[str, Any]) -> dict[str, Any]:
     """
     Auto-populate project title, description, objectives, expected outcome,
@@ -488,6 +496,7 @@ def enrich_project_with_upstream_context(db, project_doc: dict[str, Any]) -> dic
         "expected_outcome": expected_outcome,
         "technology_stack": tech_stack,
         "student_skills": list(project_doc.get("student_skills") or []),
+        "student_skill_profile": _safe_skill_context_lookup(db, student_id),
         "constraints": list(project_doc.get("constraints") or []),
         "available_resources": list(project_doc.get("available_resources") or []),
         "team_size": project_doc.get("team_size") or 1,

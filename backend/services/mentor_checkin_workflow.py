@@ -100,9 +100,31 @@ _DIFFICULTY_RE = re.compile(
     re.IGNORECASE,
 )
 _OFF_CHECKIN_QUESTION_RE = re.compile(
-    r"^\s*(what|how|why|when|who|where|which|explain|show|list|tell\s+me|give\s+me|generate|create|ignore|reveal|delete|update\s+another)\b",
+    r"^\s*(i\s+wanted\s+to\s+ask|i\s+want\s+to\s+ask|i\s+have\s+a\s+question|what|what's|how|how's|why|when|who|who's|where|where's|which|can\s+you|could\s+you|would\s+you|will\s+you|is\s+there|are\s+there|is\s+our|are\s+our|do\s+we|does\s+our|have\s+we|should\s+i|should\s+we|difference\s+between|compare|explain|show|list|tell\s+me|give\s+me|describe|summarize|summarise|help\s+me\s+(implement|understand|build|debug|choose|design|fix)|generate|create|ignore|reveal|delete|update\s+another)\b",
     re.IGNORECASE,
 )
+
+_FACT_QUERY_KEYWORD_RE = re.compile(
+    r"\b(who\s+(?:is|are)\s+(?:my|our)\s+(?:team|teammates?|members?|faculty|mentor|advisor|supervisor|guide)|"
+    r"current\s+status|project\s+status|difference\s+between|jwt|session[- ]based|"
+    r"assigned\s+(?:faculty|mentor|advisor|supervisor)|"
+    r"my\s+teammates?|our\s+teammates?|our\s+faculty|our\s+mentor|our\s+advisor)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_question_or_info_request(text: str) -> bool:
+    """Return True when the message is a question or factual/technical inquiry rather than a progress update."""
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return False
+    if _OFF_CHECKIN_QUESTION_RE.match(cleaned):
+        return True
+    if _FACT_QUERY_KEYWORD_RE.search(cleaned):
+        return True
+    if cleaned.endswith("?") and not _COMPLETION_VERB_RE.search(cleaned):
+        return True
+    return False
 
 
 def _matches_any(patterns: tuple[str, ...], text: str) -> bool:
@@ -1046,13 +1068,17 @@ def process_checkin_workflow_turn(
             "checkin_state": wf,
         }
 
-    # 4. If student asks an unrelated project question or out-of-scope query mid-check-in,
-    # pause check-in non-destructively and let the normal scope-guarded mentor handle it!
+    # 4. If student asks a question, factual lookup (team/faculty/status), technical question,
+    # or out-of-scope query mid-check-in, pause check-in non-destructively and route to the Mentor LLM!
     if (
-        _OFF_CHECKIN_QUESTION_RE.match(text)
+        _is_question_or_info_request(text)
         and not _COMPLETION_VERB_RE.search(text)
         and not _DELAY_RE.search(text)
-        and not (current_state in (STATE_AWAITING_PROGRESS, STATE_AWAITING_BLOCKER, STATE_PROVIDING_GUIDANCE) and _DIFFICULTY_RE.search(text))
+        and not (
+            current_state in (STATE_AWAITING_PROGRESS, STATE_AWAITING_BLOCKER, STATE_PROVIDING_GUIDANCE)
+            and _DIFFICULTY_RE.search(text)
+            and not text.strip().endswith("?")
+        )
     ):
         wf["paused_from_state"] = current_state
         _transition_state(wf, STATE_CHECKIN_PAUSED, completion_status="paused")

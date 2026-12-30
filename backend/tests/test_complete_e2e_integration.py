@@ -386,7 +386,16 @@ def _register_and_login(test_client, name, email, password="Password123!", skill
         json={"name": name, "email": email, "password": password, "skills": skills or ["Python", "Flask"]},
     )
     assert resp.status_code in (200, 201), f"Register failed: {resp.get_json()}"
-    return resp.get_json()["user"]
+    user_obj = resp.get_json()["user"]
+    from config import Config as _Cfg
+    from services.mongodb_service import get_mongo_db
+    mdb = get_mongo_db()
+    if mdb is not None:
+        mdb[_Cfg.MONGODB_COLLECTION_USERS].update_one(
+            {"id": str(user_obj["id"])},
+            {"$set": {"onboarding_completed": True, "onboarding_status": "completed"}},
+        )
+    return user_obj
 
 
 # =============================================================================

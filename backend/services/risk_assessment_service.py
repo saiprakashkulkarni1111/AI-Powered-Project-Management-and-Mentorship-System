@@ -124,9 +124,12 @@ class RiskAssessmentService:
             canonical_pid, student_id=student_id
         )
 
+        from services.skill_assessment_service import build_student_skill_context
+
         return {
             "project": proj,
             "canonical_project_id": canonical_pid,
+            "student_skill_profile": build_student_skill_context(database, student_id),
             "feasibility_concerns": feas_concerns,
             "blockers": blockers,
             "overdue_tasks": overdue_tasks,

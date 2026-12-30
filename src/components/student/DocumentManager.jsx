@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { api } from '../../services/api';
+import { formatLocalDateTime } from '../../utils/dateFormat';
 import {
   FileText,
   Eye,
@@ -303,7 +304,7 @@ export const DocumentManager = () => {
                               {doc.title || doc.name}
                             </span>
                             <span className="text-[10px] text-[#94A3B8] font-mono-tabular">
-                              {doc.name} • {doc.updatedAt ? new Date(doc.updatedAt).toLocaleString() : ''}
+                              {doc.name} • {doc.updatedAt ? formatLocalDateTime(doc.updatedAt, '') : ''}
                             </span>
                           </div>
                         </div>

@@ -181,10 +181,25 @@ def build_team_tool_specs(tool_spec_cls: Any, create_conf_fn: Callable[..., dict
 
     def handle_get_project_team(ctx: Any, _args: EmptyTeamArgs) -> dict[str, Any]:
         proj = _require_project(ctx)
+        pid = _canonical_project_str(proj)
         members = _resolve_project_members(ctx.db, proj)
         explicit_profiles = proj.get("team_profiles") or []
+        team_id = proj.get("team_id") or None
+        team_name = proj.get("team_name") or None
+        teams_col_name = getattr(Config, "MONGODB_COLLECTION_TEAMS", "teams")
+        try:
+            if ctx.db is not None and teams_col_name in ctx.db.list_collection_names():
+                tdoc = ctx.db[teams_col_name].find_one({"project_id": pid})
+                if tdoc:
+                    team_id = team_id or str(tdoc.get("team_id") or tdoc.get("id") or tdoc.get("_id") or "")
+                    team_name = team_name or tdoc.get("team_name") or tdoc.get("name")
+        except Exception:
+            pass
         return {
-            "project_id": _canonical_project_str(proj),
+            "project_id": pid,
+            "team_id": team_id,
+            "team_name": team_name,
+            "authenticated_student_id": str(ctx.student_id),
             "has_team_profiles": bool(explicit_profiles),
             "member_count": len(members),
             "members": [
@@ -196,13 +211,19 @@ def build_team_tool_specs(tool_spec_cls: Any, create_conf_fn: Callable[..., dict
                     "responsibility": m.get("responsibility") or "",
                     "availability": m.get("availability") or "",
                     "is_account_user": bool(m.get("is_account_user")),
+                    "is_current_user": str(m["id"]) == str(ctx.student_id)
+                    or (
+                        bool(ctx.user_doc.get("name"))
+                        and (m.get("name") or "").strip().lower() == str(ctx.user_doc.get("name") or "").strip().lower()
+                        and bool(m.get("is_account_user"))
+                    ),
                 }
                 for m in members
             ],
             "note": (
                 "No additional teammates are recorded yet beyond the project owner; ask the student to share teammate details if working in a team."
                 if len(members) <= 1 and not explicit_profiles
-                else "Teammate profiles are descriptive project records managed by the project owner, not separate user accounts."
+                else "Verified team membership retrieved for your project (no private contact details exposed)."
             ),
         }
 
@@ -210,37 +231,113 @@ def build_team_tool_specs(tool_spec_cls: Any, create_conf_fn: Callable[..., dict
         member, err = _resolve_single_member(ctx, args.member_id, args.member_query)
         if err:
             return err
-        return {"status": "found", "member": member}
+        safe_member = {
+            k: v for k, v in member.items() if k not in ("password_hash", "email", "phone", "credentials")
+        }
+        return {"status": "found", "member": safe_member}
 
     def handle_get_team_member_tasks(ctx: Any, args: MemberLookupArgs) -> dict[str, Any]:
         proj = _require_project(ctx)
+        pid = _canonical_project_str(proj)
         agent = ProgressTrackingAgent(ctx.db)
         raw_tasks, raw_milestones = agent._load_raw_tasks_and_milestones(proj)
         metrics = agent._compute_completion_metrics(raw_tasks, raw_milestones)
         enriched = metrics["tasks"]
 
-        # If no specific member query provided, return per-member grouped view
+        team_id = proj.get("team_id") or None
+        team_name = proj.get("team_name") or None
+        teams_col_name = getattr(Config, "MONGODB_COLLECTION_TEAMS", "teams")
+        try:
+            if ctx.db is not None and teams_col_name in ctx.db.list_collection_names():
+                tdoc = ctx.db[teams_col_name].find_one({"project_id": pid})
+                if tdoc:
+                    team_id = team_id or str(tdoc.get("team_id") or tdoc.get("id") or tdoc.get("_id") or "")
+                    team_name = team_name or tdoc.get("team_name") or tdoc.get("name")
+        except Exception:
+            pass
+
+        def _summarize_task(t: dict[str, Any]) -> dict[str, Any]:
+            raw_status = str(t.get("status") or "Pending")
+            if t.get("is_overdue") and raw_status.lower() != "completed":
+                display_status = "Delayed"
+            elif raw_status.lower() == "in progress":
+                display_status = "Ongoing"
+            else:
+                display_status = raw_status
+            return {
+                "id": t["id"],
+                "title": t["title"],
+                "status": raw_status,
+                "display_status": display_status,
+                "priority": t["priority"],
+                "due_date": t.get("due_date"),
+                "is_overdue": bool(t.get("is_overdue")),
+            }
+
+        def _counts(task_items: list[dict[str, Any]]) -> dict[str, int]:
+            c = {"completed": 0, "ongoing": 0, "pending": 0, "delayed": 0}
+            for item in task_items:
+                st = str(item.get("display_status") or item.get("status") or "").lower()
+                if st == "completed":
+                    c["completed"] += 1
+                elif st == "delayed" or item.get("is_overdue"):
+                    c["delayed"] += 1
+                elif st in ("ongoing", "in progress"):
+                    c["ongoing"] += 1
+                else:
+                    c["pending"] += 1
+            return c
+
+        # If no specific member query provided, return per-member grouped view + unassigned tasks
         if not args.member_id and not args.member_query:
             members = _resolve_project_members(ctx.db, proj)
             grouped: list[dict[str, Any]] = []
+            assigned_task_ids: set[str] = set()
             for m in members:
                 mid = str(m["id"])
                 mname = (m.get("name") or "").strip().lower()
-                mtasks = [
+                mtasks = []
+                for t in enriched:
+                    if str(t.get("assigned_to") or "") == mid or (
+                        isinstance(t.get("assignee"), dict)
+                        and (
+                            str(t["assignee"].get("id") or "") == mid
+                            or (t["assignee"].get("name") or "").strip().lower() == mname
+                        )
+                    ):
+                        assigned_task_ids.add(str(t["id"]))
+                        mtasks.append(_summarize_task(t))
+                is_me = mid == str(ctx.student_id)
+                grouped.append(
                     {
-                        "id": t["id"],
-                        "title": t["title"],
-                        "status": t["status"],
-                        "priority": t["priority"],
-                        "due_date": t.get("due_date"),
-                        "is_overdue": t["is_overdue"],
+                        "member_id": mid,
+                        "member": m["name"],
+                        "role": m.get("role"),
+                        "responsibility": m.get("responsibility") or "",
+                        "is_current_user": is_me,
+                        "task_count": len(mtasks),
+                        "status_counts": _counts(mtasks),
+                        "tasks": mtasks,
                     }
-                    for t in enriched
-                    if str(t.get("assigned_to") or "") == mid
-                    or (isinstance(t.get("assignee"), dict) and ((t["assignee"].get("id") == mid) or (t["assignee"].get("name") or "").strip().lower() == mname))
-                ]
-                grouped.append({"member": m["name"], "role": m.get("role"), "task_count": len(mtasks), "tasks": mtasks})
-            return {"grouped_tasks": grouped}
+                )
+            unassigned = [_summarize_task(t) for t in enriched if str(t["id"]) not in assigned_task_ids]
+            has_assignments = bool(assigned_task_ids)
+            return {
+                "project_id": pid,
+                "project_title": proj.get("project_title") or proj.get("title"),
+                "project_objectives": proj.get("objectives") or [],
+                "team_id": team_id,
+                "team_name": team_name,
+                "authenticated_student_id": str(ctx.student_id),
+                "has_recorded_assignments": has_assignments,
+                "grouped_tasks": grouped,
+                "unassigned_tasks": unassigned,
+                "note": (
+                    "Formal task assignments are not recorded yet. Clearly tell the student before suggesting a task distribution based on project objectives and roles."
+                    if not has_assignments
+                    else "Verified task assignments grouped by team member (current user marked with is_current_user=true)."
+                ),
+            }
 
         member, err = _resolve_single_member(ctx, args.member_id, args.member_query)
         if err:
@@ -248,21 +345,20 @@ def build_team_tool_specs(tool_spec_cls: Any, create_conf_fn: Callable[..., dict
         mid = str(member["id"])
         mname = (member.get("name") or "").strip().lower()
         assigned = [
-            {
-                "id": t["id"],
-                "title": t["title"],
-                "status": t["status"],
-                "priority": t["priority"],
-                "due_date": t.get("due_date"),
-                "is_overdue": t["is_overdue"],
-            }
+            _summarize_task(t)
             for t in enriched
             if str(t.get("assigned_to") or "") == mid
             or (isinstance(t.get("assignee"), dict) and ((t["assignee"].get("id") == mid) or (t["assignee"].get("name") or "").strip().lower() == mname))
         ]
         return {
-            "member": {"id": mid, "name": member["name"], "role": member.get("role")},
+            "member": {
+                "id": mid,
+                "name": member["name"],
+                "role": member.get("role"),
+                "is_current_user": mid == str(ctx.student_id),
+            },
             "count": len(assigned),
+            "status_counts": _counts(assigned),
             "tasks": assigned,
         }
 

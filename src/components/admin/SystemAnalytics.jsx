@@ -14,6 +14,12 @@ import { Badge } from '../common/Badge';
 export const SystemAnalytics = () => {
   return (
     <div className="space-y-6">
+      <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex items-center justify-between gap-3 flex-wrap">
+        <span>
+          <strong>Preview Layout Notice:</strong> Figures below are static reference placeholders illustrating cohort analytics widgets, not live MongoDB Atlas telemetry. Use <strong>Faculty Assignments</strong> for live mappings.
+        </span>
+        <Badge variant="amber" size="xs">Reference Preview</Badge>
+      </div>
       {/* Top Aggregate Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {[
@@ -155,8 +161,8 @@ export const SystemAnalytics = () => {
             </div>
 
             <div className="p-3.5 rounded-xl bg-white/[0.02] border border-white/[0.06] text-xs text-[#94A3B8] leading-relaxed">
-              <span className="text-[#F1F5F9] font-medium block mb-1">Audit Policy Verification:</span>
-              All 48 teams have cryptographic SHA-256 commit verification enabled. Faculty review response SLA is running 40% faster than Fall 2025 semester benchmark.
+              <span className="text-[#F1F5F9] font-medium block mb-1">Data Source Integrity:</span>
+              Live backend telemetry is tracked per project inside Student Progress Tracker, AI Token Usage, and Faculty Mentor Summaries. Connect a cohort aggregation endpoint before relying on aggregate counts above.
             </div>
           </div>
         </div>

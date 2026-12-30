@@ -86,7 +86,15 @@ def _register(client, name: str, email: str):
         },
     )
     assert res.status_code == 201
-    return res.get_json()["user"]
+    user_obj = res.get_json()["user"]
+    from services.mongodb_service import get_mongo_db
+    mdb = get_mongo_db()
+    if mdb is not None:
+        mdb[Config.MONGODB_COLLECTION_USERS].update_one(
+            {"id": str(user_obj["id"])},
+            {"$set": {"onboarding_completed": True, "onboarding_status": "completed"}},
+        )
+    return user_obj
 
 
 def test_all_four_milestone3_agents_active_and_dynamic_tool_cap(mock_db):

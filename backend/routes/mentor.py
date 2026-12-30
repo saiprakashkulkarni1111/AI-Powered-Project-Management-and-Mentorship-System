@@ -11,7 +11,9 @@ from functools import wraps
 from flask import Blueprint, jsonify, request, session
 
 from config import Config
+from repositories.user_repository import UserRepository
 from services.groq_service import (
+    AudioValidationError,
     GroqAuthError,
     GroqPayloadTooLargeError,
     GroqRateLimitError,
@@ -19,6 +21,8 @@ from services.groq_service import (
     GroqTimeoutError,
     GroqToolCallingUnsupportedError,
     GroqUnavailableError,
+    get_groq_whisper_max_audio_bytes,
+    transcribe_audio_with_groq,
 )
 from services.mentor_service import MentorService
 from services.milestone_service import AuthError, ForbiddenError, NotFoundError, ServiceError, ValidationError
@@ -49,6 +53,8 @@ def _handle_mentor_errors(fn):
             return jsonify({"success": False, "error": e.message}), 400
         except GroqToolCallingUnsupportedError as e:
             return jsonify({"success": False, "error": e.message, "code": "TOOL_CALLING_UNSUPPORTED"}), 422
+        except AudioValidationError as e:
+            return jsonify({"success": False, "error": e.message, "code": "INVALID_AUDIO"}), e.status_code
         except GroqTimeoutError as e:
             return jsonify({"success": False, "error": e.message}), 504
         except GroqRateLimitError as e:
@@ -138,6 +144,9 @@ def mentor_chat():
     if not message:
         return jsonify({"success": False, "error": "Message is required."}), 400
 
+    raw_input_mode = str(body.get("input_mode") or "text").strip().lower()
+    input_mode = raw_input_mode if raw_input_mode in ("text", "voice") else "text"
+
     res = MentorService().send_message(
         student_id=uid,
         message=message,
@@ -145,8 +154,78 @@ def mentor_chat():
         conversation_id=body.get("conversation_id"),
         checkin_mode=body.get("checkin_mode"),
         timezone=body.get("timezone"),
+        input_mode=input_mode,
     )
     return jsonify({"success": True, "data": res}), 200
+
+
+@mentor_bp.route("/api/v1/mentor/transcribe", methods=["POST"])
+@mentor_bp.route("/api/mentor/transcribe", methods=["POST"])
+@_handle_mentor_errors
+def mentor_transcribe():
+    """Transcribe student voice input via Groq Whisper without persisting raw audio or counting LLM tokens."""
+    uid = _auth_uid()
+    if not uid:
+        return jsonify({"success": False, "error": "Authentication required."}), 401
+
+    user = UserRepository().find_by_id(uid)
+    if not user:
+        session.clear()
+        return jsonify({"success": False, "error": "Authenticated user account was not found."}), 401
+
+    role = str(user.get("role") or "student").strip().lower()
+    if role != "student":
+        return jsonify({"success": False, "error": "Access denied: Mentor Studio voice transcription is restricted to student accounts."}), 403
+
+    max_audio_bytes = get_groq_whisper_max_audio_bytes()
+    content_length = request.content_length
+    if content_length is not None and content_length > max_audio_bytes + (512 * 1024):
+        limit_mb = round(max_audio_bytes / (1024 * 1024), 1)
+        return (
+            jsonify({
+                "success": False,
+                "error": f"Audio recording exceeds the maximum allowed size of {limit_mb} MB.",
+                "code": "PAYLOAD_TOO_LARGE",
+            }),
+            413,
+        )
+
+    audio_file = request.files.get("audio") or request.files.get("file")
+    if not audio_file:
+        return jsonify({"success": False, "error": "Audio file is required.", "code": "INVALID_AUDIO"}), 400
+
+    # Read bounded bytes in memory so spoofed Content-Length headers cannot exhaust RAM
+    audio_bytes = b""
+    try:
+        audio_bytes = audio_file.stream.read(max_audio_bytes + 1)
+        if not audio_bytes:
+            return jsonify({"success": False, "error": "Audio recording is empty.", "code": "INVALID_AUDIO"}), 400
+        if len(audio_bytes) > max_audio_bytes:
+            limit_mb = round(max_audio_bytes / (1024 * 1024), 1)
+            return (
+                jsonify({
+                    "success": False,
+                    "error": f"Audio recording exceeds the maximum allowed size of {limit_mb} MB.",
+                    "code": "PAYLOAD_TOO_LARGE",
+                }),
+                413,
+            )
+
+        language = (request.form.get("language") or "").strip() or None
+        result = transcribe_audio_with_groq(
+            audio_bytes=audio_bytes,
+            filename=audio_file.filename,
+            content_type=audio_file.mimetype,
+            language=language,
+        )
+        return jsonify({"success": True, "data": result}), 200
+    finally:
+        # Release temporary audio bytes and close upload stream immediately (never persisted)
+        audio_bytes = b""
+        try:
+            audio_file.close()
+        except Exception:
+            pass
 
 
 @mentor_bp.route("/api/v1/mentor/confirmations", methods=["GET"])

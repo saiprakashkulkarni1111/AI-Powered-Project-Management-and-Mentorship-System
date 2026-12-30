@@ -1,24 +1,32 @@
 """
-Skill Assessment Blueprint.
-Exclusively backed by MongoDB Atlas ('skill_assessments' and 'users' collections).
-Eliminates MySQL dependency and preserves existing assessment flow.
+Skill Assessment Blueprint (Milestone 4 Enhanced).
+Exclusively backed by MongoDB Atlas ('skill_assessments', 'skill_assessment_sessions', and 'users').
+Preserves backward compatibility with Milestone 3 skill assessment & token tracking contracts while
+adding dynamic question allocation, resumable MongoDB sessions, deterministic proficiency scoring,
+idempotent submission, assessment history with deltas, and mandatory onboarding completion.
 """
 
-import time
-import secrets
 import logging
-from datetime import datetime, timezone
+import time
 from flask import Blueprint, request, jsonify, session
+
+from config import Config
+from repositories.user_repository import UserRepository
 from services.groq_service import (
     GroqServiceError,
     generate_skill_questions as _default_generate_skill_questions,
-    generate_skill_questions_with_usage,
-    get_groq_model_name,
 )
 from services.mongodb_service import get_mongo_db, serialize_mongo_doc
-from services.token_usage_service import empty_usage, merge_usage, record_token_usage
-from repositories.user_repository import UserRepository
-from config import Config
+from services.onboarding_guard import get_onboarding_snapshot, is_onboarding_complete
+from services.skill_assessment_service import (
+    QUESTION_COUNT_BY_TECH_COUNT,
+    build_student_skill_context,
+    create_assessment_session,
+    evaluate_and_persist_assessment,
+    get_active_session,
+    get_skill_history_and_profile,
+    save_draft_progress,
+)
 
 generate_skill_questions = _default_generate_skill_questions
 
@@ -27,10 +35,10 @@ logger = logging.getLogger(__name__)
 skill_assessment_bp = Blueprint(
     "skill_assessment",
     __name__,
-    url_prefix="/api/v1/skill-assessment"
+    url_prefix="/api/v1/skill-assessment",
 )
 
-# Short-lived in-memory quiz challenge tokens (before graded submission to MongoDB Atlas)
+# Retained strictly for legacy test compatibility when MongoDB session fallback is needed
 TEMP_ASSESSMENTS = {}
 ASSESSMENT_EXPIRY = 30 * 60
 
@@ -46,6 +54,26 @@ def clean_expired_assessments():
         del TEMP_ASSESSMENTS[assessment_id]
 
 
+@skill_assessment_bp.route("/config", methods=["GET"])
+def get_assessment_config():
+    """Return dynamic question count schedule and configurable proficiency thresholds."""
+    return jsonify({
+        "success": True,
+        "max_technologies": int(getattr(Config, "SKILL_ASSESSMENT_MAX_TECHS", 5)),
+        "foundational_question_count": int(getattr(Config, "SKILL_ASSESSMENT_FOUNDATIONAL_COUNT", 10)),
+        "question_count_schedule": {str(k): v for k, v in QUESTION_COUNT_BY_TECH_COUNT.items()},
+        "min_coverage_per_technology": int(getattr(Config, "SKILL_ASSESSMENT_MIN_COVERAGE_PER_TECH", 2)),
+        "proficiency_thresholds": {
+            "beginner": f"Below {Config.SKILL_PROFICIENCY_INTERMEDIATE_THRESHOLD:g}%",
+            "intermediate": f"{Config.SKILL_PROFICIENCY_INTERMEDIATE_THRESHOLD:g}% to below {Config.SKILL_PROFICIENCY_ADVANCED_THRESHOLD:g}%",
+            "advanced": f"{Config.SKILL_PROFICIENCY_ADVANCED_THRESHOLD:g}% and above",
+            "intermediate_min": float(Config.SKILL_PROFICIENCY_INTERMEDIATE_THRESHOLD),
+            "advanced_min": float(Config.SKILL_PROFICIENCY_ADVANCED_THRESHOLD),
+        },
+        "note": "Proficiency levels are preliminary assessment-based estimates.",
+    }), 200
+
+
 @skill_assessment_bp.route("/generate", methods=["POST"])
 def generate_questions():
     try:
@@ -53,96 +81,123 @@ def generate_questions():
         if not user_id:
             return jsonify({"error": "Please log in first."}), 401
 
+        uid = str(user_id)
         data = request.get_json(silent=True) or {}
-        skills = data.get("skills", [])
 
-        if not isinstance(skills, list) or not skills:
-            return jsonify({"error": "Please select at least one skill."}), 400
-        if len(skills) > 5:
-            return jsonify({"error": "Maximum 5 skills allowed."}), 400
-        if not all(isinstance(skill, str) and skill.strip() for skill in skills):
-            return jsonify({"error": "Invalid skill selection."}), 400
+        no_prior_knowledge = bool(data.get("no_prior_knowledge", False))
+        raw_technologies = data.get("selected_technologies")
+        is_modern_payload = (
+            "selected_technologies" in data
+            or "no_prior_knowledge" in data
+            or "mode" in data
+            or bool(data.get("dynamic_count"))
+        )
+        if raw_technologies is None:
+            raw_technologies = data.get("skills", [])
 
-        skills = list(dict.fromkeys(skill.strip() for skill in skills))
-        project_id = data.get("project_id")
-        all_questions = []
-        accumulated_usage = empty_usage()
-        last_model = get_groq_model_name()
-
-        for skill in skills:
-            if generate_skill_questions is not _default_generate_skill_questions:
-                questions = generate_skill_questions(skill, count=10)
-                skill_usage = empty_usage()
-            else:
-                questions, skill_usage, last_model = generate_skill_questions_with_usage(skill, count=10)
-            accumulated_usage = merge_usage(accumulated_usage, skill_usage)
-            for question in questions:
-                all_questions.append({
-                    "id": len(all_questions) + 1,
-                    "skill": skill,
-                    "q": question["q"],
-                    "o": question["o"],
-                    "d": question["d"],
-                    "a": question["a"],
-                    "explanation": question["explanation"]
-                })
+        requested_mode = str(data.get("mode") or "standalone").strip().lower()
+        if requested_mode not in ("onboarding", "reassessment", "standalone"):
+            requested_mode = "standalone"
 
         db = get_mongo_db()
-        if db is not None and accumulated_usage["calls"] > 0:
-            record_token_usage(
-                db,
-                agent="skill_assessment",
-                operation="generate_questions",
-                model_used=last_model,
-                usage=accumulated_usage,
-                user_id=str(user_id),
-                project_id=str(project_id) if project_id else None,
-                metadata={"skills": skills, "question_count": len(all_questions)},
-            )
+        if db is not None:
+            user_doc = UserRepository(db=db).find_by_id(uid)
+            # Never let an already-completed student re-enter onboarding mode and accidentally revert status
+            if requested_mode == "onboarding" and user_doc and is_onboarding_complete(user_doc):
+                requested_mode = "reassessment"
+
+        legacy_per_skill_count = None
+        if not is_modern_payload and not no_prior_knowledge:
+            # Preserve exact Milestone 3 `/generate` contract when called with `{"skills": [...]}`
+            legacy_per_skill_count = 10
+
+        legacy_fn = (
+            generate_skill_questions
+            if generate_skill_questions is not _default_generate_skill_questions
+            else None
+        )
+
+        result = create_assessment_session(
+            db,
+            student_id=uid,
+            raw_technologies=raw_technologies,
+            no_prior_knowledge=no_prior_knowledge,
+            mode=requested_mode,
+            project_id=data.get("project_id"),
+            legacy_per_skill_count=legacy_per_skill_count,
+            legacy_generator_fn=legacy_fn,
+        )
 
         clean_expired_assessments()
-        assessment_id = secrets.token_urlsafe(32)
-
-        TEMP_ASSESSMENTS[assessment_id] = {
-            "user_id": str(user_id),
-            "project_id": str(project_id) if project_id else None,
-            "questions": all_questions,
-            "model_used": last_model,
-            "token_usage": accumulated_usage,
-            "created_at": time.time()
-        }
-
-        public_questions = [
-            {
-                "id": q["id"],
-                "skill": q["skill"],
-                "q": q["q"],
-                "o": q["o"],
-                "d": q["d"]
-            }
-            for q in all_questions
-        ]
-
         return jsonify({
             "message": "Questions generated successfully.",
-            "assessment_id": assessment_id,
-            "total_questions": len(public_questions),
-            "questions": public_questions,
-            "model_used": last_model,
-            "token_usage": accumulated_usage,
+            **result,
         }), 200
 
+    except ValueError as val_err:
+        return jsonify({"error": str(val_err)}), 400
+
     except GroqServiceError as groq_err:
-        logger.error(f"Groq skill assessment error ({groq_err.status_code}): {groq_err.message}")
-        return jsonify({
-            "error": groq_err.message
-        }), groq_err.status_code
+        logger.error("Groq skill assessment error (%s): %s", groq_err.status_code, groq_err.message)
+        return jsonify({"error": groq_err.message, "retryable": bool(groq_err.retryable)}), groq_err.status_code
 
     except Exception as error:
-        logger.error(f"Skill assessment error: {error}")
-        return jsonify({
-            "error": "Unable to generate questions. Please try again."
-        }), 500
+        logger.error("Skill assessment error: %s", error, exc_info=True)
+        return jsonify({"error": "Unable to generate questions. Please try again.", "retryable": True}), 500
+
+
+@skill_assessment_bp.route("/active", methods=["GET"])
+def get_active_assessment():
+    """Return the authenticated student's active resumable assessment session (no answer keys)."""
+    user_id = session.get("user_id")
+    if not user_id:
+        return jsonify({"error": "Please log in first."}), 401
+
+    db = get_mongo_db()
+    if db is None:
+        return jsonify({"error": "Database unavailable."}), 503
+
+    mode = (request.args.get("mode") or "").strip().lower() or None
+    active = get_active_session(db, str(user_id), mode=mode)
+    return jsonify({
+        "success": True,
+        "has_active_session": bool(active),
+        "session": active,
+    }), 200
+
+
+@skill_assessment_bp.route("/sessions/<assessment_id>/progress", methods=["PATCH", "POST"])
+def save_assessment_progress(assessment_id: str):
+    """Persist draft answers and current question index to MongoDB for reload recovery."""
+    user_id = session.get("user_id")
+    if not user_id:
+        return jsonify({"error": "Please log in first."}), 401
+
+    db = get_mongo_db()
+    if db is None:
+        return jsonify({"error": "Database unavailable."}), 503
+
+    data = request.get_json(silent=True) or {}
+    draft_answers = data.get("answers") or data.get("draft_answers") or {}
+    current_idx = data.get("current_question_index", 0)
+    try:
+        res = save_draft_progress(
+            db,
+            student_id=str(user_id),
+            assessment_id=assessment_id,
+            draft_answers=draft_answers,
+            current_question_index=current_idx,
+        )
+        return jsonify({"success": True, **res}), 200
+    except FileNotFoundError as exc:
+        return jsonify({"error": str(exc)}), 404
+    except TimeoutError as exc:
+        return jsonify({"error": str(exc), "code": "SESSION_EXPIRED"}), 410
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.error("Draft progress save error: %s", exc)
+        return jsonify({"error": "Unable to save assessment progress."}), 500
 
 
 @skill_assessment_bp.route("/submit", methods=["POST"])
@@ -152,7 +207,7 @@ def submit_assessment():
         if not user_id:
             return jsonify({"error": "Please log in first."}), 401
 
-        user_id = str(user_id)
+        uid = str(user_id)
         data = request.get_json(silent=True) or {}
         assessment_id = data.get("assessment_id")
         answers = data.get("answers")
@@ -162,84 +217,110 @@ def submit_assessment():
         if not isinstance(answers, dict):
             return jsonify({"error": "Answers must be provided."}), 400
 
-        clean_expired_assessments()
-        assessment = TEMP_ASSESSMENTS.get(assessment_id)
-        if not assessment or str(assessment["user_id"]) != user_id:
-            return jsonify({"error": "Assessment not found or expired."}), 404
-
-        questions = assessment["questions"]
-        question_ids = {str(q["id"]) for q in questions}
-        if set(answers.keys()) != question_ids:
-            return jsonify({"error": "Please answer all questions."}), 400
-
-        score = 0
-        total = len(questions)
-        skill_results = {}
-
-        for question in questions:
-            question_id = str(question["id"])
-            selected_answer = answers[question_id]
-
-            if type(selected_answer) is not int or selected_answer not in range(4):
-                return jsonify({"error": "Invalid answer option."}), 400
-
-            skill = question["skill"]
-            if skill not in skill_results:
-                skill_results[skill] = {"correct": 0, "total": 0}
-            skill_results[skill]["total"] += 1
-
-            if selected_answer == question["a"]:
-                score += 1
-                skill_results[skill]["correct"] += 1
-
-        percentage = round((score / total) * 100, 2) if total else 0.0
-        selected_skills = list(skill_results.keys())
-
         db = get_mongo_db()
         if db is None:
             return jsonify({"error": "Database unavailable: MongoDB Atlas connection failed."}), 503
 
-        now_iso = datetime.now(timezone.utc).isoformat()
-        token_usage = assessment.get("token_usage") or empty_usage()
-        doc = {
-            "assessment_id": assessment_id,
-            "student_id": user_id,
-            "project_id": assessment.get("project_id"),
-            "skills": selected_skills,
-            "total_questions": total,
-            "score": score,
-            "percentage": percentage,
-            "skill_results": skill_results,
-            "model_used": assessment.get("model_used"),
-            "token_usage": token_usage,
-            "created_at": now_iso,
-        }
-        db[Config.MONGODB_COLLECTION_SKILL_ASSESSMENTS].insert_one(doc)
+        clean_expired_assessments()
+        mem_fallback = TEMP_ASSESSMENTS.get(assessment_id)
 
-        # Also merge evaluated skills into student's user profile in Atlas
-        try:
-            u_repo = UserRepository(db=db)
-            existing_user = u_repo.find_by_id(user_id)
-            existing_skills = list(existing_user.get("skills") or []) if existing_user else []
-            merged_skills = list(dict.fromkeys(existing_skills + selected_skills))
-            u_repo.update_profile(user_id, {"skills": merged_skills})
-        except Exception as prof_err:
-            logger.debug(f"Skill profile merge skipped: {prof_err}")
+        result, was_duplicate = evaluate_and_persist_assessment(
+            db,
+            student_id=uid,
+            assessment_id=assessment_id,
+            answers=answers,
+            fallback_memory_session=mem_fallback,
+        )
 
-        del TEMP_ASSESSMENTS[assessment_id]
+        if assessment_id in TEMP_ASSESSMENTS:
+            del TEMP_ASSESSMENTS[assessment_id]
+
+        user_doc = UserRepository(db=db).find_by_id(uid)
+        snap = get_onboarding_snapshot(user_doc) if user_doc else {}
 
         return jsonify({
-            "message": "Assessment evaluated and saved to MongoDB Atlas.",
-            "score": score,
-            "total_questions": total,
-            "percentage": percentage,
-            "skill_results": skill_results,
-            "token_usage": token_usage,
+            "message": (
+                "Assessment already submitted. Returning saved results."
+                if was_duplicate
+                else "Assessment evaluated and saved to MongoDB Atlas."
+            ),
+            "duplicate": was_duplicate,
+            **result,
+            "onboarding_completed": snap.get("onboarding_completed", result.get("onboarding_completed")),
+            "onboarding_status": snap.get("onboarding_status", result.get("onboarding_status")),
         }), 200
 
+    except PermissionError as exc:
+        return jsonify({"error": str(exc)}), 404
+    except FileNotFoundError as exc:
+        return jsonify({"error": str(exc)}), 404
+    except TimeoutError as exc:
+        return jsonify({"error": str(exc), "code": "SESSION_EXPIRED"}), 410
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except RuntimeError as exc:
+        return jsonify({"error": str(exc)}), 409
     except Exception as error:
-        logger.error(f"Assessment evaluation error: {error}")
-        return jsonify({"error": "Unable to evaluate assessment."}), 500
+        logger.error("Assessment evaluation error: %s", error, exc_info=True)
+        return jsonify({"error": "Unable to evaluate assessment. Your answers were not lost — please retry."}), 500
+
+
+@skill_assessment_bp.route("/complete-onboarding", methods=["POST"])
+def complete_onboarding():
+    """Verify a valid completed onboarding assessment exists before returning completion confirmation.
+
+    Students cannot use this endpoint to bypass onboarding without submitting an onboarding assessment.
+    """
+    user_id = session.get("user_id")
+    if not user_id:
+        return jsonify({"error": "Please log in first."}), 401
+
+    db = get_mongo_db()
+    if db is None:
+        return jsonify({"error": "Database unavailable."}), 503
+
+    uid = str(user_id)
+    user_doc = UserRepository(db=db).find_by_id(uid)
+    if not user_doc:
+        return jsonify({"error": "User not found."}), 404
+
+    if is_onboarding_complete(user_doc):
+        return jsonify({
+            "success": True,
+            "onboarding_completed": True,
+            "onboarding_status": "completed",
+            "onboarding_assessment_id": user_doc.get("onboarding_assessment_id"),
+        }), 200
+
+    # Check if an onboarding assessment result already exists in MongoDB (partial-failure recovery)
+    existing_onb = db[Config.MONGODB_COLLECTION_SKILL_ASSESSMENTS].find_one(
+        {"student_id": uid, "mode": "onboarding"},
+        sort=[("created_at", -1)],
+    )
+    if not existing_onb:
+        return jsonify({
+            "success": False,
+            "code": "ONBOARDING_ASSESSMENT_REQUIRED",
+            "error": "You must complete the onboarding skill assessment before finishing onboarding.",
+        }), 403
+
+    now_iso = existing_onb.get("completed_at") or existing_onb.get("created_at")
+    updated = UserRepository(db=db).update_onboarding_and_skills_server(
+        uid,
+        {
+            "onboarding_completed": True,
+            "onboarding_status": "completed",
+            "onboarding_completed_at": now_iso,
+            "onboarding_assessment_id": existing_onb["assessment_id"],
+        },
+    )
+    return jsonify({
+        "success": True,
+        "onboarding_completed": True,
+        "onboarding_status": "completed",
+        "onboarding_assessment_id": existing_onb["assessment_id"],
+        "skill_profile": dict((updated or {}).get("skill_profile") or {}),
+    }), 200
 
 
 @skill_assessment_bp.route("/history", methods=["GET"])
@@ -252,13 +333,33 @@ def get_assessment_history():
     if db is None:
         return jsonify({"error": "Database unavailable."}), 503
 
-    docs = list(
-        db[Config.MONGODB_COLLECTION_SKILL_ASSESSMENTS]
-        .find({"student_id": str(user_id)})
-        .sort("created_at", -1)
-        .limit(20)
-    )
+    bundle = get_skill_history_and_profile(db, str(user_id), limit=30)
     return jsonify({
         "success": True,
-        "data": [serialize_mongo_doc(d) for d in docs]
+        "data": bundle["history"],
+        "skill_profile": bundle["skill_profile"],
+        "selected_technologies": bundle["selected_technologies"],
+        "improvements": bundle["improvements"],
+        "is_preliminary_estimate": True,
+    }), 200
+
+
+@skill_assessment_bp.route("/profile", methods=["GET"])
+def get_skill_profile():
+    user_id = session.get("user_id")
+    if not user_id:
+        return jsonify({"error": "Please log in first."}), 401
+
+    db = get_mongo_db()
+    if db is None:
+        return jsonify({"error": "Database unavailable."}), 503
+
+    ctx = build_student_skill_context(db, str(user_id))
+    user_doc = UserRepository(db=db).find_by_id(str(user_id))
+    return jsonify({
+        "success": True,
+        "skill_context": ctx,
+        "skill_profile": dict((user_doc or {}).get("skill_profile") or {}),
+        "selected_technologies": list((user_doc or {}).get("selected_technologies") or (user_doc or {}).get("skills") or []),
+        "is_preliminary_estimate": True,
     }), 200

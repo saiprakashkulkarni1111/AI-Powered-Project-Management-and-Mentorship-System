@@ -18,6 +18,7 @@ from schemas.feasibility_schema import (
 )
 from agents.feasibility_agent import FeasibilityAgent
 from repositories.feasibility_repository import FeasibilityRepository, compute_input_hash
+from services.skill_assessment_service import build_student_skill_context
 from services.token_usage_service import track_agent_tokens
 
 logger = logging.getLogger(__name__)
@@ -37,6 +38,19 @@ class FeasibilityService:
         """
         # Validate input schema
         input_data = FeasibilityAnalysisInput(**raw_input_dict)
+
+        # Auto-enrich with student's persisted skill profile from MongoDB (zero LLM tokens)
+        # Note: PyMongo Database objects do not implement __bool__; always compare with None explicitly.
+        if not input_data.student_skill_assessment:
+            skill_db = getattr(self.repository, "_db", None)
+            if skill_db is None:
+                skill_db = getattr(self.repository, "db", None)
+            skill_ctx = build_student_skill_context(
+                skill_db,
+                current_user_id or input_data.student_id,
+            )
+            if skill_ctx:
+                input_data.student_skill_assessment = skill_ctx
 
         # Compute hash for duplicate prevention
         input_hash = compute_input_hash(

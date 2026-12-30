@@ -33,6 +33,7 @@ export const TechStackWorkspace = () => {
   const [selectedTechs, setSelectedTechs] = useState([]);
   const [latestReport, setLatestReport] = useState(null);
   const [readiness, setReadiness] = useState(null);
+  const [savedScope, setSavedScope] = useState(null);
   const [budgetPref, setBudgetPref] = useState('');
   const [focusPref, setFocusPref] = useState('');
   const [assessRisksOnSave, setAssessRisksOnSave] = useState(false);
@@ -57,6 +58,7 @@ export const TechStackWorkspace = () => {
         const d = res.data;
         setLatestReport(d.latest_report || null);
         setReadiness(d.context_readiness || null);
+        setSavedScope(d.saved_scope || null);
         if (Array.isArray(d.selected_technologies) && d.selected_technologies.length > 0) {
           setSelectedTechs(d.selected_technologies);
         } else {
@@ -116,7 +118,7 @@ export const TechStackWorkspace = () => {
       if (res?.success && res.data?.report) {
         setLatestReport(res.data.report);
         setSaveMessage(
-          `Recommendations generated via ${res.data.model_used || 'Groq'} (${res.data.usage?.total_tokens ?? 0} tokens) and saved to MongoDB.`
+          `Recommendations generated (${res.data.usage?.total_tokens ?? 0} tokens) and saved to MongoDB.`
         );
       }
     } catch (err) {
@@ -179,7 +181,7 @@ export const TechStackWorkspace = () => {
           <div className="flex items-center gap-2.5 flex-wrap">
             <Cpu className="w-5 h-5 text-[#00F2FE]" />
             <h2 className="text-lg font-bold text-white">Technology Stack Recommendation Agent</h2>
-            <Badge variant="emerald" size="xs">Groq AI Active</Badge>
+            <Badge variant="emerald" size="xs">AI Advisor Active</Badge>
             <Badge variant="glacier" size="xs">{selectedTechs.length} Selected</Badge>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -202,7 +204,7 @@ export const TechStackWorkspace = () => {
           </div>
         </div>
         <p className="text-xs text-[#CBD5E1] leading-relaxed">
-          Analyzes your project domain, problem scope, team skills, academic level, timeline duration, constraints, and feasibility findings to recommend frontend, backend, database, tools, and deployment choices with trade-offs. Saved technologies feed directly into Risk Assessment, Documentation, Progress Tracking, and Conversational Mentor.
+          Analyzes your saved project scope, domain, team skills, academic level, timeline, constraints, and feasibility findings to recommend a complete, tailored technology stack — covering relevant components such as frontend, backend, database, AI/ML, APIs, infrastructure, testing, and deployment with rationale and trade-offs.
         </p>
       </div>
 
@@ -253,11 +255,32 @@ export const TechStackWorkspace = () => {
                 Feasibility: {projectBlueprint?.feasibility?.verdict || (readiness?.has_feasibility ? 'Available' : 'Optional')}
               </Badge>
               <Badge variant={projectBlueprint?.scope || readiness?.has_scope ? 'emerald' : 'slate'} size="xs">
-                Scope: {projectBlueprint?.scope || readiness?.has_scope ? 'Defined' : 'Optional'}
+                Scope: {projectBlueprint?.scope || readiness?.has_scope ? `Saved (v${readiness?.scope_version || projectBlueprint?.scope?.scopeVersion || 1})` : 'Optional'}
               </Badge>
             </div>
           </div>
         </div>
+
+        {(savedScope?.overview || projectBlueprint?.scope?.overview) && (
+          <div
+            data-testid="tech-stack-saved-scope"
+            className="p-3 rounded-xl bg-emerald-500/[0.06] border border-emerald-500/25 text-xs space-y-1"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-[10px] font-mono-tabular uppercase text-emerald-300 font-semibold">
+                Loaded from Saved Project Scope (v{savedScope?.scope_version || projectBlueprint?.scope?.scopeVersion || 1})
+              </span>
+              {(savedScope?.core_modules?.length > 0 || projectBlueprint?.scope?.coreModules?.length > 0) && (
+                <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
+                  {(savedScope?.core_modules || projectBlueprint?.scope?.coreModules || []).length} module(s) • {savedScope?.in_scope_count ?? (projectBlueprint?.scope?.inScope?.length || 0)} in-scope item(s)
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-[#CBD5E1] leading-relaxed">
+              {savedScope?.overview || projectBlueprint?.scope?.overview}
+            </p>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <input
@@ -269,7 +292,7 @@ export const TechStackWorkspace = () => {
           <input
             value={focusPref}
             onChange={(e) => setFocusPref(e.target.value)}
-            placeholder="Optional stack preference (e.g. Python backend, lightweight frontend)"
+            placeholder="Optional architecture preference (e.g. REST API, Python ecosystem, Docker)"
             className="text-xs px-3 py-2 rounded-xl glass-input text-white"
           />
         </div>
@@ -400,7 +423,7 @@ export const TechStackWorkspace = () => {
               <Sparkles className="w-8 h-8 text-[#00F2FE] mx-auto" />
               <p className="text-xs font-semibold text-white">No AI Stack Report Generated Yet</p>
               <p className="text-[11px] text-[#94A3B8] max-w-md mx-auto">
-                Click <strong>Recommend Tech Stack</strong> above to generate tailored frontend, backend, database, testing, and deployment options with alternatives and trade-offs.
+                Click <strong>Recommend Tech Stack</strong> above to generate a complete, tailored stack based on your saved project requirements — with rationale, alternatives, and trade-offs.
               </p>
             </div>
           ) : (

@@ -91,6 +91,10 @@ def _register_and_seed(client, db, name: str, email: str):
     )
     assert reg.status_code == 201, reg.get_json()
     uid = reg.get_json()["user"]["id"]
+    db[Config.MONGODB_COLLECTION_USERS].update_one(
+        {"id": str(uid)},
+        {"$set": {"onboarding_completed": True, "onboarding_status": "completed"}},
+    )
 
     proj = client.post(
         "/api/projects",

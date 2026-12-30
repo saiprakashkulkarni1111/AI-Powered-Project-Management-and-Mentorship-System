@@ -18,10 +18,12 @@ import {
 import { Badge } from '../../common/Badge';
 import { getPriorityBadgeVariant } from './statusTokens';
 
+const EMPTY_ARRAY = [];
+
 export const ProjectDetailsPanel = ({
   project,
-  members = [],
-  proposals = [],
+  members = EMPTY_ARRAY,
+  proposals = EMPTY_ARRAY,
   onCreateProject,
   onSaveProjectDetails,
   onGenerateAiPlan,
@@ -175,7 +177,7 @@ export const ProjectDetailsPanel = ({
 
   const handleGeneratePlan = async (mode = 'full') => {
     if (!project || formMode === 'create') {
-      setError('Save your project details first before generating the Groq AI execution plan.');
+      setError('Save your project details first before generating the AI execution plan.');
       return;
     }
     setError('');
@@ -190,7 +192,7 @@ export const ProjectDetailsPanel = ({
         mode,
       });
       setStatusMessage(
-        `${res?.message || 'Groq AI execution plan staged below for confirmation.'}${
+        `${res?.message || 'AI execution plan staged below for confirmation.'}${
           res?.model_used
             ? ` (Model: ${res.model_used}${res.fallback_used ? ' Fallback' : ''})`
             : ''
@@ -288,12 +290,12 @@ export const ProjectDetailsPanel = ({
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
                 Project Details &amp; AI Plan Generator
                 <Badge variant="glacier" size="xs">
-                  GROQ MILESTONE AGENT
+                  AI MILESTONE AGENT
                 </Badge>
               </h3>
               <p className="text-xs text-[#94A3B8] mt-0.5">
                 Define scope, objectives, expected outcome, technology stack, and project dates.
-                Groq AI builds realistic phases, weekly tasks, dependencies, and skill-matched
+                Builds realistic phases, weekly tasks, dependencies, and skill-matched
                 assignments.
               </p>
             </div>
@@ -481,7 +483,7 @@ export const ProjectDetailsPanel = ({
                     <span>
                       {busyAction === 'plan'
                         ? 'Generating Plan...'
-                        : 'Generate Execution Plan (Groq AI)'}
+                        : 'Generate Execution Plan'}
                     </span>
                   </button>
 

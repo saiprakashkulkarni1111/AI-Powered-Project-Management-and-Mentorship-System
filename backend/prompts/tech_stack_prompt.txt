@@ -13,7 +13,7 @@ Return a JSON object with this exact structure:
   "architecture_overview": "2-3 sentence rationale explaining how the stack layers fit together for this project and team.",
   "categories": [
     {
-      "category": "Frontend | Backend | Database | Frameworks & Libraries | Development Tools | Testing Tools | Deployment & Hosting",
+      "category": "Frontend | Backend | Database | AI / ML | APIs & Integrations | Frameworks & Libraries | Infrastructure & Deployment | Development Tools | Testing Tools",
       "primary_choice": "Concise technology name (e.g. React + Tailwind CSS)",
       "technologies": ["Tech 1", "Tech 2"],
       "reason": "Why this fits the domain, skills, duration, and constraints.",
@@ -26,4 +26,4 @@ Return a JSON object with this exact structure:
   "skill_gaps_and_learning": ["Short actionable learning note for technologies not yet in team skills"],
   "resource_and_budget_fit": "Brief summary of how the stack stays within free tiers / local hardware / budget constraints."
 }
-Include all 7 categories: Frontend, Backend, Database, Frameworks & Libraries, Development Tools, Testing Tools, and Deployment & Hosting.
+Recommend a complete technology stack tailored to the project's actual requirements, covering all relevant layers (such as frontend, backend, database, AI/ML, APIs, infrastructure, deployment, development, and testing tools). Do not force irrelevant layers onto projects that do not need them.

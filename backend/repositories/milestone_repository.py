@@ -216,17 +216,41 @@ class MilestoneRepository:
                     },
                 )
 
-        # Compute overall project progress
-        overall = 0
+        # Compute distinct milestone average progress (weighted subtask/in-progress credit)
+        milestone_avg_progress = 0
         if milestones:
-            overall = round(sum(m.get("progress", 0) for m in milestones) / len(milestones))
+            milestone_avg_progress = round(
+                sum(m.get("progress", 0) for m in milestones) / len(milestones)
+            )
+
+        # Canonical project progress matches ProgressTrackingAgent & MilestoneService:
+        # completed_tasks / total_tasks when tasks exist; else completed_milestones / total_milestones.
+        tasks = list(
+            database[Config.MONGODB_COLLECTION_TASKS].find(
+                {"project_id": str(project_id), "student_id": str(student_id)}
+            )
+        )
+        if tasks:
+            completed_tasks = sum(
+                1 for t in tasks if str(t.get("status") or "").strip().lower() in ("completed", "done")
+            )
+            overall = round((completed_tasks / len(tasks)) * 100)
+        elif milestones:
+            completed_ms = sum(
+                1 for m in milestones if str(m.get("status") or "").strip().lower() in ("completed", "done")
+            )
+            overall = round((completed_ms / len(milestones)) * 100)
         else:
-            tasks = list(database[Config.MONGODB_COLLECTION_TASKS].find({"project_id": str(project_id), "student_id": str(student_id)}))
-            if tasks:
-                overall = round(sum(compute_task_progress(t) for t in tasks) / len(tasks))
+            overall = 0
 
         database[Config.MONGODB_COLLECTION_PROJECTS].update_one(
             {"project_id": str(project_id), "student_id": str(student_id)},
-            {"$set": {"progress": overall, "updated_at": now_iso}},
+            {
+                "$set": {
+                    "progress": overall,
+                    "milestone_avg_progress": milestone_avg_progress,
+                    "updated_at": now_iso,
+                }
+            },
         )
         return overall

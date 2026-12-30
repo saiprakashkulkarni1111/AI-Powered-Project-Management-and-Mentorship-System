@@ -5,8 +5,12 @@ import { Badge } from '../common/Badge';
 import { MarkdownRenderer } from '../common/MarkdownRenderer';
 import { TurnTokenBadge } from '../common/TurnTokenBadge';
 import { MentorStructuredBlocks } from './MentorStructuredBlocks';
+import { AetherisVoiceOrb } from './AetherisVoiceOrb';
+import { useSpeechRecognition } from '../../hooks/useSpeechRecognition';
+import { useSpeechSynthesis } from '../../hooks/useSpeechSynthesis';
 import {
   AlertTriangle,
+  ArrowUp,
   BellRing,
   Bot,
   CalendarCheck,
@@ -15,29 +19,38 @@ import {
   Copy,
   FileText,
   FolderGit2,
+  MessageCircle,
   MessageSquarePlus,
+  Mic,
   Moon,
+  Paperclip,
   PanelLeft,
+  PanelRight,
   RefreshCw,
+  RotateCcw,
+  Search,
   Send,
+  Settings2,
   ShieldAlert,
   Sparkles,
+  Square,
   Sun,
   User,
+  Volume2,
   Wrench,
   X,
 } from 'lucide-react';
 
 const SUGGESTED_PROMPTS = [
-  'What should I work on today?',
-  'Show my pending tasks.',
+  'Analyze my project progress.',
+  'Plan my next steps.',
+  'Identify project risks.',
+  'Help me solve a technical problem.',
+  'Show my pending milestones.',
+  'Generate my weekly summary.',
   'Start my daily check-in.',
   'Start my weekly check-in.',
-  'Show my project progress.',
   'What are my upcoming deadlines?',
-  'I completed a task.',
-  'I am facing a technical issue.',
-  'Generate my weekly progress report.',
   'Help me adjust my timeline.',
 ];
 
@@ -99,7 +112,7 @@ const summarizeToolsInvoked = (toolsInvoked = []) => {
   return Array.from(counts.values());
 };
 
-export const MentorWorkspace = () => {
+export const MentorWorkspace = ({ compact = false, workspaceContext = null } = {}) => {
   const {
     project,
     studentProfile,
@@ -109,10 +122,22 @@ export const MentorWorkspace = () => {
     mentorPendingPrompt,
     setMentorPendingPrompt,
     setActiveStudentView,
+    activeMentorConvId,
+    setActiveMentorConvId,
   } = useApp();
 
   const [conversations, setConversations] = useState([]);
-  const [activeConvId, setActiveConvId] = useState(null);
+  const [localActiveConvId, setLocalActiveConvId] = useState(activeMentorConvId || null);
+  const activeConvId = activeMentorConvId !== undefined ? activeMentorConvId : localActiveConvId;
+  const setActiveConvId = useCallback(
+    (cid) => {
+      setLocalActiveConvId(cid);
+      if (typeof setActiveMentorConvId === 'function') {
+        setActiveMentorConvId(cid);
+      }
+    },
+    [setActiveMentorConvId]
+  );
   const [messages, setMessages] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [initiating, setInitiating] = useState(false);
@@ -123,10 +148,60 @@ export const MentorWorkspace = () => {
   const [error, setError] = useState('');
   const [lastFailedInput, setLastFailedInput] = useState('');
   const [chatTheme, setChatTheme] = useState('dark');
-  const [showSidebar, setShowSidebar] = useState(true);
+  const [showSidebar, setShowSidebar] = useState(!compact);
+  const [showIntelPanel, setShowIntelPanel] = useState(!compact);
+  const [conversationSearch, setConversationSearch] = useState('');
   const [copiedMessageId, setCopiedMessageId] = useState('');
+  const [pendingInputMode, setPendingInputMode] = useState('text');
+  const [showVoiceSettings, setShowVoiceSettings] = useState(false);
   const submittingRef = useRef(false);
   const initInFlightRef = useRef('');
+  const stopListeningRef = useRef(() => {});
+  const handleSendRef = useRef(null);
+
+  const formatRecordingTimer = (ms) => {
+    const totalSec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    const mins = Math.floor(totalSec / 60);
+    const secs = String(totalSec % 60).padStart(2, '0');
+    return `${mins}:${secs}`;
+  };
+
+  // Text-to-Speech (SpeechSynthesis API) — cancels/stops recording before speaking to prevent echo
+  const tts = useSpeechSynthesis({
+    onBeforeSpeak: () => {
+      stopListeningRef.current();
+    },
+  });
+
+  // Speech-to-Text (MediaRecorder + backend Whisper transcription)
+  // Places recognized text into editable composer; only auto-submits when user explicitly chose Stop & Send.
+  const stt = useSpeechRecognition({
+    lang: tts.prefs.recognitionLang || 'en-IN',
+    transcribeFn: api.transcribeMentorAudio,
+    onFinalTranscript: (transcript, meta = {}) => {
+      if (!transcript) return;
+      if (meta?.autoSend && typeof handleSendRef.current === 'function') {
+        handleSendRef.current(transcript, null, 'voice');
+        return;
+      }
+      setInput((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+      setPendingInputMode('voice');
+    },
+  });
+  stopListeningRef.current = stt.cancelListening || stt.stopListening;
+
+  const handleToggleMic = () => {
+    if (stt.isTranscribing) return;
+    if (stt.isListening) {
+      stt.stopListening({ autoSend: false });
+      return;
+    }
+    // Cancel active mentor speech before opening microphone to avoid feedback capture
+    if (tts.isSpeaking) {
+      tts.stop();
+    }
+    stt.startListening();
+  };
 
   // Confirmations & timeline adjustment action states
   const [actionBusyId, setActionBusyId] = useState('');
@@ -181,7 +256,11 @@ export const MentorWorkspace = () => {
         setSummaries(sumRes.value.summaries || []);
       }
 
-      const targetId = convList.length > 0 ? convList[0].conversation_id : null;
+      const preferredId =
+        activeMentorConvId && convList.some((c) => c.conversation_id === activeMentorConvId)
+          ? activeMentorConvId
+          : null;
+      const targetId = preferredId || (convList.length > 0 ? convList[0].conversation_id : null);
       const initKey = `${project.id}:${targetId || 'new'}`;
 
       if (initInFlightRef.current !== initKey) {
@@ -244,6 +323,8 @@ export const MentorWorkspace = () => {
   }, [mentorPendingPrompt, project?.id, loadingHistory, initiating, sending]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const selectConversation = async (cid) => {
+    tts.stop();
+    (stt.cancelListening || stt.stopListening)();
     setActiveConvId(cid);
     setError('');
     setLoadingHistory(true);
@@ -305,20 +386,33 @@ export const MentorWorkspace = () => {
     }
   };
 
-  const handleSend = async (customText = null, checkinMode = null) => {
+  const handleSend = async (customText = null, checkinMode = null, explicitInputMode = null) => {
     const text = (customText ?? input).trim();
     if (!text || sending || submittingRef.current) return;
+
+    const effectiveInputMode =
+      explicitInputMode === 'voice'
+        ? 'voice'
+        : customText === null && pendingInputMode === 'voice'
+        ? 'voice'
+        : 'text';
+    if (stt.isListening) (stt.cancelListening || stt.stopListening)();
+    if (tts.isSpeaking) tts.stop();
 
     submittingRef.current = true;
     setError('');
     setLastFailedInput('');
-    if (customText === null) setInput('');
+    if (customText === null) {
+      setInput('');
+      setPendingInputMode('text');
+    }
     setSending(true);
 
     const optimisticMsg = {
       message_id: `local_${Date.now()}`,
       role: 'student',
       content: text,
+      input_mode: effectiveInputMode,
       created_at: new Date().toISOString(),
     };
     setMessages((prev) => [...prev, optimisticMsg]);
@@ -330,6 +424,7 @@ export const MentorWorkspace = () => {
         conversationId: activeConvId,
         message: text,
         checkinMode,
+        inputMode: effectiveInputMode,
       });
 
       if (!res?.success || !res.data) {
@@ -348,6 +443,8 @@ export const MentorWorkspace = () => {
         const withoutOptimistic = prev.filter((m) => m.message_id !== optimisticMsg.message_id);
         return [...withoutOptimistic, ...(payload.messages || [])];
       });
+
+      // Unified experience: always render text; spoken playback is available on-demand via Speak/Replay/Stop.
 
       // Refresh conversation sidebar preview & check-in lists when needed
       if (project?.id) {
@@ -368,7 +465,7 @@ export const MentorWorkspace = () => {
       setLastFailedInput(text);
       const rawErr = err?.message || 'Failed to reach Conversational Mentor.';
       if (err?.status === 429 || rawErr.toLowerCase().includes('rate limit')) {
-        setError('Groq AI rate limit reached. Please wait a few seconds and click Retry.');
+        setError('AI service rate limit reached. Please wait a few seconds and click Retry.');
       } else {
         setError(rawErr);
       }
@@ -377,6 +474,7 @@ export const MentorWorkspace = () => {
       setSending(false);
     }
   };
+  handleSendRef.current = handleSend;
 
   const handleConfirmAction = async (conf) => {
     const cid = conf.confirmation_id;
@@ -533,197 +631,273 @@ export const MentorWorkspace = () => {
     return acc + Number(m?.token_usage?.total_tokens || 0);
   }, 0);
 
+  const orbState =
+    stt.error || tts.ttsError || error
+      ? 'error'
+      : sending || initiating || stt.isTranscribing
+      ? 'processing'
+      : tts.isSpeaking
+      ? 'speaking'
+      : stt.isListening
+      ? 'listening'
+      : 'idle';
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    window.dispatchEvent(new CustomEvent('aetheris:assistant-state', { detail: { state: orbState } }));
+    return undefined;
+  }, [orbState]);
+
+  const filteredConversations = conversations.filter((conv) => {
+    const q = conversationSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      String(conv.title || '').toLowerCase().includes(q) ||
+      String(conv.last_message_preview || '').toLowerCase().includes(q)
+    );
+  });
+
+  const taskStats = progressOverview?.task_stats || {};
+  const milestoneStats = progressOverview?.milestone_stats || {};
+  const activeBlockersCount = Array.isArray(progressOverview?.blockers)
+    ? progressOverview.blockers.length
+    : Number(progressOverview?.active_blockers_count || 0);
+  const pendingTasksCount =
+    Number(taskStats.pending || 0) + Number(taskStats.ongoing || taskStats.in_progress || 0);
+  const delayedTasksCount = Number(taskStats.overdue || milestoneStats.delayed || 0);
+  const completedMilestonesCount = Number(milestoneStats.completed || 0);
+  const totalMilestonesCount = Number(milestoneStats.total || 0);
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-      {/* LEFT SIDEBAR: Project Context, Conversations & Quick Actions */}
+      {/* LEFT SIDEBAR: AETHERIS Studio Navigation & Real Conversation History */}
       {showSidebar && (
-        <aside className="lg:col-span-4 space-y-4">
-        {/* Project Context Card */}
-        <div className="glass-panel rounded-2xl p-4 border-white/[0.08] space-y-3">
-          <div className="flex items-center justify-between">
-            <Badge variant="glacier" size="xs">ACTIVE PROJECT CONTEXT</Badge>
-            <Badge
-              variant={
-                healthStatus === 'Delayed'
-                  ? 'coral'
-                  : healthStatus === 'At Risk'
-                  ? 'amber'
-                  : 'emerald'
-              }
-              size="xs"
-            >
-              {healthStatus}
-            </Badge>
-          </div>
-          <div>
-            <h3 className="text-sm font-bold text-white truncate">{project.title}</h3>
-            <p className="text-[11px] text-[#94A3B8] mt-0.5">
-              {project.domain} • {studentProfile?.academicLevel || 'Undergraduate'} • {completionPct}% Complete
-            </p>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 pt-1">
-            <button
-              type="button"
-              disabled={sending || initiating}
-              onClick={() => handleSend('Start my daily check-in', 'daily')}
-              className="px-2.5 py-2 rounded-xl bg-[#00F2FE]/15 hover:bg-[#00F2FE]/25 border border-[#00F2FE]/35 text-[#00F2FE] text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
-            >
-              <ClipboardCheck className="w-3.5 h-3.5" />
-              <span>Daily Check-in ({dailyCheckins.length})</span>
-            </button>
-            <button
-              type="button"
-              disabled={sending || initiating}
-              onClick={() => handleSend('Start my weekly check-in', 'weekly')}
-              className="px-2.5 py-2 rounded-xl bg-[#FF6B00]/15 hover:bg-[#FF6B00]/25 border border-[#FF6B00]/35 text-[#FF8533] text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
-            >
-              <CalendarCheck className="w-3.5 h-3.5" />
-              <span>Weekly Check-in ({weeklyCheckins.length})</span>
-            </button>
-          </div>
-
-          {checkinState && checkinState.current_state && checkinState.current_state !== 'normal_conversation' && (
-            <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.08] space-y-2 text-[11px]">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-white capitalize">
-                  {checkinState.checkin_type ? `${checkinState.checkin_type} Check-in` : 'Check-in'}
-                </span>
-                <Badge
-                  variant={
-                    checkinState.completion_status === 'completed'
-                      ? 'emerald'
-                      : checkinState.completion_status === 'paused'
-                      ? 'amber'
-                      : checkinState.completion_status === 'skipped'
-                      ? 'slate'
-                      : 'glacier'
-                  }
-                  size="xs"
-                >
-                  {CHECKIN_STATE_LABELS[checkinState.current_state] || checkinState.current_state}
-                </Badge>
-              </div>
-              {checkinState.completion_status === 'in_progress' && (
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={sending}
-                    onClick={() => handleSend('Pause check-in')}
-                    className="px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[#CBD5E1] text-[10px]"
-                  >
-                    Pause
-                  </button>
-                  <button
-                    type="button"
-                    disabled={sending}
-                    onClick={() => handleSend('Skip check-in')}
-                    className="px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[#CBD5E1] text-[10px]"
-                  >
-                    Skip for now
-                  </button>
+        <aside className="lg:col-span-3 space-y-4">
+          <div className={`rounded-2xl p-4 border space-y-3 ${isLight ? 'bg-white border-slate-200 text-slate-900 shadow-sm' : 'glass-panel border-indigo-400/20 bg-gradient-to-b from-slate-950/70 to-indigo-950/20'}`}>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-indigo-500 to-violet-500 flex items-center justify-center text-white shadow-sm">
+                  <Sparkles className="w-3.5 h-3.5" />
                 </div>
-              )}
-              {checkinState.completion_status === 'paused' && (
-                <button
-                  type="button"
-                  disabled={sending}
-                  onClick={() => handleSend('Resume check-in')}
-                  className="px-2.5 py-1 rounded-lg bg-[#00F2FE]/15 hover:bg-[#00F2FE]/25 text-[#00F2FE] text-[10px] font-semibold"
-                >
-                  Resume Check-in
-                </button>
-              )}
+                <div>
+                  <span className={`text-xs font-bold block ${isLight ? 'text-slate-900' : 'text-white'}`}>AETHERIS Studio</span>
+                  <span className="text-[10px] text-indigo-400 font-medium">AI Copilot &amp; Voice</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleNewConversation}
+                className="px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-400/35 text-[11px] font-semibold flex items-center gap-1"
+              >
+                <MessageSquarePlus className="w-3.5 h-3.5" />
+                <span>New</span>
+              </button>
             </div>
-          )}
 
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => setActiveModal('summaries')}
-              className="px-2.5 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs text-[#CBD5E1] flex items-center justify-center gap-1.5"
-            >
-              <FileText className="w-3.5 h-3.5 text-[#14B8A6]" />
-              <span>Summaries ({summaries.length})</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleTriggerReminders}
-              className="px-2.5 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs text-[#CBD5E1] flex items-center justify-center gap-1.5"
-            >
-              <BellRing className="w-3.5 h-3.5 text-[#F59E0B]" />
-              <span>Check Reminders</span>
-            </button>
-          </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                disabled={sending || initiating}
+                onClick={() => handleSend('Start my daily check-in', 'daily')}
+                className="px-2 py-1.5 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/30 text-indigo-200 text-[11px] font-semibold flex items-center justify-center gap-1 disabled:opacity-50"
+              >
+                <ClipboardCheck className="w-3 h-3" />
+                <span>Daily ({dailyCheckins.length})</span>
+              </button>
+              <button
+                type="button"
+                disabled={sending || initiating}
+                onClick={() => handleSend('Start my weekly check-in', 'weekly')}
+                className="px-2 py-1.5 rounded-xl bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/30 text-violet-200 text-[11px] font-semibold flex items-center justify-center gap-1 disabled:opacity-50"
+              >
+                <CalendarCheck className="w-3 h-3" />
+                <span>Weekly ({weeklyCheckins.length})</span>
+              </button>
+            </div>
 
-          {reminderNotice && (
-            <p className="text-[11px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-lg p-2">
-              {reminderNotice}
-            </p>
-          )}
-        </div>
+            {/* Quick Workspace Links */}
+            <div className="grid grid-cols-3 gap-1 pt-1 border-t border-white/[0.06]">
+              <button
+                type="button"
+                onClick={() => setActiveStudentView('mentor_connect')}
+                className={`px-2 py-1.5 rounded-lg text-[10px] font-medium flex flex-col items-center gap-0.5 ${isLight ? 'hover:bg-slate-100 text-slate-600' : 'hover:bg-white/[0.06] text-slate-300'}`}
+              >
+                <MessageCircle className="w-3.5 h-3.5 text-sky-400" />
+                <span>Connect</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveStudentView('documents')}
+                className={`px-2 py-1.5 rounded-lg text-[10px] font-medium flex flex-col items-center gap-0.5 ${isLight ? 'hover:bg-slate-100 text-slate-600' : 'hover:bg-white/[0.06] text-slate-300'}`}
+              >
+                <FileText className="w-3.5 h-3.5 text-violet-400" />
+                <span>Docs</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveStudentView('dashboard')}
+                className={`px-2 py-1.5 rounded-lg text-[10px] font-medium flex flex-col items-center gap-0.5 ${isLight ? 'hover:bg-slate-100 text-slate-600' : 'hover:bg-white/[0.06] text-slate-300'}`}
+              >
+                <FolderGit2 className="w-3.5 h-3.5 text-indigo-400" />
+                <span>Project</span>
+              </button>
+            </div>
 
-        {/* Conversation History */}
-        <div className="glass-panel rounded-2xl p-4 border-white/[0.08] space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-white">Conversations</span>
-            <button
-              type="button"
-              onClick={handleNewConversation}
-              className="px-2.5 py-1 rounded-lg bg-[#00F2FE]/15 hover:bg-[#00F2FE]/25 text-[#00F2FE] border border-[#00F2FE]/30 text-[11px] font-semibold flex items-center gap-1"
-            >
-              <MessageSquarePlus className="w-3.5 h-3.5" />
-              <span>New Chat</span>
-            </button>
-          </div>
-
-          {conversations.length === 0 ? (
-            <p className="text-[11px] text-[#64748B] py-4 text-center">
-              Start a conversation using the prompt bar or suggested prompts.
-            </p>
-          ) : (
-            <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
-              {conversations.map((conv) => {
-                const isActive = conv.conversation_id === activeConvId;
-                return (
-                  <button
-                    key={conv.conversation_id}
-                    type="button"
-                    onClick={() => selectConversation(conv.conversation_id)}
-                    className={`w-full text-left p-2.5 rounded-xl border transition-all ${
-                      isActive
-                        ? 'bg-[#00F2FE]/10 border-[#00F2FE]/40'
-                        : 'bg-white/[0.02] border-white/[0.06] hover:border-white/[0.15]'
-                    }`}
+            {checkinState && checkinState.current_state && checkinState.current_state !== 'normal_conversation' && (
+              <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.08] space-y-2 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-white capitalize">
+                    {checkinState.checkin_type ? `${checkinState.checkin_type} Check-in` : 'Check-in'}
+                  </span>
+                  <Badge
+                    variant={
+                      checkinState.completion_status === 'completed'
+                        ? 'emerald'
+                        : checkinState.completion_status === 'paused'
+                        ? 'amber'
+                        : checkinState.completion_status === 'skipped'
+                        ? 'slate'
+                        : 'glacier'
+                    }
+                    size="xs"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-white truncate">{conv.title}</span>
-                      <span className="text-[10px] font-mono-tabular text-[#94A3B8] shrink-0">
-                        {conv.message_count || 0}
-                      </span>
-                    </div>
-                    {conv.last_message_preview && (
-                      <p className="text-[10px] text-[#94A3B8] truncate mt-0.5">
-                        {conv.last_message_preview}
-                      </p>
-                    )}
+                    {CHECKIN_STATE_LABELS[checkinState.current_state] || checkinState.current_state}
+                  </Badge>
+                </div>
+                {checkinState.completion_status === 'in_progress' && (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={sending}
+                      onClick={() => handleSend('Pause check-in')}
+                      className="px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[#CBD5E1] text-[10px]"
+                    >
+                      Pause
+                    </button>
+                    <button
+                      type="button"
+                      disabled={sending}
+                      onClick={() => handleSend('Skip check-in')}
+                      className="px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[#CBD5E1] text-[10px]"
+                    >
+                      Skip for now
+                    </button>
+                  </div>
+                )}
+                {checkinState.completion_status === 'paused' && (
+                  <button
+                    type="button"
+                    disabled={sending}
+                    onClick={() => handleSend('Resume check-in')}
+                    className="px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 text-[10px] font-semibold"
+                  >
+                    Resume Check-in
                   </button>
-                );
-              })}
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setActiveModal('summaries')}
+                className="px-2 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[11px] text-[#CBD5E1] flex items-center justify-center gap-1"
+              >
+                <FileText className="w-3 h-3 text-teal-400" />
+                <span>Summaries ({summaries.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleTriggerReminders}
+                className="px-2 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[11px] text-[#CBD5E1] flex items-center justify-center gap-1"
+              >
+                <BellRing className="w-3 h-3 text-amber-400" />
+                <span>Reminders</span>
+              </button>
             </div>
-          )}
-        </div>
-      </aside>
+            {reminderNotice && (
+              <p className="text-[11px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-lg p-2">
+                {reminderNotice}
+              </p>
+            )}
+          </div>
+
+          {/* Searchable Conversation History (MongoDB-backed) */}
+          <div className={`rounded-2xl p-4 border space-y-2.5 ${isLight ? 'bg-white border-slate-200 shadow-sm' : 'glass-panel border-white/[0.08]'}`}>
+            <div className="flex items-center justify-between">
+              <span className={`text-xs font-semibold ${isLight ? 'text-slate-900' : 'text-white'}`}>History</span>
+              <span className="text-[10px] text-[#94A3B8] font-mono-tabular">{conversations.length} chats</span>
+            </div>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[#94A3B8] absolute left-2.5 top-2" />
+              <input
+                type="search"
+                value={conversationSearch}
+                onChange={(e) => setConversationSearch(e.target.value)}
+                placeholder="Search conversations..."
+                className={`w-full pl-8 pr-2.5 py-1.5 text-[11px] rounded-lg border ${
+                  isLight
+                    ? 'bg-slate-50 border-slate-200 text-slate-800'
+                    : 'glass-input text-white'
+                }`}
+              />
+            </div>
+
+            {filteredConversations.length === 0 ? (
+              <p className="text-[11px] text-[#64748B] py-4 text-center">
+                {conversations.length === 0 ? 'No saved chats yet. Start below.' : 'No matching conversations.'}
+              </p>
+            ) : (
+              <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+                {filteredConversations.map((conv) => {
+                  const isActive = conv.conversation_id === activeConvId;
+                  return (
+                    <button
+                      key={conv.conversation_id}
+                      type="button"
+                      onClick={() => selectConversation(conv.conversation_id)}
+                      className={`w-full text-left p-2.5 rounded-xl border transition-all ${
+                        isActive
+                          ? 'bg-indigo-500/15 border-indigo-400/45'
+                          : isLight
+                          ? 'bg-slate-50 border-slate-200 hover:border-indigo-300'
+                          : 'bg-white/[0.02] border-white/[0.06] hover:border-white/[0.15]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`text-xs font-medium truncate ${isLight ? 'text-slate-900' : 'text-white'}`}>{conv.title}</span>
+                        <span className="text-[10px] font-mono-tabular text-[#94A3B8] shrink-0">
+                          {conv.message_count || 0}
+                        </span>
+                      </div>
+                      {conv.last_message_preview && (
+                        <p className="text-[10px] text-[#94A3B8] truncate mt-0.5">
+                          {conv.last_message_preview}
+                        </p>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </aside>
       )}
 
       {/* MAIN CHAT PANEL */}
       <section
         className={`${
-          showSidebar ? 'lg:col-span-8' : 'lg:col-span-12'
-        } rounded-2xl border flex flex-col min-h-[640px] max-h-[82vh] overflow-hidden transition-colors ${
+          showSidebar && showIntelPanel
+            ? 'lg:col-span-6'
+            : showSidebar || showIntelPanel
+            ? 'lg:col-span-9'
+            : 'lg:col-span-12'
+        } rounded-2xl border flex flex-col ${
+          compact ? 'min-h-[440px] max-h-[68vh]' : 'min-h-[640px] max-h-[82vh]'
+        } overflow-hidden transition-colors ${
           isLight
             ? 'bg-white border-slate-200 text-slate-900 shadow-lg'
-            : 'glass-panel border-white/[0.08]'
+            : 'glass-panel border-indigo-400/15 bg-gradient-to-b from-[#0A0F1F]/95 via-[#0B1120]/95 to-[#0D1326]/95'
         }`}
       >
         {/* Header */}
@@ -747,20 +921,33 @@ export const MentorWorkspace = () => {
             >
               <PanelLeft className="w-3.5 h-3.5" />
             </button>
-            <div className="p-2 rounded-xl bg-[#00F2FE]/15 border border-[#00F2FE]/30 text-[#00F2FE] shrink-0">
-              <Bot className="w-4 h-4" />
-            </div>
+            <AetherisVoiceOrb state={orbState} size="sm" light={isLight} />
             <div className="min-w-0">
               <h2 className={`text-sm font-bold flex items-center gap-2 truncate ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                <span className="truncate">Conversational Academic Mentor</span>
-                <Badge variant="emerald" size="xs">Groq Native Tools</Badge>
+                <span className="truncate">AETHERIS Mentor Studio</span>
+                <Badge variant="emerald" size="xs">AI Mentor</Badge>
               </h2>
               <p className={`text-[11px] truncate ${isLight ? 'text-slate-500' : 'text-[#94A3B8]'}`}>
-                Context-aware guidance, task updates, blocker tracking &amp; schedule optimization
+                {project.title} • Voice-enabled AI project mentor
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+            <button
+              type="button"
+              onClick={() => setShowVoiceSettings((p) => !p)}
+              title="Voice & speech settings"
+              aria-label="Voice settings"
+              className={`p-2 rounded-lg border transition-colors ${
+                showVoiceSettings
+                  ? 'bg-[#00F2FE]/15 text-[#00F2FE] border-[#00F2FE]/40'
+                  : isLight
+                  ? 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
+                  : 'bg-white/[0.04] hover:bg-white/[0.08] text-[#CBD5E1] border-white/[0.08]'
+              }`}
+            >
+              <Settings2 className="w-3.5 h-3.5" />
+            </button>
             <span
               title="Cumulative tokens across assistant responses in this conversation"
               className={`hidden sm:inline-flex items-center px-2 py-1 rounded-lg border text-[10px] font-mono-tabular ${
@@ -785,6 +972,21 @@ export const MentorWorkspace = () => {
             </button>
             <button
               type="button"
+              onClick={() => setShowIntelPanel((prev) => !prev)}
+              title={showIntelPanel ? 'Hide Project Intelligence' : 'Show Project Intelligence'}
+              aria-label="Toggle project intelligence panel"
+              className={`p-2 rounded-lg border transition-colors ${
+                showIntelPanel
+                  ? 'bg-indigo-500/20 text-indigo-300 border-indigo-400/40'
+                  : isLight
+                  ? 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
+                  : 'bg-white/[0.04] hover:bg-white/[0.08] text-[#CBD5E1] border-white/[0.08]'
+              }`}
+            >
+              <PanelRight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
               onClick={loadConversationsAndData}
               title="Reload history from MongoDB"
               className={`p-2 rounded-lg border transition-colors ${
@@ -797,6 +999,74 @@ export const MentorWorkspace = () => {
             </button>
           </div>
         </div>
+
+        {/* Voice Settings & Privacy Panel */}
+        {showVoiceSettings && (
+          <div
+            className={`px-4 sm:px-5 py-3 border-b space-y-2.5 text-xs ${
+              isLight ? 'border-slate-200 bg-slate-50 text-slate-700' : 'border-white/[0.08] bg-black/30 text-[#CBD5E1]'
+            }`}
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              <div className="space-y-1">
+                <label htmlFor="voice-lang" className="text-[10px] font-mono-tabular uppercase opacity-80 block">
+                  Recognition Locale
+                </label>
+                <select
+                  id="voice-lang"
+                  value={tts.prefs.recognitionLang}
+                  onChange={(e) => tts.updatePreferences({ recognitionLang: e.target.value })}
+                  className={`w-full text-[11px] px-2.5 py-1.5 rounded-lg border ${
+                    isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-[#0B0D12] border-white/[0.12] text-white'
+                  }`}
+                >
+                  <option value="en-IN">English (India) – en-IN</option>
+                  <option value="en-US">English (US) – en-US</option>
+                  <option value="en-GB">English (UK) – en-GB</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="voice-select" className="text-[10px] font-mono-tabular uppercase opacity-80 block">
+                  Mentor Voice
+                </label>
+                <select
+                  id="voice-select"
+                  value={tts.prefs.selectedVoiceURI}
+                  onChange={(e) => tts.updatePreferences({ selectedVoiceURI: e.target.value })}
+                  disabled={!tts.isSupported || tts.voices.length === 0}
+                  className={`w-full text-[11px] px-2.5 py-1.5 rounded-lg border disabled:opacity-50 ${
+                    isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-[#0B0D12] border-white/[0.12] text-white'
+                  }`}
+                >
+                  <option value="">System Default Voice</option>
+                  {tts.voices.map((v) => (
+                    <option key={v.voiceURI} value={v.voiceURI}>
+                      {v.name} ({v.lang})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="voice-rate" className="text-[10px] font-mono-tabular uppercase opacity-80 block">
+                  Speech Rate ({Number(tts.prefs.rate).toFixed(2)}×)
+                </label>
+                <input
+                  id="voice-rate"
+                  type="range"
+                  min="0.75"
+                  max="1.5"
+                  step="0.05"
+                  value={tts.prefs.rate}
+                  onChange={(e) => tts.updatePreferences({ rate: parseFloat(e.target.value) })}
+                  className="w-full accent-[#00F2FE]"
+                />
+              </div>
+            </div>
+            <p className={`text-[10px] leading-relaxed ${isLight ? 'text-slate-500' : 'text-[#94A3B8]'}`}>
+              <strong>Privacy &amp; voice engine:</strong> Speech-to-text uses Whisper transcription through the authenticated AETHERIS Flask backend after recording finishes (not live streaming). Recorded audio is processed in memory and never stored in MongoDB or GridFS. Mentor responses always appear as text with optional spoken playback using your browser&apos;s SpeechSynthesis API.
+            </p>
+          </div>
+        )}
 
         {/* Suggested Prompts Bar */}
         <div
@@ -827,14 +1097,33 @@ export const MentorWorkspace = () => {
         {/* Messages Feed */}
         <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-5">
           {messages.length === 0 && !loadingHistory && (
-            <div className="py-12 text-center space-y-2">
-              <Bot className="w-10 h-10 text-[#00F2FE]/60 mx-auto" />
-              <h3 className={`text-sm font-semibold ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                Ask Your Academic Project Mentor
-              </h3>
-              <p className={`text-xs max-w-md mx-auto ${isLight ? 'text-slate-500' : 'text-[#94A3B8]'}`}>
-                Report task completions, ask debugging questions, run daily/weekly check-ins, report blockers, or review upcoming deadlines.
-              </p>
+            <div className="py-10 text-center space-y-5 flex flex-col items-center">
+              <AetherisVoiceOrb state={orbState} size="lg" showLabel light={isLight} />
+              <div className="space-y-1">
+                <h3 className={`text-base font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                  Welcome to AETHERIS Mentor Studio
+                </h3>
+                <p className={`text-xs max-w-md mx-auto ${isLight ? 'text-slate-500' : 'text-[#94A3B8]'}`}>
+                  Your AI academic command center for {project.title}. Speak or type to analyze progress, resolve blockers, or plan next steps.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-w-lg w-full pt-1">
+                {SUGGESTED_PROMPTS.slice(0, 6).map((promptText) => (
+                  <button
+                    key={promptText}
+                    type="button"
+                    disabled={sending}
+                    onClick={() => handleSend(promptText)}
+                    className={`text-left px-3 py-2.5 rounded-xl border text-xs transition-all disabled:opacity-50 ${
+                      isLight
+                        ? 'bg-slate-50 hover:bg-indigo-50 border-slate-200 hover:border-indigo-300 text-slate-700'
+                        : 'bg-white/[0.03] hover:bg-indigo-500/15 border-white/[0.08] hover:border-indigo-400/40 text-slate-200'
+                    }`}
+                  >
+                    {promptText}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
@@ -892,11 +1181,60 @@ export const MentorWorkspace = () => {
                       isLight ? 'text-slate-500' : 'text-[#94A3B8]'
                     }`}
                   >
-                    <span className="font-semibold tracking-wide uppercase">
-                      {isStudent ? 'You' : isRefusal ? 'Scope Guardrail' : 'AETHERIS Mentor'}
+                    <span className="font-semibold tracking-wide uppercase inline-flex items-center gap-1.5">
+                      <span>{isStudent ? 'You' : isRefusal ? 'Scope Guardrail' : 'AETHERIS Mentor'}</span>
+                      {isStudent && msg.input_mode === 'voice' && (
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-[#00F2FE]/15 border border-[#00F2FE]/30 text-[9px] text-[#7DD3FC] normal-case">
+                          <Mic className="w-2.5 h-2.5" /> Voice
+                        </span>
+                      )}
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                       <span>{formatTime(msg.created_at || msg.timestamp)}</span>
+                      {!isStudent && msg.content && (
+                        <>
+                          {tts.isSpeaking && tts.speakingMessageId === msgId ? (
+                            <button
+                              type="button"
+                              onClick={tts.stop}
+                              title="Stop speaking"
+                              aria-label="Stop speaking"
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 hover:bg-rose-500/30"
+                            >
+                              <Square className="w-2.5 h-2.5 fill-current" />
+                              <span className="hidden sm:inline">Stop</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => tts.speak(msgId, msg.content)}
+                              title="Speak response (no LLM tokens used)"
+                              aria-label="Speak response"
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded transition-colors ${
+                                isLight
+                                  ? 'hover:bg-slate-200 text-slate-600'
+                                  : 'hover:bg-white/[0.08] text-[#94A3B8] hover:text-[#00F2FE]'
+                              }`}
+                            >
+                              <Volume2 className="w-3 h-3" />
+                              <span className="hidden sm:inline">Speak</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => tts.replay(msgId, msg.content)}
+                            title="Replay response (no LLM tokens used)"
+                            aria-label="Replay response"
+                            className={`inline-flex items-center gap-1 px-1 py-0.5 rounded transition-colors ${
+                              isLight
+                                ? 'hover:bg-slate-200 text-slate-600'
+                                : 'hover:bg-white/[0.08] text-[#94A3B8] hover:text-white'
+                            }`}
+                          >
+                            <RotateCcw className="w-2.5 h-2.5" />
+                          </button>
+                        </>
+                      )}
                       {!isStudent && msg.content && (
                         <button
                           type="button"
@@ -924,7 +1262,7 @@ export const MentorWorkspace = () => {
                     </div>
                   </div>
 
-                  {/* Message Body */}
+                  {/* Message Body — Unified Experience: always display full text response with Speak/Stop/Replay in header */}
                   {isStudent ? (
                     <p className="text-[13px] leading-relaxed whitespace-pre-wrap break-words">
                       {msg.content}
@@ -1041,44 +1379,288 @@ export const MentorWorkspace = () => {
           </div>
         )}
 
-        {/* Composer */}
+        {/* Voice Status & Error Notices (Transcribing spinner only — never fake live words) */}
+        {stt.isTranscribing && !stt.isListening && (
+          <div
+            data-testid="voice-transcribing-indicator"
+            className="mx-4 mb-2 px-3 py-2 rounded-xl bg-[#00F2FE]/10 border border-[#00F2FE]/35 text-xs text-[#7DD3FC] flex items-center gap-2"
+          >
+            <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0 text-[#00F2FE]" />
+            <span>Transcribing your voice message...</span>
+          </div>
+        )}
+        {(stt.error || tts.ttsError) && (
+          <div role="alert" className="mx-4 mb-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/35 text-xs text-amber-200 flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              {stt.error || tts.ttsError}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                stt.setError('');
+                tts.setTtsError('');
+              }}
+              aria-label="Dismiss voice notice"
+              className="text-amber-300 hover:text-white"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Composer — Transforms into ChatGPT-style Voice Recorder while recording */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (stt.isListening) {
+              stt.stopAndSend();
+              return;
+            }
             handleSend();
           }}
-          className={`p-3.5 sm:p-4 border-t flex gap-2 ${
+          className={`p-3.5 sm:p-4 border-t ${
             isLight
               ? 'border-slate-200 bg-slate-50'
               : 'border-white/[0.08] bg-white/[0.02]'
           }`}
         >
-          <input
-            type="text"
-            value={input}
-            disabled={sending}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder={
-              sending
-                ? 'Waiting for mentor response...'
-                : 'Ask your mentor, report completed tasks, or describe a blocker...'
-            }
-            className={`flex-1 text-xs px-3.5 py-2.5 rounded-xl border transition-colors disabled:opacity-60 ${
-              isLight
-                ? 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-sky-500'
-                : 'glass-input text-white'
-            }`}
-          />
-          <button
-            type="submit"
-            disabled={sending || !input.trim()}
-            className="px-4 py-2.5 rounded-xl bg-[#00F2FE] hover:bg-[#38BDF8] text-[#06070B] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 shrink-0"
-          >
-            <Send className="w-3.5 h-3.5" />
-            <span>{sending ? 'Sending...' : 'Send'}</span>
-          </button>
+          {stt.isListening ? (
+            <div
+              data-testid="voice-recording-indicator"
+              className={`flex items-center gap-2.5 px-3 py-2 rounded-2xl border ${
+                isLight
+                  ? 'bg-white border-rose-300 shadow-sm'
+                  : 'bg-[#0D1326] border-rose-400/45 shadow-inner'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={stt.cancelListening}
+                aria-label="Cancel voice recording"
+                title="Discard recording"
+                className={`w-9 h-9 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
+                  isLight
+                    ? 'bg-slate-100 hover:bg-rose-50 border-slate-300 text-slate-600 hover:text-rose-600'
+                    : 'bg-white/[0.06] hover:bg-rose-500/20 border-white/[0.12] text-[#CBD5E1] hover:text-rose-300'
+                }`}
+              >
+                <X className="w-4 h-4" />
+              </button>
+
+              {/* Animated Waveform Bars + Duration */}
+              <div className="flex-1 flex items-center gap-3 min-w-0">
+                <span className="inline-flex items-center gap-1.5 shrink-0">
+                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                  <span className={`text-xs font-mono-tabular font-semibold ${isLight ? 'text-slate-800' : 'text-white'}`}>
+                    {formatRecordingTimer(stt.recordingDurationMs)}
+                  </span>
+                </span>
+
+                <div
+                  className="flex-1 flex items-center justify-center gap-[3px] h-7 overflow-hidden"
+                  aria-label="Audio level indicator"
+                >
+                  {(stt.audioLevels || []).map((lvl, idx) => (
+                    <span
+                      key={idx}
+                      className="w-[3px] rounded-full bg-gradient-to-t from-[#00F2FE] to-indigo-400 transition-all duration-75"
+                      style={{ height: `${Math.round(Math.max(0.14, Math.min(1, lvl)) * 24)}px` }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => stt.stopListening({ autoSend: false })}
+                aria-label="Stop and review transcription"
+                title="Stop recording and edit text before sending"
+                className={`px-3 h-9 rounded-full border text-xs font-semibold flex items-center gap-1.5 shrink-0 transition-colors ${
+                  isLight
+                    ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800'
+                    : 'bg-white/[0.08] hover:bg-white/[0.16] border-white/[0.15] text-white'
+                }`}
+              >
+                <Square className="w-3 h-3 fill-current" />
+                <span className="hidden sm:inline">Stop</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={stt.stopAndSend}
+                aria-label="Stop and send voice message"
+                title="Finish recording and send message"
+                className="w-9 h-9 rounded-full bg-[#00F2FE] hover:bg-[#38BDF8] text-[#06070B] flex items-center justify-center shrink-0 transition-colors"
+              >
+                <ArrowUp className="w-4 h-4" strokeWidth={2.5} />
+              </button>
+            </div>
+          ) : (
+            <div className="flex gap-2 items-center">
+              <button
+                type="button"
+                disabled
+                aria-disabled="true"
+                title="AI attachment analysis is planned for a future update. Use Mentor Connect to share files with your faculty advisor."
+                className={`p-2.5 rounded-xl border shrink-0 opacity-45 cursor-not-allowed ${
+                  isLight
+                    ? 'bg-slate-100 border-slate-200 text-slate-400'
+                    : 'bg-white/[0.02] border-white/[0.08] text-slate-500'
+                }`}
+              >
+                <Paperclip className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleMic}
+                disabled={sending || stt.isTranscribing}
+                aria-label={stt.isTranscribing ? 'Transcribing voice input' : 'Start voice input'}
+                title={
+                  !stt.isSupported
+                    ? 'Audio recording (MediaRecorder) unavailable in this browser'
+                    : stt.isTranscribing
+                    ? 'Transcribing your voice message...'
+                    : `Record voice message (${tts.prefs.recognitionLang})`
+                }
+                className={`p-2.5 rounded-xl border transition-all shrink-0 disabled:opacity-50 ${
+                  !stt.isSupported
+                    ? isLight
+                      ? 'bg-slate-100 border-slate-200 text-slate-400'
+                      : 'bg-white/[0.02] border-white/[0.08] text-[#64748B]'
+                    : isLight
+                    ? 'bg-white hover:bg-sky-50 border-slate-300 text-slate-700'
+                    : 'bg-white/[0.04] hover:bg-[#00F2FE]/15 border-white/[0.1] text-[#CBD5E1] hover:text-[#00F2FE]'
+                }`}
+              >
+                <Mic className="w-4 h-4" />
+              </button>
+              <input
+                type="text"
+                value={input}
+                disabled={sending}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setInput(val);
+                  if (!val.trim()) setPendingInputMode('text');
+                }}
+                placeholder={
+                  sending
+                    ? 'Waiting for mentor response...'
+                    : stt.isTranscribing
+                    ? 'Transcribing your voice message...'
+                    : 'Ask your mentor, report completed tasks, or use the mic...'
+                }
+                className={`flex-1 text-xs px-3.5 py-2.5 rounded-xl border transition-colors disabled:opacity-60 ${
+                  isLight
+                    ? 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-sky-500'
+                    : 'glass-input text-white'
+                }`}
+              />
+              <button
+                type="submit"
+                disabled={sending || stt.isTranscribing || !input.trim()}
+                className="px-4 py-2.5 rounded-xl bg-[#00F2FE] hover:bg-[#38BDF8] text-[#06070B] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 shrink-0"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{sending ? 'Sending...' : 'Send'}</span>
+              </button>
+            </div>
+          )}
         </form>
       </section>
+
+      {/* COLLAPSIBLE PROJECT INTELLIGENCE PANEL (Live MongoDB Data Only) */}
+      {showIntelPanel && (
+        <aside className="lg:col-span-3 space-y-4">
+          <div className={`rounded-2xl p-4 border space-y-3.5 ${isLight ? 'bg-white border-slate-200 text-slate-900 shadow-sm' : 'glass-panel border-indigo-400/20 bg-gradient-to-b from-slate-950/70 to-violet-950/20'}`}>
+            <div className="flex items-center justify-between gap-2">
+              <span className={`text-xs font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>Project Intelligence</span>
+              <Badge
+                variant={
+                  healthStatus === 'Delayed'
+                    ? 'coral'
+                    : healthStatus === 'At Risk'
+                    ? 'amber'
+                    : 'emerald'
+                }
+                size="xs"
+              >
+                {healthStatus}
+              </Badge>
+            </div>
+
+            <div>
+              <p className={`text-xs font-semibold truncate ${isLight ? 'text-slate-800' : 'text-slate-100'}`}>{project.title}</p>
+              <p className="text-[10px] text-[#94A3B8] truncate">{project.domain}</p>
+            </div>
+
+            {/* Live Progress Bar */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-[#94A3B8]">Completion</span>
+                <span className="font-mono-tabular font-bold text-indigo-400">{Math.round(Number(completionPct || 0))}%</span>
+              </div>
+              <div className="h-2 rounded-full bg-white/[0.08] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-indigo-500 via-violet-500 to-sky-400 transition-all"
+                  style={{ width: `${Math.max(0, Math.min(100, Number(completionPct || 0)))}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-center">
+              <div className={`p-2.5 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-white/[0.03] border-white/[0.07]'}`}>
+                <span className="text-sm font-bold font-mono-tabular text-emerald-400 block">
+                  {completedMilestonesCount}{totalMilestonesCount > 0 ? `/${totalMilestonesCount}` : ''}
+                </span>
+                <span className="text-[10px] text-[#94A3B8]">Milestones Done</span>
+              </div>
+              <div className={`p-2.5 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-white/[0.03] border-white/[0.07]'}`}>
+                <span className="text-sm font-bold font-mono-tabular text-sky-400 block">{pendingTasksCount}</span>
+                <span className="text-[10px] text-[#94A3B8]">Pending Tasks</span>
+              </div>
+              <div className={`p-2.5 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-white/[0.03] border-white/[0.07]'}`}>
+                <span className="text-sm font-bold font-mono-tabular text-rose-400 block">{delayedTasksCount}</span>
+                <span className="text-[10px] text-[#94A3B8]">Delayed</span>
+              </div>
+              <div className={`p-2.5 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-white/[0.03] border-white/[0.07]'}`}>
+                <span className="text-sm font-bold font-mono-tabular text-amber-400 block">{activeBlockersCount}</span>
+                <span className="text-[10px] text-[#94A3B8]">Active Blockers</span>
+              </div>
+            </div>
+
+            {(progressOverview?.upcoming_deadlines || []).length > 0 && (
+              <div className="space-y-1.5 pt-2 border-t border-white/[0.06]">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">Upcoming Deadlines</span>
+                {(progressOverview.upcoming_deadlines || []).slice(0, 3).map((dl, idx) => (
+                  <div key={idx} className="text-[11px] flex items-center justify-between gap-2">
+                    <span className="truncate text-slate-300">{dl.title || dl.name}</span>
+                    <span className="text-[10px] font-mono-tabular text-amber-300 shrink-0">{dl.deadline || dl.due_date}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="pt-2 border-t border-white/[0.06] space-y-1.5 text-[11px]">
+              <div className="flex items-center justify-between">
+                <span className="text-[#94A3B8]">Faculty Advisor</span>
+                <span className={project.facultyId || project.mentorId ? 'text-emerald-400 font-medium' : 'text-[#94A3B8]'}>
+                  {project.facultyId || project.mentorId ? 'Assigned' : 'Not assigned'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveStudentView('mentor_connect')}
+                className="w-full py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/30 text-indigo-200 text-[11px] font-semibold flex items-center justify-center gap-1.5"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span>Open Mentor Connect</span>
+              </button>
+            </div>
+          </div>
+        </aside>
+      )}
 
       {/* MODAL: SUMMARIES */}
       {activeModal === 'summaries' && (

@@ -93,7 +93,7 @@ class ProjectRepository:
             "updated_at": now_iso
         }
 
-        # Preserve & update optional Technology Stack / Milestone Agent fields cleanly
+        # Preserve & update optional Technology Stack / Milestone Agent / Faculty Assignment fields cleanly
         for opt_field in (
             "selected_technologies",
             "technology_stack",
@@ -109,6 +109,17 @@ class ProjectRepository:
                 doc_update[opt_field] = project_data[opt_field]
             elif opt_field in ex:
                 doc_update[opt_field] = ex[opt_field]
+
+        for advisor_field in ("mentor_id", "faculty_id"):
+            if advisor_field in project_data:
+                raw_val = project_data[advisor_field]
+                doc_update[advisor_field] = (
+                    str(raw_val).strip()
+                    if raw_val is not None and str(raw_val).strip()
+                    else None
+                )
+            elif advisor_field in ex:
+                doc_update[advisor_field] = ex[advisor_field]
 
         # Keep latest feasibility fields if already evaluated
         if "latest_report_id" in project_data:

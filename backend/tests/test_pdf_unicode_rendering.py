@@ -369,6 +369,13 @@ def test_feasibility_and_scope_pdfs_and_legacy_gridfs_re_render_without_groq(moc
         )
         assert reg.status_code == 201
         uid = reg.get_json()["user"]["id"]
+        from services.mongodb_service import get_mongo_db
+        mdb = get_mongo_db()
+        if mdb is not None:
+            mdb[Config.MONGODB_COLLECTION_USERS].update_one(
+                {"id": str(uid)},
+                {"$set": {"onboarding_completed": True, "onboarding_status": "completed"}},
+            )
 
         proj = client.post(
             "/api/projects",

@@ -93,6 +93,25 @@ class GroqToolCallingUnsupportedError(GroqServiceError):
         super().__init__(message, status_code=422, retryable=False)
 
 
+class GroqTruncatedError(GroqServiceError):
+    """502 error raised when a Groq model stops with finish_reason='length' before completing output."""
+
+    def __init__(
+        self,
+        message: str = "Groq AI response was truncated before completing JSON output.",
+        *,
+        usage: Optional[dict[str, Any]] = None,
+        model_used: Optional[str] = None,
+        max_completion_tokens: Optional[int] = None,
+        finish_reason: str = "length",
+    ):
+        super().__init__(message, status_code=502, retryable=True)
+        self.usage = usage or empty_usage()
+        self.model_used = model_used
+        self.max_completion_tokens = max_completion_tokens
+        self.finish_reason = finish_reason
+
+
 def get_groq_api_key() -> str:
     val = os.getenv("GROQ_API_KEY") or getattr(Config, "GROQ_API_KEY", None) or ""
     return str(val).strip()
@@ -357,27 +376,86 @@ def _extract_response_content(response: Any) -> str:
     return ""
 
 
+def _extract_finish_reason(response: Any) -> Optional[str]:
+    choices = getattr(response, "choices", None)
+    if isinstance(choices, list) and choices:
+        first = choices[0]
+        fr = getattr(first, "finish_reason", None) if not isinstance(first, dict) else first.get("finish_reason")
+        if fr:
+            return str(fr).strip().lower()
+    return None
+
+
+def _looks_truncated_json(text: str) -> bool:
+    stripped = (text or "").strip()
+    if not stripped:
+        return False
+    if stripped.startswith("{") and not stripped.endswith("}"):
+        return True
+    if stripped.count("{") > stripped.count("}"):
+        return True
+    if stripped.count("[") > stripped.count("]"):
+        return True
+    return False
+
+
 def _parse_json_object(raw_text: str) -> dict[str, Any]:
+    """Parse a JSON object safely without corrupting valid JSON that embeds markdown code fences inside strings."""
     if not raw_text or not str(raw_text).strip():
-        raise GroqServiceError("Groq AI returned an empty response.", status_code=502)
+        raise GroqServiceError("Groq AI returned an empty response.", status_code=502, retryable=True)
+
     cleaned = str(raw_text).strip()
-    fence = re.search(r"```(?:json)?\s*(.*?)```", cleaned, re.DOTALL)
-    if fence:
-        cleaned = fence.group(1).strip()
+    parsed: Any = None
+    first_err: Optional[json.JSONDecodeError] = None
+
+    # 1. Always attempt direct JSON parsing FIRST (preserves ```code``` inside JSON string values!).
     try:
         parsed = json.loads(cleaned)
     except json.JSONDecodeError as exc:
-        # Attempt brace slice recovery if prose surrounded JSON object
-        brace_match = re.search(r"\{.*\}", cleaned, re.DOTALL)
-        if brace_match:
+        first_err = exc
+
+    # 2. If direct parsing failed, check ONLY for an outer Markdown code fence wrapping the entire payload.
+    if parsed is None:
+        outer_fence = re.match(r"^\s*```(?:json)?\s*\r?\n?(.*?)\r?\n?```\s*$", cleaned, re.DOTALL | re.IGNORECASE)
+        if outer_fence:
+            inner = outer_fence.group(1).strip()
             try:
-                parsed = json.loads(brace_match.group(0))
+                parsed = json.loads(inner)
+                cleaned = inner
             except json.JSONDecodeError as inner_exc:
-                raise GroqServiceError("Groq AI returned malformed JSON output. Please retry.", status_code=502) from inner_exc
-        else:
-            raise GroqServiceError("Groq AI returned malformed JSON output. Please retry.", status_code=502) from exc
+                first_err = inner_exc
+
+    # 3. If still failing, attempt outermost brace slice recovery when prose surrounds a JSON object.
+    if parsed is None:
+        first_brace = cleaned.find("{")
+        last_brace = cleaned.rfind("}")
+        if first_brace != -1 and last_brace > first_brace:
+            candidate = cleaned[first_brace : last_brace + 1]
+            try:
+                parsed = json.loads(candidate)
+            except json.JSONDecodeError as slice_exc:
+                first_err = slice_exc
+
+    if parsed is None:
+        if _looks_truncated_json(cleaned):
+            raise GroqServiceError(
+                "Groq AI returned a truncated/incomplete JSON response before finishing output. Please retry.",
+                status_code=502,
+                retryable=True,
+            ) from first_err
+        detail = f" ({first_err.msg} at line {first_err.lineno}, col {first_err.colno})" if first_err else ""
+        raise GroqServiceError(
+            f"Groq AI returned malformed JSON output{detail}. Please retry.",
+            status_code=502,
+            retryable=True,
+        ) from first_err
+
     if not isinstance(parsed, dict):
-        raise GroqServiceError("Groq AI output must be a JSON object.", status_code=502)
+        raise GroqServiceError(
+            "Groq AI output must be a JSON object matching the required schema.",
+            status_code=502,
+            retryable=True,
+        )
     return parsed
 
 
@@ -567,17 +645,30 @@ def generate_structured_completion_with_usage(
     get_cumulative_tpm_tracker().record(usage.get("total_tokens", 0))
 
     raw_text = _extract_response_content(response)
+    finish_reason = _extract_finish_reason(response)
     logger.info(
-        "Groq response received in %.2fs from '%s' (prompt=%s, completion=%s, total=%s).",
+        "Groq response received in %.2fs from '%s' (finish_reason=%s, prompt=%s, completion=%s, total=%s).",
         elapsed,
         used_model,
+        finish_reason or "unknown",
         usage.get("prompt_tokens", 0),
         usage.get("completion_tokens", 0),
         usage.get("total_tokens", 0),
     )
 
     if not raw_text or not raw_text.strip():
-        raise GroqServiceError(f"Groq API returned an empty response for model '{used_model}'.", status_code=502)
+        raise GroqServiceError(f"Groq API returned an empty response for model '{used_model}'.", status_code=502, retryable=True)
+
+    if finish_reason == "length":
+        raise GroqTruncatedError(
+            f"Groq AI response was truncated before completing JSON output "
+            f"(model='{used_model}', completion_tokens={usage.get('completion_tokens', 0)}, "
+            f"finish_reason='length'). Increase completion token budget or simplify output size.",
+            usage=usage,
+            model_used=used_model,
+            max_completion_tokens=active_max_tokens,
+            finish_reason="length",
+        )
 
     return raw_text, usage, used_model
 
@@ -993,3 +1084,317 @@ def generate_tool_completion_with_usage(
     if not parsed_msg.get("content") and not parsed_msg.get("tool_calls"):
         raise GroqServiceError(f"Groq API returned an empty tool response for model '{used_model}'.", status_code=502)
     return parsed_msg, usage, used_model
+
+
+# ============================================================
+# Groq Whisper Speech-to-Text Transcription (Reuses GROQ_API_KEY)
+# Never counts transcription calls as LLM chat-completion tokens.
+# Never persists raw audio to disk, MongoDB, or GridFS.
+# ============================================================
+
+DEFAULT_GROQ_WHISPER_MODEL = "whisper-large-v3-turbo"
+DEFAULT_GROQ_WHISPER_ENDPOINT = "https://api.groq.com/openai/v1/audio/transcriptions"
+DEFAULT_GROQ_WHISPER_MAX_AUDIO_BYTES = 10 * 1024 * 1024  # 10 MB
+
+SUPPORTED_WHISPER_EXTENSIONS = {
+    ".webm",
+    ".ogg",
+    ".oga",
+    ".mp4",
+    ".m4a",
+    ".wav",
+    ".mp3",
+    ".mpeg",
+    ".mpga",
+    ".flac",
+}
+
+SUPPORTED_WHISPER_MIME_TYPES = {
+    "audio/webm",
+    "audio/ogg",
+    "audio/mp4",
+    "audio/x-m4a",
+    "audio/m4a",
+    "audio/wav",
+    "audio/x-wav",
+    "audio/wave",
+    "audio/mpeg",
+    "audio/mp3",
+    "audio/mpga",
+    "audio/flac",
+    "audio/x-flac",
+}
+
+_MIME_TO_EXT = {
+    "audio/webm": ".webm",
+    "audio/ogg": ".ogg",
+    "audio/mp4": ".m4a",
+    "audio/x-m4a": ".m4a",
+    "audio/m4a": ".m4a",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+    "audio/wave": ".wav",
+    "audio/mpeg": ".mp3",
+    "audio/mp3": ".mp3",
+    "audio/mpga": ".mpga",
+    "audio/flac": ".flac",
+    "audio/x-flac": ".flac",
+}
+
+_EXT_TO_MIME = {
+    ".webm": "audio/webm",
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".mp4": "audio/mp4",
+    ".m4a": "audio/mp4",
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".mpeg": "audio/mpeg",
+    ".mpga": "audio/mpeg",
+    ".flac": "audio/flac",
+}
+
+
+class AudioValidationError(GroqServiceError):
+    """400/415 validation error for unsupported, empty, or malformed audio uploads."""
+
+    def __init__(self, message: str, status_code: int = 400):
+        super().__init__(message, status_code=status_code, retryable=False)
+
+
+def get_groq_whisper_model_name() -> str:
+    val = (
+        os.getenv("GROQ_WHISPER_MODEL")
+        or getattr(Config, "GROQ_WHISPER_MODEL", None)
+        or DEFAULT_GROQ_WHISPER_MODEL
+    )
+    return str(val).strip() or DEFAULT_GROQ_WHISPER_MODEL
+
+
+def get_groq_whisper_endpoint() -> str:
+    val = (
+        os.getenv("GROQ_WHISPER_ENDPOINT")
+        or getattr(Config, "GROQ_WHISPER_ENDPOINT", None)
+        or DEFAULT_GROQ_WHISPER_ENDPOINT
+    )
+    return str(val).strip() or DEFAULT_GROQ_WHISPER_ENDPOINT
+
+
+def get_groq_whisper_timeout_seconds() -> float:
+    raw = os.getenv("GROQ_WHISPER_TIMEOUT_SECONDS")
+    if raw is None or not str(raw).strip():
+        raw = getattr(Config, "GROQ_WHISPER_TIMEOUT_SECONDS", 45.0)
+    try:
+        return max(5.0, min(180.0, float(raw)))
+    except (TypeError, ValueError):
+        return 45.0
+
+
+def get_groq_whisper_max_audio_bytes() -> int:
+    raw = os.getenv("GROQ_WHISPER_MAX_AUDIO_BYTES")
+    if raw is None or not str(raw).strip():
+        raw = getattr(Config, "GROQ_WHISPER_MAX_AUDIO_BYTES", DEFAULT_GROQ_WHISPER_MAX_AUDIO_BYTES)
+    try:
+        return max(1024, int(raw))
+    except (TypeError, ValueError):
+        return DEFAULT_GROQ_WHISPER_MAX_AUDIO_BYTES
+
+
+def _redact_api_key(text: str, api_key: str) -> str:
+    safe = str(text or "")
+    if api_key and len(api_key) >= 4:
+        safe = safe.replace(api_key, "[REDACTED]")
+    return safe
+
+
+def _normalize_whisper_language(raw_lang: Optional[str]) -> Optional[str]:
+    if not raw_lang:
+        return None
+    cleaned = str(raw_lang).strip().lower()
+    if not cleaned:
+        return None
+    base = re.split(r"[-_]", cleaned)[0]
+    if re.fullmatch(r"[a-z]{2}", base):
+        return base
+    return None
+
+
+def validate_audio_upload(
+    *,
+    filename: Optional[str],
+    content_type: Optional[str],
+    audio_bytes: bytes,
+    max_bytes: Optional[int] = None,
+) -> tuple[str, str]:
+    """Validate audio payload size, extension, and MIME type. Returns (safe_filename, normalized_mime)."""
+    limit = max_bytes if max_bytes is not None else get_groq_whisper_max_audio_bytes()
+
+    if not audio_bytes:
+        raise AudioValidationError("Audio recording is empty. Please record your message before stopping.", status_code=400)
+
+    if len(audio_bytes) > limit:
+        limit_mb = round(limit / (1024 * 1024), 1)
+        raise GroqPayloadTooLargeError(
+            f"Audio recording exceeds the maximum allowed size of {limit_mb} MB."
+        )
+
+    raw_name = os.path.basename(str(filename or "").strip())
+    ext = os.path.splitext(raw_name)[1].lower() if raw_name else ""
+    base_mime = str(content_type or "").split(";")[0].strip().lower()
+
+    if ext and ext not in SUPPORTED_WHISPER_EXTENSIONS:
+        raise AudioValidationError(
+            f"Unsupported audio file extension '{ext}'. Supported formats: WebM, OGG, MP4/M4A, WAV, MP3, FLAC.",
+            status_code=415,
+        )
+
+    if base_mime and base_mime != "application/octet-stream" and base_mime not in SUPPORTED_WHISPER_MIME_TYPES:
+        raise AudioValidationError(
+            f"Unsupported audio MIME type '{base_mime}'. Supported formats: WebM, OGG, MP4/M4A, WAV, MP3, FLAC.",
+            status_code=415,
+        )
+
+    if not ext and (not base_mime or base_mime == "application/octet-stream"):
+        raise AudioValidationError(
+            "Unable to determine audio format. Please provide a valid WebM, OGG, MP4/M4A, WAV, MP3, or FLAC recording.",
+            status_code=415,
+        )
+
+    resolved_ext = ext or _MIME_TO_EXT.get(base_mime, ".webm")
+    resolved_mime = (
+        base_mime
+        if base_mime in SUPPORTED_WHISPER_MIME_TYPES
+        else _EXT_TO_MIME.get(resolved_ext, "audio/webm")
+    )
+    safe_filename = f"recording{resolved_ext}"
+    return safe_filename, resolved_mime
+
+
+def transcribe_audio_with_groq(
+    *,
+    audio_bytes: bytes,
+    filename: Optional[str] = "recording.webm",
+    content_type: Optional[str] = "audio/webm",
+    language: Optional[str] = None,
+) -> dict[str, Any]:
+    """Transcribe audio in memory using Groq Whisper without storing raw audio or counting LLM tokens."""
+    import requests
+
+    api_key = get_groq_api_key()
+    if not api_key:
+        raise GroqUnavailableError(
+            "GROQ_API_KEY is not configured in the backend environment. Speech transcription is currently unavailable."
+        )
+
+    safe_filename, resolved_mime = validate_audio_upload(
+        filename=filename,
+        content_type=content_type,
+        audio_bytes=audio_bytes,
+    )
+
+    model_name = get_groq_whisper_model_name()
+    endpoint = get_groq_whisper_endpoint()
+    timeout_seconds = get_groq_whisper_timeout_seconds()
+    iso_lang = _normalize_whisper_language(language)
+
+    form_data: dict[str, str] = {
+        "model": model_name,
+        "response_format": "verbose_json",
+    }
+    if iso_lang:
+        form_data["language"] = iso_lang
+
+    headers = {"Authorization": f"Bearer {api_key}"}
+    files = {"file": (safe_filename, audio_bytes, resolved_mime)}
+
+    t0 = time.time()
+    try:
+        resp = requests.post(
+            endpoint,
+            headers=headers,
+            files=files,
+            data=form_data,
+            timeout=timeout_seconds,
+        )
+    except requests.Timeout as exc:
+        logger.warning("Groq Whisper transcription timed out after %.1fs (model=%s).", timeout_seconds, model_name)
+        raise GroqTimeoutError(
+            f"Voice transcription timed out after {timeout_seconds:.0f}s. Please try a shorter recording or type your message."
+        ) from exc
+    except requests.RequestException as exc:
+        logger.warning("Groq Whisper network failure: %s", _redact_api_key(str(exc), api_key))
+        raise GroqServiceError(
+            "Unable to reach the transcription service right now. Please retry or type your message.",
+            status_code=502,
+            retryable=True,
+        ) from exc
+
+    status_code = int(getattr(resp, "status_code", 502))
+    if status_code >= 400:
+        err_detail = ""
+        try:
+            err_json = resp.json()
+            if isinstance(err_json, dict):
+                err_obj = err_json.get("error")
+                if isinstance(err_obj, dict):
+                    err_detail = str(err_obj.get("message") or "")
+                elif err_obj:
+                    err_detail = str(err_obj)
+        except Exception:
+            err_detail = ""
+        err_detail = _redact_api_key(err_detail, api_key)[:200]
+        logger.warning("Groq Whisper returned HTTP %s (model=%s): %s", status_code, model_name, err_detail or "error")
+
+        if status_code in (401, 403):
+            raise GroqAuthError("Transcription service authentication failed. Please contact the administrator.")
+        if status_code == 413:
+            raise GroqPayloadTooLargeError("Audio recording is too large for transcription. Please record a shorter clip.")
+        if status_code == 429:
+            raise GroqRateLimitError(
+                "Voice transcription rate limit reached. Please wait a few seconds before trying again or type your message."
+            )
+        if status_code in (408, 504):
+            raise GroqTimeoutError("Voice transcription timed out. Please try a shorter recording or type your message.")
+        if status_code == 400:
+            raise AudioValidationError(
+                "Audio could not be processed. Please try recording again in a supported format.",
+                status_code=400,
+            )
+        if status_code >= 500:
+            raise GroqUnavailableError("Voice transcription service is temporarily unavailable. Please retry or type your message.")
+        raise GroqServiceError("Voice transcription failed. Please retry or type your message.", status_code=502)
+
+    try:
+        payload = resp.json() if hasattr(resp, "json") else {}
+    except Exception as exc:
+        raise GroqServiceError("Transcription service returned an invalid response.", status_code=502) from exc
+
+    if not isinstance(payload, dict):
+        raise GroqServiceError("Transcription service returned an unexpected response format.", status_code=502)
+
+    text = str(payload.get("text") or "").strip()
+    detected_lang = payload.get("language") or iso_lang or None
+    raw_duration = payload.get("duration")
+    duration_seconds = None
+    if isinstance(raw_duration, (int, float)) and raw_duration >= 0:
+        duration_seconds = round(float(raw_duration), 2)
+
+    elapsed = round(time.time() - t0, 2)
+    logger.info(
+        "Groq Whisper transcription succeeded in %.2fs (model=%s, bytes=%d, chars=%d).",
+        elapsed,
+        model_name,
+        len(audio_bytes),
+        len(text),
+    )
+
+    return {
+        "text": text,
+        "transcription": text,
+        "model": model_name,
+        "language": detected_lang,
+        "duration_seconds": duration_seconds,
+        "provider": "groq_whisper",
+        "counted_as_llm_tokens": False,
+        "audio_persisted": False,
+    }

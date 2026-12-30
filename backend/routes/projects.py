@@ -279,12 +279,24 @@ def get_project_dashboard_summary(project_id):
         in_progress_tasks = sum(1 for t in tasks if t.get("status") in ("in_progress", "in_review"))
         completed_tasks = sum(1 for t in tasks if t.get("status") == "completed")
         delayed_tasks = sum(1 for t in tasks if t.get("is_delayed") or str(t.get("status", "")).lower() == "delayed")
+        task_completion_pct = round((completed_tasks / total_tasks) * 100.0, 1) if total_tasks else 0.0
 
+        total_milestones = len(milestones)
         completed_milestones = sum(1 for m in milestones if m.get("status") == "completed")
-        milestone_progress = (
-            round(sum(m.get("progress", 0) for m in milestones) / len(milestones))
-            if milestones
-            else (round((completed_tasks / total_tasks) * 100) if total_tasks else 0)
+        milestone_completion_pct = (
+            round((completed_milestones / total_milestones) * 100.0, 1) if total_milestones else 0.0
+        )
+        milestone_avg_progress = (
+            round(sum(m.get("progress", 0) for m in milestones) / total_milestones)
+            if total_milestones
+            else round(task_completion_pct)
+        )
+        # Canonical overall completion matches ProgressTrackingAgent & MilestoneService
+        overall_completion_pct = task_completion_pct if total_tasks > 0 else milestone_completion_pct
+        calculation_mode = (
+            "unweighted_task_ratio"
+            if total_tasks > 0
+            else ("milestone_ratio" if total_milestones > 0 else "zero_tasks")
         )
 
         # Combine recent task activity + agent executions into chronological activity feed
@@ -326,17 +338,22 @@ def get_project_dashboard_summary(project_id):
             "success": True,
             "data": {
                 "project": project,
+                "overall_completion_pct": overall_completion_pct,
+                "calculation_mode": calculation_mode,
                 "task_counts": {
                     "total": total_tasks,
                     "pending": pending_tasks,
                     "in_progress": in_progress_tasks,
                     "completed": completed_tasks,
                     "delayed": delayed_tasks,
+                    "completion_pct": task_completion_pct,
                 },
                 "milestone_stats": {
-                    "total": len(milestones),
+                    "total": total_milestones,
                     "completed": completed_milestones,
-                    "progress": milestone_progress,
+                    "completion_pct": milestone_completion_pct,
+                    "avg_progress": milestone_avg_progress,
+                    "progress": milestone_avg_progress,
                 },
                 "latest_feasibility": feas_doc,
                 "latest_scope": scope_doc,

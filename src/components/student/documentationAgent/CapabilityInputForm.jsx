@@ -483,7 +483,7 @@ export const CapabilityInputForm = ({
         {generating ? (
           <>
             <Loader2 className="w-4 h-4 animate-spin" />
-            <span>Generating with Shared Groq Pipeline...</span>
+            <span>Generating document...</span>
           </>
         ) : (
           <>

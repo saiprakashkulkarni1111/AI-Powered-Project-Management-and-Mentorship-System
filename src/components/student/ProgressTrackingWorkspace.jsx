@@ -524,17 +524,17 @@ export const ProgressTrackingWorkspace = () => {
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center">
                 <span className="text-2xl font-bold font-mono-tabular text-white">{pct}%</span>
-                <span className="text-[10px] text-[#94A3B8]">Complete</span>
+                <span className="text-[10px] text-[#94A3B8]">Tasks</span>
               </div>
             </div>
 
             <div className="space-y-1.5 min-w-0">
-              <p className="text-[11px] uppercase tracking-wider font-mono-tabular text-[#94A3B8]">Execution Summary</p>
+              <p className="text-[11px] uppercase tracking-wider font-mono-tabular text-[#94A3B8]">Task Execution Summary</p>
               <p className="text-sm font-semibold text-white">
-                {tStats.completed} of {tStats.total} Tasks Done
+                {tStats.completed} of {tStats.total} Tasks Done ({pct}%)
               </p>
               <p className="text-xs text-[#CBD5E1]">
-                {mStats.completed} of {mStats.total} Milestones Completed ({remainingMilestones} remaining)
+                Milestones: {mStats.completed} of {mStats.total} Completed ({mStats.completion_pct ?? 0}% • {remainingMilestones} left)
               </p>
               <p className="text-[11px] text-[#38BDF8]">
                 Planned Pace: {pva.planned_completion_pct ?? 0}% • Variance:{' '}
@@ -622,9 +622,15 @@ export const ProgressTrackingWorkspace = () => {
               <h3 className="text-sm font-semibold text-white flex items-center gap-2">
                 <Target className="w-4 h-4 text-[#10B981]" /> Completion Forecast
               </h3>
-              {forecast.is_preliminary && (
-                <Badge variant="amber" size="xs">Preliminary Estimate</Badge>
-              )}
+              {forecast.confidence === 'insufficient' || forecast.insufficient_data ? (
+                <Badge variant="amber" size="xs">Insufficient Data</Badge>
+              ) : forecast.confidence === 'low' || forecast.is_preliminary ? (
+                <Badge variant="amber" size="xs">Low Confidence</Badge>
+              ) : forecast.confidence === 'medium' ? (
+                <Badge variant="glacier" size="xs">Medium Confidence</Badge>
+              ) : forecast.confidence === 'high' ? (
+                <Badge variant="emerald" size="xs">High Confidence</Badge>
+              ) : null}
             </div>
 
             {forecast.available ? (
@@ -663,6 +669,11 @@ export const ProgressTrackingWorkspace = () => {
                     </span>
                   </div>
                 </div>
+                {forecast.confidence_reason && (
+                  <p className="text-[10px] text-amber-200/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1.5">
+                    {forecast.confidence_reason}
+                  </p>
+                )}
                 <p className="text-[11px] text-[#CBD5E1]">{forecast.calculation_explanation}</p>
                 {forecast.milestones_at_risk?.length > 0 && (
                   <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-200">
@@ -671,9 +682,30 @@ export const ProgressTrackingWorkspace = () => {
                 )}
               </div>
             ) : (
-              <div className="p-4 rounded-xl bg-white/[0.02] border border-dashed border-white/[0.1] text-xs text-[#94A3B8] space-y-1">
-                <p className="font-semibold text-white">Forecast Pending History</p>
-                <p>{forecast.reason || forecast.calculation_explanation}</p>
+              <div className="space-y-2.5 text-xs">
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.06]">
+                    <span className="text-[10px] text-[#94A3B8] block">Target Deadline</span>
+                    <span className="text-sm font-bold font-mono-tabular text-white">
+                      {forecast.confirmed_deadline || 'Not Set'}
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.06]">
+                    <span className="text-[10px] text-[#94A3B8] block">Observation Window</span>
+                    <span className="text-sm font-bold font-mono-tabular text-amber-300">
+                      {forecast.observed_elapsed_days ?? 0}d / {forecast.min_observation_days ?? 7}d min
+                    </span>
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-amber-500/5 border border-dashed border-amber-500/30 text-[#CBD5E1] space-y-1">
+                  <p className="font-semibold text-amber-200">Insufficient History for Reliable Forecast</p>
+                  <p className="text-[11px] leading-relaxed">{forecast.reason || forecast.calculation_explanation}</p>
+                  {(forecast.remaining_tasks > 0 || forecast.remaining_milestones > 0) && (
+                    <p className="text-[10px] font-mono-tabular text-[#94A3B8] pt-1">
+                      Remaining: {forecast.remaining_tasks ?? 0} task(s) • {forecast.remaining_milestones ?? 0} milestone(s)
+                    </p>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -1018,7 +1050,7 @@ export const ProgressTrackingWorkspace = () => {
           {aiInsights?.insights && (
             <div className="p-3.5 rounded-xl bg-[#00F2FE]/10 border border-[#00F2FE]/30 space-y-2 text-xs">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-[#00F2FE]">Groq Executive Insight</span>
+                <span className="font-semibold text-[#00F2FE]">AI Executive Insight</span>
                 <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
                   {aiInsights.model_used} • {aiInsights.token_usage?.total_tokens ?? 0} tokens
                 </span>

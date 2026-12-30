@@ -459,6 +459,8 @@ class ProgressTrackingAgent:
                 "due_date": due_str,
                 "completed_at": format_date(t.get("completed_at")) if t.get("completed_at") else None,
                 "weight": w,
+                "estimated_hours": t.get("estimated_hours"),
+                "duration_days": t.get("duration_days"),
                 "week_number": t.get("week_number"),
                 "assigned_to": t.get("assigned_to"),
                 "assignee": t.get("assignee"),
@@ -744,6 +746,69 @@ class ProgressTrackingAgent:
             },
         }
 
+    def _estimate_dependency_chain_days(self, enriched_tasks: list[dict[str, Any]]) -> tuple[int, int]:
+        """Return (longest_chain_length, min_effort_days_floor) across incomplete tasks."""
+        incomplete = [t for t in enriched_tasks if t.get("status") != "Completed"]
+        if not incomplete:
+            return 0, 0
+        by_key: dict[str, dict[str, Any]] = {}
+        for t in incomplete:
+            by_key[t["id"]] = t
+            title_k = str(t.get("title") or "").strip().lower()
+            if title_k:
+                by_key[title_k] = t
+
+        def _task_days(task: dict[str, Any]) -> float:
+            dur = task.get("duration_days")
+            if isinstance(dur, (int, float)) and dur > 0:
+                return float(dur)
+            hrs = task.get("estimated_hours")
+            if isinstance(hrs, (int, float)) and hrs > 0:
+                return max(1.0, float(hrs) / 3.0)
+            return 0.0
+
+        memo_len: dict[str, int] = {}
+        memo_days: dict[str, float] = {}
+        visiting: set[str] = set()
+
+        def _dfs(tid: str) -> tuple[int, float]:
+            if tid in memo_len:
+                return memo_len[tid], memo_days[tid]
+            if tid in visiting:
+                return 0, 0.0
+            visiting.add(tid)
+            task = by_key.get(tid)
+            best_len = 0
+            best_days = 0.0
+            if task:
+                for dep_ref in task.get("dependencies") or []:
+                    dep = by_key.get(str(dep_ref).strip()) or by_key.get(str(dep_ref).strip().lower())
+                    if dep and dep["id"] != tid:
+                        clen, cdays = _dfs(dep["id"])
+                        if clen > best_len:
+                            best_len = clen
+                        if cdays > best_days:
+                            best_days = cdays
+                own_days = _task_days(task)
+                res_len = best_len + 1
+                res_days = best_days + own_days
+            else:
+                res_len, res_days = 0, 0.0
+            visiting.remove(tid)
+            memo_len[tid] = res_len
+            memo_days[tid] = res_days
+            return res_len, res_days
+
+        max_len = 0
+        max_days = 0.0
+        for t in incomplete:
+            clen, cdays = _dfs(t["id"])
+            if clen > max_len:
+                max_len = clen
+            if cdays > max_days:
+                max_days = cdays
+        return max_len, int(round(max_days)) if max_days > 0 else 0
+
     def _forecast_completion(
         self,
         *,
@@ -751,25 +816,53 @@ class ProgressTrackingAgent:
         task_stats: dict[str, Any],
         planned_vs_actual: dict[str, Any],
         enriched_milestones: Optional[list[dict[str, Any]]] = None,
+        enriched_tasks: Optional[list[dict[str, Any]]] = None,
         snapshot_count: int = 0,
         reference_date: Optional[date] = None,
     ) -> dict[str, Any]:
         today = today_utc(reference_date)
         confirmed_deadline = planned_vs_actual.get("deadline")
-        total = task_stats["total"]
-        completed = task_stats["completed"]
+        total = int(task_stats["total"])
+        completed = int(task_stats["completed"])
         remaining = max(0, total - completed)
+        total_duration_days = planned_vs_actual.get("total_duration_days")
+        if total_duration_days is None:
+            dur_w = project_doc.get("duration_weeks") or project_doc.get("total_weeks")
+            if isinstance(dur_w, (int, float)) and dur_w > 0:
+                total_duration_days = int(dur_w) * 7
+
+        milestones_list = enriched_milestones or []
+        remaining_milestones = sum(1 for m in milestones_list if m.get("status") != "Completed")
+        unmodeled_milestones = sum(
+            1
+            for m in milestones_list
+            if m.get("status") != "Completed"
+            and (m.get("total_tasks", 0) == 0 or m.get("total_tasks", 0) == m.get("completed_tasks", 0))
+        )
+
+        at_risk_ms_early = [
+            {"id": m["id"], "title": m["title"], "deadline": m.get("deadline"), "reason": "Overdue or blocked tasks"}
+            for m in milestones_list
+            if m.get("status") != "Completed"
+            and (m.get("is_overdue") or (m.get("overdue_tasks") or 0) > 0 or (m.get("blocked_tasks") or 0) > 0)
+        ]
 
         if total == 0:
             return {
                 "available": False,
                 "is_forecast": True,
                 "is_preliminary": True,
+                "insufficient_data": True,
+                "confidence": "insufficient",
+                "confidence_reason": "No tasks exist yet to establish a completion baseline.",
                 "estimated_completion_date": None,
                 "confirmed_deadline": confirmed_deadline,
                 "weekly_velocity_tasks": None,
                 "estimated_delay_days": None,
                 "schedule_variance_days": None,
+                "remaining_tasks": 0,
+                "remaining_milestones": remaining_milestones,
+                "total_duration_days": total_duration_days,
                 "milestones_at_risk": [],
                 "calculation_explanation": "No tasks exist yet to compute task completion velocity.",
                 "reason": "No tasks exist yet to generate a completion forecast.",
@@ -780,6 +873,9 @@ class ProgressTrackingAgent:
                 "available": True,
                 "is_forecast": True,
                 "is_preliminary": False,
+                "insufficient_data": False,
+                "confidence": "high",
+                "confidence_reason": f"All {total} task(s) are completed.",
                 "estimated_completion_date": today.isoformat(),
                 "confirmed_deadline": confirmed_deadline,
                 "velocity_tasks_per_day": None,
@@ -788,49 +884,128 @@ class ProgressTrackingAgent:
                 "estimated_delay_days": 0,
                 "schedule_variance_days": 0,
                 "days_variance_from_deadline": 0,
+                "remaining_tasks": 0,
+                "remaining_milestones": remaining_milestones,
+                "total_duration_days": total_duration_days,
                 "milestones_at_risk": [],
-                "calculation_explanation": f"All {total} task(s) are completed.",
+                "calculation_explanation": (
+                    f"All {total} task(s) are completed."
+                    + (f" Note: {remaining_milestones} milestone(s) are still marked incomplete." if remaining_milestones > 0 else "")
+                ),
                 "note": "Project tasks are 100% completed.",
             }
 
-        elapsed = max(1, int(planned_vs_actual.get("elapsed_days") or 0))
-        if completed == 0 or elapsed <= 0:
-            at_risk_ms = [
-                {"id": m["id"], "title": m["title"], "deadline": m.get("deadline"), "reason": "Overdue or blocked tasks"}
-                for m in (enriched_milestones or [])
-                if m.get("status") != "Completed" and (m.get("is_overdue") or (m.get("overdue_tasks") or 0) > 0 or (m.get("blocked_tasks") or 0) > 0)
-            ]
+        raw_elapsed = int(planned_vs_actual.get("elapsed_days") or 0)
+        elapsed = max(1, raw_elapsed)
+
+        # Require a sensible minimum observation period before projecting completion dates.
+        if total_duration_days is not None and total_duration_days >= 21:
+            min_observation_days = 7
+        elif total_duration_days is not None and total_duration_days >= 7:
+            min_observation_days = 3
+        else:
+            min_observation_days = 1
+
+        if completed == 0 or raw_elapsed <= 0 or raw_elapsed < min_observation_days:
+            duration_label = (
+                f"{total_duration_days}-day ({round(total_duration_days / 7)}‑week)"
+                if total_duration_days and total_duration_days >= 14
+                else (f"{total_duration_days}-day" if total_duration_days else "scheduled")
+            )
+            if completed == 0:
+                reason = "Insufficient historical completion data (0 completed tasks) to generate a reliable forecast yet."
+                explanation = "0 completed tasks recorded yet; complete at least 1 task over multiple days to calculate observed velocity."
+            else:
+                reason = (
+                    f"Insufficient observation window: only {max(1, raw_elapsed)} elapsed day(s) recorded "
+                    f"for a {duration_label} project. At least {min_observation_days} elapsed days are required "
+                    f"before projecting a reliable completion date."
+                )
+                explanation = (
+                    f"{completed} of {total} task(s) completed during the first {max(1, raw_elapsed)} day(s) "
+                    f"({remaining} task(s) and {remaining_milestones} milestone(s) remain). "
+                    f"Early-project bursts over <{min_observation_days} days skew completion velocity, so the confirmed deadline is shown instead."
+                )
             return {
                 "available": False,
                 "is_forecast": True,
                 "is_preliminary": True,
+                "insufficient_data": True,
+                "confidence": "insufficient",
+                "confidence_reason": reason,
                 "estimated_completion_date": None,
                 "confirmed_deadline": confirmed_deadline,
-                "weekly_velocity_tasks": 0.0,
+                "weekly_velocity_tasks": None,
+                "observed_weekly_velocity_tasks": round((completed / float(elapsed)) * 7.0, 2) if completed > 0 else 0.0,
+                "observed_elapsed_days": raw_elapsed,
+                "min_observation_days": min_observation_days,
+                "total_duration_days": total_duration_days,
+                "remaining_tasks": remaining,
+                "remaining_milestones": remaining_milestones,
+                "estimated_remaining_days": None,
                 "estimated_delay_days": None,
                 "schedule_variance_days": None,
-                "milestones_at_risk": at_risk_ms,
-                "calculation_explanation": "0 completed tasks recorded yet; complete at least 1 task to calculate observed velocity.",
-                "reason": "Insufficient historical completion data (0 completed tasks) to generate a reliable forecast yet.",
+                "milestones_at_risk": at_risk_ms_early,
+                "calculation_explanation": explanation,
+                "reason": reason,
+                "note": (
+                    "Forecast withheld until enough execution history accumulates to avoid "
+                    "misleading early-project estimates. Not a guaranteed deadline."
+                ),
             }
 
+        # Effort-weighted velocity when tasks carry explicit weights or estimated_hours
+        tasks_list = enriched_tasks or []
+        effort_basis = "task_count"
+        distinct_completion_days = len({t.get("completed_at") for t in tasks_list if t.get("completed_at")})
+        chain_len, dep_days_floor = self._estimate_dependency_chain_days(tasks_list) if tasks_list else (0, 0)
+
+        has_explicit_weights = any(float(t.get("weight") or 1.0) != 1.0 for t in tasks_list)
+        has_hours = any(isinstance(t.get("estimated_hours"), (int, float)) and float(t["estimated_hours"]) > 0 for t in tasks_list)
+
         velocity = completed / float(elapsed)
+        raw_est_days = remaining / velocity if velocity > 0 else 0.0
+
+        if tasks_list and has_explicit_weights:
+            done_w = sum(float(t.get("weight") or 1.0) for t in tasks_list if t.get("status") == "Completed")
+            rem_w = sum(float(t.get("weight") or 1.0) for t in tasks_list if t.get("status") != "Completed")
+            if done_w > 0:
+                effort_basis = "weighted"
+                raw_est_days = rem_w / (done_w / float(elapsed))
+        elif tasks_list and has_hours:
+            done_h = sum(float(t.get("estimated_hours") or 0.0) for t in tasks_list if t.get("status") == "Completed")
+            rem_h = sum(float(t.get("estimated_hours") or 0.0) for t in tasks_list if t.get("status") != "Completed")
+            if done_h > 0 and rem_h > 0:
+                effort_basis = "estimated_hours"
+                raw_est_days = rem_h / (done_h / float(elapsed))
+
         if velocity <= 0:
             return {
                 "available": False,
                 "is_forecast": True,
                 "is_preliminary": True,
+                "insufficient_data": True,
+                "confidence": "insufficient",
+                "confidence_reason": "Observed velocity is zero tasks/day.",
                 "estimated_completion_date": None,
                 "confirmed_deadline": confirmed_deadline,
                 "weekly_velocity_tasks": 0.0,
                 "estimated_delay_days": None,
                 "schedule_variance_days": None,
-                "milestones_at_risk": [],
+                "remaining_tasks": remaining,
+                "remaining_milestones": remaining_milestones,
+                "total_duration_days": total_duration_days,
+                "milestones_at_risk": at_risk_ms_early,
                 "calculation_explanation": "Observed velocity is 0 tasks/day.",
                 "reason": "Current task completion velocity is zero.",
             }
 
-        est_days_needed = max(1, round(remaining / velocity))
+        est_days_needed = max(1, round(raw_est_days))
+        applied_dep_floor = False
+        if dep_days_floor > est_days_needed:
+            est_days_needed = dep_days_floor
+            applied_dep_floor = True
+
         est_date = today + timedelta(days=est_days_needed)
         days_var = None
         if confirmed_deadline:
@@ -841,7 +1016,7 @@ class ProgressTrackingAgent:
                 pass
 
         at_risk_ms = []
-        for m in enriched_milestones or []:
+        for m in milestones_list:
             if m.get("status") == "Completed":
                 continue
             reasons = []
@@ -862,12 +1037,77 @@ class ProgressTrackingAgent:
                     "reason": "; ".join(reasons),
                 })
 
-        is_preliminary = completed < 2 or snapshot_count < 2
+        # Determine forecast confidence honestly
+        confidence_notes: list[str] = []
+        early_burst = bool(
+            total_duration_days
+            and total_duration_days >= 28
+            and elapsed < 14
+            and est_days_needed < total_duration_days * 0.25
+            and remaining_milestones >= 2
+        )
+        if completed < 3:
+            confidence_notes.append(f"only {completed} completed task(s)")
+        if total_duration_days and total_duration_days >= 28 and elapsed < 14:
+            confidence_notes.append(f"only {elapsed} elapsed day(s) of {total_duration_days}")
+        if snapshot_count < 2 and distinct_completion_days < 2:
+            confidence_notes.append("limited multi-day history")
+        if unmodeled_milestones > 0:
+            confidence_notes.append(f"{unmodeled_milestones} remaining milestone(s) lack open tasks")
+        if early_burst:
+            confidence_notes.append("early execution pace may overstate long-term velocity")
+
+        if completed < 3 or (total_duration_days and total_duration_days >= 28 and elapsed < 14) or early_burst or (snapshot_count < 2 and distinct_completion_days < 2):
+            confidence = "low"
+        elif elapsed >= 28 and completed >= 5 and (snapshot_count >= 4 or distinct_completion_days >= 3) and unmodeled_milestones == 0:
+            confidence = "high"
+        else:
+            confidence = "medium"
+
+        is_preliminary = confidence == "low"
         weekly_vel = round(velocity * 7.0, 2)
+        confidence_reason = (
+            f"Low confidence: {', '.join(confidence_notes)}."
+            if confidence == "low" and confidence_notes
+            else (
+                "Medium confidence based on multi-week execution history."
+                if confidence == "medium"
+                else "High confidence based on sustained multi-week history and task tracking."
+            )
+        )
+
+        basis_label = (
+            "effort-weighted tasks"
+            if effort_basis == "weighted"
+            else ("estimated hours" if effort_basis == "estimated_hours" else "task count")
+        )
+        explanation_parts = [
+            f"{completed} completed task(s) across {elapsed} elapsed day(s) = {velocity:.2f} tasks/day ({weekly_vel:.1f}/week, basis: {basis_label}).",
+            f"{remaining} remaining task(s) estimate ~{est_days_needed} day(s).",
+        ]
+        if applied_dep_floor:
+            explanation_parts.append(f"Dependency chain ({chain_len} sequential task(s)) sets a {dep_days_floor}-day minimum floor.")
+        if remaining_milestones > 0:
+            explanation_parts.append(f"{remaining_milestones} milestone(s) remain incomplete.")
+        if is_preliminary:
+            explanation_parts.append("Preliminary estimate until more multi-day history accumulates.")
+
         return {
             "available": True,
             "is_forecast": True,
             "is_preliminary": is_preliminary,
+            "insufficient_data": False,
+            "confidence": confidence,
+            "confidence_reason": confidence_reason,
+            "effort_basis": effort_basis,
+            "dependency_chain_length": chain_len,
+            "dependency_floor_applied": applied_dep_floor,
+            "observed_elapsed_days": elapsed,
+            "min_observation_days": min_observation_days,
+            "total_duration_days": total_duration_days,
+            "remaining_tasks": remaining,
+            "remaining_milestones": remaining_milestones,
+            "unmodeled_milestones_remaining": unmodeled_milestones,
             "estimated_completion_date": est_date.isoformat(),
             "confirmed_deadline": confirmed_deadline,
             "velocity_tasks_per_day": round(velocity, 3),
@@ -877,11 +1117,7 @@ class ProgressTrackingAgent:
             "schedule_variance_days": days_var,
             "days_variance_from_deadline": days_var,
             "milestones_at_risk": at_risk_ms,
-            "calculation_explanation": (
-                f"{completed} completed task(s) across {elapsed} elapsed day(s) = {velocity:.2f} tasks/day "
-                f"({weekly_vel:.1f}/week). {remaining} remaining task(s) estimate ~{est_days_needed} day(s)."
-                + (" Preliminary estimate until more completion history accumulates." if is_preliminary else "")
-            ),
+            "calculation_explanation": " ".join(explanation_parts),
             "note": (
                 "Forecast estimate based on historical task completion velocity; "
                 "this is an estimate and not a guaranteed deadline."
@@ -969,6 +1205,7 @@ class ProgressTrackingAgent:
             task_stats=metrics["task_stats"],
             planned_vs_actual=planned_vs_actual,
             enriched_milestones=enriched_milestones,
+            enriched_tasks=enriched_tasks,
             snapshot_count=len(snapshots),
             reference_date=today,
         )
@@ -1040,9 +1277,13 @@ class ProgressTrackingAgent:
         ]
         real_last_updated = max((ts for ts in timestamps if "T" in ts), default=utc_now().isoformat())
 
+        from services.skill_assessment_service import build_student_skill_context
+        student_skill_ctx = build_student_skill_context(self.db, student_id_val)
+
         evaluation = {
             "project_id": pid,
             "project_title": project_doc.get("project_title") or project_doc.get("title") or "Untitled Project",
+            "student_skill_profile": student_skill_ctx,
             "evaluated_at": utc_now().isoformat(),
             "last_updated_at": real_last_updated,
             "overall_completion_pct": metrics["overall_completion_pct"],
@@ -2103,16 +2344,22 @@ class ProgressTrackingAgent:
         )
         with tracker_cm as tok:
             with token_call_stage("progress_ai_insights", agent="progress_tracking_agent"):
-                raw_text, usage, model_used = generate_structured_completion_with_usage(
-                    sys_prompt,
-                    json.dumps(compact_payload),
+                from services.llm_provider_router import call_routed_structured_legacy
+                raw_text, usage, model_used = call_routed_structured_legacy(
+                    agent="progress_tracking_agent",
+                    system_instruction=sys_prompt,
+                    user_content=json.dumps(compact_payload),
                     max_completion_tokens=480,
                     reasoning_effort="low",
+                    notify_active_tracker=True,
                 )
             if tok is not None and tok.usage.get("calls", 0) == 0 and usage:
                 u_copy = dict(usage)
-                u_copy.setdefault("calls", 1)
-                u_copy.setdefault("usage_available", True)
+                if not u_copy.get("calls"):
+                    u_copy["calls"] = 1
+                    u_copy["llm_call_count"] = 1
+                if not u_copy.get("usage_available") and (u_copy.get("total_tokens") or u_copy.get("prompt_tokens")):
+                    u_copy["usage_available"] = True
                 tok.add_call(u_copy, model_name=model_used)
 
         try:

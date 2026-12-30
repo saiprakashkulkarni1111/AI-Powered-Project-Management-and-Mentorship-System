@@ -1,4 +1,4 @@
-"""LLM connectivity & compatibility shim tests (Groq primary + opt-in live Gemini check)."""
+"""LLM connectivity & dual-provider compatibility tests (Gemini + Groq + router)."""
 
 import json
 import os
@@ -11,15 +11,67 @@ if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
 from config import Config  # noqa: E402
-from services import gemini_service, groq_service  # noqa: E402
+from services import gemini_service, groq_service, llm_provider_router, llm_types  # noqa: E402
+from services.providers import gemini_provider  # noqa: E402
 
 
-def test_legacy_gemini_shim_delegates_to_groq():
-    """Offline check verifying backwards-compatibility shim maps cleanly to Groq without requiring Gemini config."""
-    assert gemini_service.get_gemini_client is groq_service.get_groq_client
-    assert gemini_service.GeminiAuthError is groq_service.GroqAuthError
-    assert gemini_service.generate_structured_completion is groq_service.generate_structured_completion
-    assert gemini_service.generate_structured_completion_with_usage is groq_service.generate_structured_completion_with_usage
+def test_legacy_gemini_shim_delegates_to_groq(monkeypatch):
+    """Offline check verifying legacy gemini_service wraps the Gemini provider and dual-provider router."""
+    # Gemini compatibility exports resolve to the real Gemini provider implementation
+    assert gemini_service.get_gemini_client is gemini_provider.get_gemini_client
+    assert gemini_service.get_gemini_api_key is gemini_provider.get_gemini_api_key
+    assert gemini_service.get_gemini_model_name is gemini_provider.get_gemini_model_name
+    assert gemini_service.is_gemini_configured is gemini_provider.is_configured
+
+    # Legacy Gemini compatibility functions remain available and distinct from Groq
+    assert callable(gemini_service.generate_structured_completion)
+    assert callable(gemini_service.generate_structured_completion_with_usage)
+    assert gemini_service.get_gemini_client is not groq_service.get_groq_client
+    assert gemini_service.generate_structured_completion is not groq_service.generate_structured_completion
+    assert gemini_service.generate_structured_completion_with_usage is not groq_service.generate_structured_completion_with_usage
+
+    # Legacy Gemini exception aliases resolve to provider-independent LLM types
+    assert gemini_service.GeminiAuthError is llm_types.LLMAuthError
+    assert gemini_service.GeminiRateLimitError is llm_types.LLMRateLimitError
+    assert gemini_service.GeminiServiceError is llm_types.LLMProviderError
+    assert gemini_service.GeminiTimeoutError is llm_types.LLMTimeoutError
+    assert gemini_service.GeminiUnavailableError is llm_types.LLMUnavailableError
+
+    # Gemini completion compatibility functions delegate through the centralized LLM router
+    assert gemini_service.call_routed_structured_legacy is llm_provider_router.call_routed_structured_legacy
+    captured = {}
+
+    def _fake_routed(**kwargs):
+        captured.update(kwargs)
+        return '{"status": "ok"}', {"total_tokens": 0, "calls": 0}, "mock-model"
+
+    monkeypatch.setattr(gemini_service, "call_routed_structured_legacy", _fake_routed)
+    text = gemini_service.generate_structured_completion(
+        system_instruction="sys",
+        user_content="usr",
+        model_name="gemini-test-model",
+        temperature=0.1,
+    )
+    assert text == '{"status": "ok"}'
+    assert captured["agent"] == "feasibility_agent"
+    assert captured["system_instruction"] == "sys"
+    assert captured["user_content"] == "usr"
+    assert captured["model_name"] == "gemini-test-model"
+    assert captured["temperature"] == 0.1
+
+    raw_text, usage, model_used = gemini_service.generate_structured_completion_with_usage(
+        system_instruction="sys2",
+        user_content="usr2",
+    )
+    assert raw_text == '{"status": "ok"}'
+    assert usage == {"total_tokens": 0, "calls": 0}
+    assert model_used == "mock-model"
+    assert captured["agent"] == "feasibility_agent"
+
+    # Groq service remains independently available with a non-empty configured model
+    assert callable(groq_service.get_groq_client)
+    assert callable(groq_service.generate_structured_completion)
+    assert issubclass(groq_service.GroqAuthError, groq_service.GroqServiceError)
     assert isinstance(Config.GROQ_MODEL, str) and len(Config.GROQ_MODEL.strip()) > 0
 
 

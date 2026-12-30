@@ -151,7 +151,7 @@ export const ProjectBlueprint = () => {
   }, [blueprintGenerating]);
 
   const getPhaseDescription = (seconds) => {
-    if (seconds < 6) return 'Connecting to Groq AI (Llama 3.3 70B) & validating inputs...';
+    if (seconds < 6) return 'Connecting to AI Feasibility Engine & validating inputs...';
     if (seconds < 16) return 'Synthesizing technical viability, constraints & skill gaps...';
     if (seconds < 30) return 'Evaluating academic timeline, budget & resource dependencies...';
     return 'Finalizing structured verdict and recording to MongoDB Atlas...';
@@ -470,7 +470,7 @@ export const ProjectBlueprint = () => {
                           </span>
                         )}
                       </div>
-                      <span className="font-bold text-emerald-400 font-mono-tabular">
+                      <span className={`font-bold font-mono-tabular ${getScoreColor(item.feasibility_score)}`}>
                         {item.feasibility_score !== null ? `${item.feasibility_score}/10` : 'Vague'}
                       </span>
                     </div>
@@ -806,7 +806,7 @@ export const ProjectBlueprint = () => {
             >
               <Sparkles className="w-4 h-4" />
               {blueprintGenerating
-                ? 'Running Groq Feasibility Agent...'
+                ? 'Running Feasibility Agent...'
                 : (isReanalysis || projectBlueprint || activeReport)
                 ? `Re-analyze Feasibility & Update Blueprint (v${(activeReport?.reportVersion || projectBlueprint?.reportVersion || 1) + 1})`
                 : 'Evaluate Feasibility & Generate Blueprint'}
@@ -852,7 +852,7 @@ export const ProjectBlueprint = () => {
                       : activeWorkflow?.workflow_status === 'awaiting_clarification' || activeWorkflow?.workflow_status === 'awaiting_confirmation'
                       ? 'sky'
                       : activeWorkflow?.workflow_status === 'failed' || activeWorkflow?.workflow_status === 'paused_not_feasible'
-                      ? 'rose'
+                      ? 'coral'
                       : 'slate'
                   }
                   size="xs"
@@ -1169,7 +1169,7 @@ export const ProjectBlueprint = () => {
                   ) : projectBlueprint?.isCached ? (
                     <Badge variant="amber" size="xs">CACHED SUBMISSION (MONGODB)</Badge>
                   ) : (
-                    <Badge variant="emerald" size="xs">LIVE ANALYSIS (GROQ AI)</Badge>
+                    <Badge variant="emerald" size="xs">LIVE ANALYSIS</Badge>
                   )}
                   {(activeReport.createdAt || projectBlueprint?.generatedAt) && (
                     <span className="text-[10px] text-[#94A3B8] font-mono-tabular">

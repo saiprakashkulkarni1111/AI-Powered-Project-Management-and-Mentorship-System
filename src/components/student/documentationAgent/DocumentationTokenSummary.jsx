@@ -15,7 +15,7 @@ export const DocumentationTokenSummary = ({ activeDocument, tokenUsage }) => {
           Documentation Token Analytics
         </span>
         <Badge variant="cyan" size="xs">
-          Groq Shared Telemetry
+          AI Token Telemetry
         </Badge>
       </div>
 

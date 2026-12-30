@@ -87,7 +87,15 @@ def _register_user(client, name: str, email: str):
         },
     )
     assert res.status_code == 201, res.get_json()
-    return res.get_json()["user"]
+    user_obj = res.get_json()["user"]
+    from services.mongodb_service import get_mongo_db
+    mdb = get_mongo_db()
+    if mdb is not None:
+        mdb[Config.MONGODB_COLLECTION_USERS].update_one(
+            {"id": str(user_obj["id"])},
+            {"$set": {"onboarding_completed": True, "onboarding_status": "completed"}},
+        )
+    return user_obj
 
 
 def _seed_project(client, db, student_id: str, title: str = "Automated Defect Detector") -> str:

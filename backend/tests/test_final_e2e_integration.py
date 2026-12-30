@@ -60,7 +60,16 @@ def _register_and_login(client, name: str, email: str, password: str = "StrongPa
         },
     )
     assert reg.status_code == 201, reg.get_json()
-    return reg.get_json()["user"]
+    user_obj = reg.get_json()["user"]
+    from config import Config as _Cfg
+    from services.mongodb_service import get_mongo_db
+    mdb = get_mongo_db()
+    if mdb is not None:
+        mdb[_Cfg.MONGODB_COLLECTION_USERS].update_one(
+            {"id": str(user_obj["id"])},
+            {"$set": {"onboarding_completed": True, "onboarding_status": "completed"}},
+        )
+    return user_obj
 
 
 def test_agent_registry_reflects_final_integration_state():

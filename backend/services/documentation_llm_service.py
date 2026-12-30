@@ -24,10 +24,12 @@ from services.groq_service import (
     GroqServiceError,
     GroqTimeoutError,
     GroqUnavailableError,
-    generate_structured_completion_with_usage,
+    generate_structured_completion_with_usage as _default_doc_generate_structured,
     get_groq_api_key,
     get_groq_model_name,
 )
+
+generate_structured_completion_with_usage = _default_doc_generate_structured
 from services.token_budget_manager import (
     estimate_messages_tokens,
     get_cumulative_tpm_tracker,
@@ -153,38 +155,91 @@ def generate_documentation_completion(
     temperature: float = 0.2,
     preferred_max_completion: Optional[int] = None,
 ) -> DocumentationLLMResponse:
-    """Executes one structured JSON completion via shared Groq service within TPM limits."""
-    resolved_model = str(model_name or get_documentation_llm_model()).strip()
-    est_prompt, max_comp = compute_documentation_completion_budget(
-        system_instruction=system_instruction,
-        user_content=user_content,
-        preferred_max=preferred_max_completion,
+    """Executes one structured JSON completion via provider router (Gemini primary, Groq fallback).
+
+    Groq-specific cumulative TPM budgeting is enforced strictly when Groq is actually selected
+    for the call — Gemini requests are never blocked by Groq TPM capacity.
+    """
+    use_legacy_hook = generate_structured_completion_with_usage is not _default_doc_generate_structured
+    from services.llm_provider_router import get_agent_provider_chain, route_structured_completion
+    from services.llm_types import (
+        LLMAuthError as RouterAuthError,
+        LLMProviderError as RouterProviderError,
+        LLMRateLimitError as RouterRateLimitError,
+        LLMTimeoutError as RouterTimeoutError,
+        LLMUnavailableError as RouterUnavailableError,
     )
 
-    tpm_limit = get_groq_tpm_limit()
-    est_total = est_prompt + max_comp
-    tracker = get_cumulative_tpm_tracker()
-    wait_sec = tracker.seconds_until_capacity(est_total, tpm_limit)
-    max_wait = get_rate_limit_max_wait_seconds()
-    if wait_sec > 0:
-        if wait_sec <= max_wait:
-            time.sleep(wait_sec)
-        else:
-            raise DocumentationLLMRateLimitError(
-                f"Shared Groq TPM capacity near limit ({tpm_limit} TPM); wait ~{wait_sec:.1f}s or retry incomplete sections."
-            )
+    chain = ["groq"] if use_legacy_hook else get_agent_provider_chain("documentation_agent")
+    selected_primary = chain[0] if chain else "groq"
+    resolved_model = str(model_name or (get_documentation_llm_model() if selected_primary == "groq" else Config.GEMINI_MODEL)).strip()
 
-    t0 = time.perf_counter()
-    try:
-        raw_text, usage, used_model = generate_structured_completion_with_usage(
+    if selected_primary == "groq":
+        est_prompt, max_comp = compute_documentation_completion_budget(
             system_instruction=system_instruction,
             user_content=user_content,
-            model_name=resolved_model,
-            temperature=temperature,
-            max_completion_tokens=max_comp,
-            reasoning_effort=get_effective_reasoning_effort(resolved_model),
-            notify_active_tracker=True,
+            preferred_max=preferred_max_completion,
         )
+        tpm_limit = get_groq_tpm_limit()
+        est_total = est_prompt + max_comp
+        tracker = get_cumulative_tpm_tracker()
+        wait_sec = tracker.seconds_until_capacity(est_total, tpm_limit)
+        max_wait = get_rate_limit_max_wait_seconds()
+        if wait_sec > 0:
+            if wait_sec <= max_wait:
+                time.sleep(wait_sec)
+            else:
+                raise DocumentationLLMRateLimitError(
+                    f"Shared Groq TPM capacity near limit ({tpm_limit} TPM); wait ~{wait_sec:.1f}s or retry incomplete sections."
+                )
+    else:
+        # Gemini-primary request: do NOT apply Groq 8000 TPM cap!
+        configured_max = get_documentation_max_completion_tokens()
+        max_comp = (
+            min(int(preferred_max_completion), max(configured_max, int(getattr(Config, "GEMINI_DEFAULT_MAX_OUTPUT_TOKENS", 4096))))
+            if preferred_max_completion is not None
+            else configured_max
+        )
+
+    actual_provider = selected_primary
+    thoughts_tokens = 0
+    t0 = time.perf_counter()
+    try:
+        if use_legacy_hook:
+            raw_text, usage, used_model = generate_structured_completion_with_usage(
+                system_instruction=system_instruction,
+                user_content=user_content,
+                model_name=resolved_model,
+                temperature=temperature,
+                max_completion_tokens=max_comp,
+                reasoning_effort=get_effective_reasoning_effort(resolved_model),
+            )
+        else:
+            llm_resp = route_structured_completion(
+                agent="documentation_agent",
+                system_instruction=system_instruction,
+                user_content=user_content,
+                model_name=model_name,
+                temperature=temperature,
+                max_completion_tokens=max_comp,
+                reasoning_effort=get_effective_reasoning_effort(resolved_model) if selected_primary == "groq" else None,
+                notify_active_tracker=True,
+            )
+            raw_text = llm_resp.text
+            usage = llm_resp.usage
+            used_model = llm_resp.model
+            actual_provider = llm_resp.provider
+            thoughts_tokens = int(usage.get("reasoning_tokens") or 0)
+    except RouterAuthError as exc:
+        raise DocumentationLLMAuthError(str(exc)) from exc
+    except RouterRateLimitError as exc:
+        raise DocumentationLLMRateLimitError(str(exc)) from exc
+    except RouterTimeoutError as exc:
+        raise DocumentationLLMTimeoutError(str(exc)) from exc
+    except RouterUnavailableError as exc:
+        raise DocumentationLLMUnavailableError(str(exc)) from exc
+    except RouterProviderError as exc:
+        raise DocumentationLLMError(str(exc), status_code=int(getattr(exc, "status_code", 502) or 502)) from exc
     except GroqAuthError as exc:
         raise DocumentationLLMAuthError(str(exc)) from exc
     except GroqPayloadTooLargeError as exc:
@@ -206,10 +261,10 @@ def generate_documentation_completion(
     return DocumentationLLMResponse(
         text=raw_text,
         model=used_model or resolved_model,
-        provider="groq",
+        provider=actual_provider,
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
-        thoughts_tokens=0,
+        thoughts_tokens=thoughts_tokens,
         total_tokens=total_tokens,
         latency_ms=latency_ms,
     )

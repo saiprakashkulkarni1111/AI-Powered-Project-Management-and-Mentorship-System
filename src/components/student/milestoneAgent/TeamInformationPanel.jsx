@@ -147,7 +147,7 @@ export const TeamInformationPanel = ({
               </h3>
               <p className="text-xs text-[#94A3B8] mt-0.5">
                 Enter team member names, existing skills, and optional roles or responsibilities.
-                Groq AI allocates tasks solely using these existing skills—solo 1-member projects are
+                Allocates tasks solely using these existing skills—solo 1-member projects are
                 fully supported.
               </p>
             </div>
@@ -267,7 +267,7 @@ export const TeamInformationPanel = ({
             >
               <Sparkles className={`w-3.5 h-3.5 ${generating ? 'animate-spin' : ''}`} />
               <span>
-                {generating ? 'Generating Plan...' : 'Save & Generate Plan with Groq AI'}
+                {generating ? 'Generating Plan...' : 'Save & Generate Execution Plan'}
               </span>
             </button>
           </div>

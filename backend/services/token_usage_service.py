@@ -28,6 +28,7 @@ AGENT_LABELS = {
     "risk_assessment_agent": "Risk Assessment Agent",
     "documentation_agent": "Documentation Generation Agent",
     "tech_stack_agent": "Tech Stack Recommendation Agent",
+    "automated_mentor_summaries": "Automated Mentor Summaries",
 }
 
 
@@ -64,18 +65,26 @@ def empty_usage() -> dict[str, Any]:
     return {
         "prompt_tokens": 0,
         "completion_tokens": 0,
+        "reasoning_tokens": 0,
         "total_tokens": 0,
         "calls": 0,
         "llm_call_count": 0,
+        "retry_count": 0,
+        "fallback_used": False,
         "usage_available": False,
         "usage_unavailable_calls": 0,
         "call_breakdown": [],
         "by_model": {},
+        "by_provider": {},
     }
 
 
-def extract_usage_metadata(response: Any, model_name: Optional[str] = None) -> dict[str, Any]:
-    """Extract actual token counts from Gemini `usage_metadata` or `usage` metadata cleanly.
+def extract_usage_metadata(
+    response: Any,
+    model_name: Optional[str] = None,
+    provider: str = "groq",
+) -> dict[str, Any]:
+    """Extract actual token counts from Gemini `usage_metadata` or Groq `usage` cleanly.
 
     Never estimates token counts when usage metadata is absent.
     """
@@ -83,22 +92,29 @@ def extract_usage_metadata(response: Any, model_name: Optional[str] = None) -> d
     model_key = str(
         _read_attr_or_key(response, "model", "model_version") or model_name or "unknown"
     ).strip()
+    prov_key = str(provider or "groq").strip().lower() or "groq"
 
     if meta is None:
         return {
             "prompt_tokens": 0,
             "completion_tokens": 0,
+            "reasoning_tokens": 0,
             "total_tokens": 0,
             "calls": 1,
             "llm_call_count": 1,
+            "retry_count": 0,
+            "fallback_used": False,
+            "provider": prov_key,
             "usage_available": False,
             "usage_unavailable_calls": 1,
             "call_breakdown": [
                 {
                     "call_index": 1,
+                    "provider": prov_key,
                     "model": model_key,
                     "prompt_tokens": 0,
                     "completion_tokens": 0,
+                    "reasoning_tokens": 0,
                     "total_tokens": 0,
                     "usage_available": False,
                 }
@@ -112,6 +128,16 @@ def extract_usage_metadata(response: Any, model_name: Optional[str] = None) -> d
                     "usage_available": False,
                 }
             },
+            "by_provider": {
+                prov_key: {
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "reasoning_tokens": 0,
+                    "total_tokens": 0,
+                    "calls": 1,
+                    "usage_available": False,
+                }
+            },
         }
 
     prompt_raw = _safe_int(
@@ -120,7 +146,11 @@ def extract_usage_metadata(response: Any, model_name: Optional[str] = None) -> d
     completion_raw = _safe_int(
         _read_attr_or_key(meta, "candidates_token_count", "completion_tokens", "output_tokens")
     )
-    thoughts_raw = _safe_int(_read_attr_or_key(meta, "thoughts_token_count")) or 0
+    thoughts_raw = _safe_int(_read_attr_or_key(meta, "thoughts_token_count"))
+    # Groq reports reasoning tokens inside completion_tokens_details.reasoning_tokens
+    comp_details = _read_attr_or_key(meta, "completion_tokens_details")
+    groq_reasoning_raw = _safe_int(_read_attr_or_key(comp_details, "reasoning_tokens"))
+    reasoning_tokens = (thoughts_raw if thoughts_raw is not None else (groq_reasoning_raw or 0))
     total_raw = _safe_int(
         _read_attr_or_key(meta, "total_token_count", "total_tokens")
     )
@@ -131,24 +161,30 @@ def extract_usage_metadata(response: Any, model_name: Optional[str] = None) -> d
     if total_raw is not None:
         total_tokens = total_raw
     elif has_any:
-        total_tokens = prompt_tokens + completion_tokens + thoughts_raw
+        total_tokens = prompt_tokens + completion_tokens + (thoughts_raw or 0)
     else:
         total_tokens = 0
 
     return {
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
+        "reasoning_tokens": reasoning_tokens,
         "total_tokens": total_tokens,
         "calls": 1,
         "llm_call_count": 1,
+        "retry_count": 0,
+        "fallback_used": False,
+        "provider": prov_key,
         "usage_available": bool(has_any),
         "usage_unavailable_calls": 0 if has_any else 1,
         "call_breakdown": [
             {
                 "call_index": 1,
+                "provider": prov_key,
                 "model": model_key,
                 "prompt_tokens": prompt_tokens,
                 "completion_tokens": completion_tokens,
+                "reasoning_tokens": reasoning_tokens,
                 "total_tokens": total_tokens,
                 "usage_available": bool(has_any),
             }
@@ -157,6 +193,16 @@ def extract_usage_metadata(response: Any, model_name: Optional[str] = None) -> d
             model_key: {
                 "prompt_tokens": prompt_tokens,
                 "completion_tokens": completion_tokens,
+                "total_tokens": total_tokens,
+                "calls": 1,
+                "usage_available": bool(has_any),
+            }
+        },
+        "by_provider": {
+            prov_key: {
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "reasoning_tokens": reasoning_tokens,
                 "total_tokens": total_tokens,
                 "calls": 1,
                 "usage_available": bool(has_any),
@@ -176,7 +222,11 @@ def merge_usage(base: Optional[dict[str, Any]], addition: Optional[dict[str, Any
             p_calls = _safe_int(part.get("llm_call_count")) or 0
         result["prompt_tokens"] += _safe_int(part.get("prompt_tokens")) or 0
         result["completion_tokens"] += _safe_int(part.get("completion_tokens")) or 0
+        result["reasoning_tokens"] += _safe_int(part.get("reasoning_tokens")) or 0
         result["total_tokens"] += _safe_int(part.get("total_tokens")) or 0
+        result["retry_count"] += _safe_int(part.get("retry_count")) or 0
+        if part.get("fallback_used"):
+            result["fallback_used"] = True
         result["calls"] += p_calls
         result["llm_call_count"] = result["calls"]
         if part.get("usage_available"):
@@ -213,6 +263,28 @@ def merge_usage(base: Optional[dict[str, Any]], addition: Optional[dict[str, Any
             entry["calls"] += _safe_int(mod_stats.get("calls")) or 0
             if mod_stats.get("usage_available"):
                 entry["usage_available"] = True
+
+        for prov_name, prov_stats in (part.get("by_provider") or {}).items():
+            if not isinstance(prov_stats, dict):
+                continue
+            p_entry = result["by_provider"].setdefault(
+                str(prov_name),
+                {
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "reasoning_tokens": 0,
+                    "total_tokens": 0,
+                    "calls": 0,
+                    "usage_available": False,
+                },
+            )
+            p_entry["prompt_tokens"] += _safe_int(prov_stats.get("prompt_tokens")) or 0
+            p_entry["completion_tokens"] += _safe_int(prov_stats.get("completion_tokens")) or 0
+            p_entry["reasoning_tokens"] += _safe_int(prov_stats.get("reasoning_tokens")) or 0
+            p_entry["total_tokens"] += _safe_int(prov_stats.get("total_tokens")) or 0
+            p_entry["calls"] += _safe_int(prov_stats.get("calls")) or 0
+            if prov_stats.get("usage_available"):
+                p_entry["usage_available"] = True
 
     if result["total_tokens"] == 0 and (result["prompt_tokens"] or result["completion_tokens"]):
         result["total_tokens"] = result["prompt_tokens"] + result["completion_tokens"]
@@ -308,13 +380,19 @@ def record_token_usage(
         "model": resolved_model,
         "prompt_tokens": normalized["prompt_tokens"],
         "completion_tokens": normalized["completion_tokens"],
+        "reasoning_tokens": int(normalized.get("reasoning_tokens") or 0),
         "total_tokens": normalized["total_tokens"],
         "calls": normalized["calls"],
         "llm_call_count": normalized["calls"],
+        "retry_count": int(normalized.get("retry_count") or meta.get("retry_count") or 0),
+        "fallback_used": bool(normalized.get("fallback_used") or meta.get("fallback_used", False)),
+        "fallback_from": meta.get("fallback_from"),
+        "latency_ms": meta.get("latency_ms"),
         "usage_available": bool(normalized.get("usage_available", False)),
         "usage_unavailable_calls": int(normalized.get("usage_unavailable_calls") or 0),
         "call_breakdown": list(normalized.get("call_breakdown") or []),
         "by_model": normalized.get("by_model") or {},
+        "by_provider": normalized.get("by_provider") or {},
         "user_id": user_str,
         "user_oid": _safe_oid(user_id),
         "project_id": proj_str,
@@ -376,6 +454,10 @@ class ScopedTokenTracker:
             self._flushed = True
             return None
         self._flushed = True
+        by_prov = list((self.usage.get("by_provider") or {}).keys())
+        resolved_provider = (
+            "hybrid" if len(by_prov) > 1 else (by_prov[0] if len(by_prov) == 1 else str(self.metadata.get("provider") or "groq"))
+        )
         self.saved_record = record_token_usage(
             self.db,
             agent=self.agent,
@@ -385,6 +467,7 @@ class ScopedTokenTracker:
             user_id=self.user_id,
             project_id=self.project_id,
             metadata=self.metadata,
+            provider=resolved_provider,
         )
         return self.saved_record
 
@@ -415,9 +498,10 @@ def token_call_stage(stage: str, agent: Optional[str] = None) -> Iterator[None]:
 def report_llm_call_to_active_tracker(
     response: Any,
     model_name: Optional[str] = None,
+    provider: str = "groq",
 ) -> dict[str, Any]:
     """Extract usage from an LLM response and add it once to the innermost active tracker."""
-    usage = extract_usage_metadata(response, model_name=model_name)
+    usage = extract_usage_metadata(response, model_name=model_name, provider=provider)
     stage_info = _ACTIVE_CALL_STAGE.get()
     if stage_info and usage.get("call_breakdown"):
         for item in usage["call_breakdown"]:

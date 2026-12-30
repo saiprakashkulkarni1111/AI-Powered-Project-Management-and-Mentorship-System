@@ -74,6 +74,14 @@ export const TurnTokenBadge = ({
     ? tokenUsage.call_breakdown
     : [];
   const modelDisplay = formatModelDisplayName(modelUsed || tokenUsage.model_name);
+  const byProviderKeys = tokenUsage.by_provider ? Object.keys(tokenUsage.by_provider) : [];
+  const rawProvider =
+    tokenUsage.provider ||
+    (byProviderKeys.length > 1 ? 'hybrid' : byProviderKeys[0] || '');
+  const providerLabel = rawProvider
+    ? rawProvider.charAt(0).toUpperCase() + rawProvider.slice(1)
+    : '';
+  const fallbackUsed = Boolean(tokenUsage.fallback_used);
 
   return (
     <div
@@ -117,11 +125,24 @@ export const TurnTokenBadge = ({
             </span>
             <span className="opacity-60">·</span>
             <span>LLM calls: {formatNumber(llmCalls || 1)}</span>
+            {providerLabel && (
+              <>
+                <span className="opacity-60">·</span>
+                <span className={isLight ? 'text-indigo-700 font-semibold' : 'text-indigo-300 font-semibold'}>
+                  {providerLabel}
+                </span>
+              </>
+            )}
             {modelDisplay && (
               <>
                 <span className="opacity-60">·</span>
                 <span>{modelDisplay}</span>
               </>
+            )}
+            {fallbackUsed && (
+              <span className={isLight ? 'text-amber-700 font-semibold' : 'text-amber-300 font-semibold'}>
+                (Fallback)
+              </span>
             )}
             {partialUnavailable && (
               <span className="text-[#F59E0B]">(partial usage metadata)</span>

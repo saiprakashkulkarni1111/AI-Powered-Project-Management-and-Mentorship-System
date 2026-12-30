@@ -286,10 +286,15 @@ def init_mongo_indexes(db_name: Optional[Any] = None):
         _safe_create_index(tlog_col, [("project_id", 1), ("timestamp", -1)], background=True)
         _safe_create_index(tlog_col, [("task_id", 1), ("timestamp", -1)], background=True)
 
-        # 9. Skill Assessments
+        # 9. Skill Assessments & Active Sessions
         skill_col = db[Config.MONGODB_COLLECTION_SKILL_ASSESSMENTS]
         _safe_create_index(skill_col, "assessment_id", unique=True, background=True)
         _safe_create_index(skill_col, [("student_id", 1), ("created_at", -1)], background=True)
+
+        skill_sess_col = db[Config.MONGODB_COLLECTION_SKILL_ASSESSMENT_SESSIONS]
+        _safe_create_index(skill_sess_col, "assessment_id", unique=True, background=True)
+        _safe_create_index(skill_sess_col, [("student_id", 1), ("status", 1), ("updated_at", -1)], background=True)
+        _safe_create_index(skill_sess_col, [("student_id", 1), ("mode", 1), ("status", 1)], background=True)
 
         # 10. Milestone & Timeline Agent Collections (weekly_plans, weekly_reports, deadline_alerts, ai_planning_proposals)
         wp_col = db[Config.MONGODB_COLLECTION_WEEKLY_PLANS]
@@ -397,6 +402,82 @@ def init_mongo_indexes(db_name: Optional[Any] = None):
         _safe_create_index(tech_col, "report_id", unique=True, background=True)
         _safe_create_index(tech_col, [("project_id", 1), ("created_at", -1)], background=True)
         _safe_create_index(tech_col, [("student_id", 1), ("created_at", -1)], background=True)
+
+        # 16. Automated Mentor Summaries Collection
+        msum_col = db[Config.MONGODB_COLLECTION_MENTOR_SUMMARIES]
+        _safe_create_index(msum_col, "summary_id", unique=True, background=True)
+        _safe_create_index(
+            msum_col,
+            [("faculty_id", 1), ("entity_type", 1), ("entity_key", 1)],
+            unique=True,
+            background=True,
+        )
+        _safe_create_index(msum_col, [("project_id", 1), ("updated_at", -1)], background=True)
+
+        # 17. Role Invitations & Approval Requests
+        inv_col = db[Config.MONGODB_COLLECTION_ROLE_INVITATIONS]
+        _safe_create_index(inv_col, "invite_id", unique=True, background=True)
+        _safe_create_index(inv_col, "code_hash", unique=True, background=True)
+
+        req_col = db[Config.MONGODB_COLLECTION_ROLE_REQUESTS]
+        _safe_create_index(req_col, "request_id", unique=True, background=True)
+        _safe_create_index(req_col, [("email", 1), ("status", 1)], background=True)
+
+        # 18. Centralized Faculty-Student/Team/Project Assignments Collection
+        fa_col = db[Config.MONGODB_COLLECTION_FACULTY_ASSIGNMENTS]
+        _safe_create_index(fa_col, "assignment_id", unique=True, background=True)
+        _safe_create_index(fa_col, "faculty_id", unique=True, background=True)
+        _safe_create_index(fa_col, "student_ids", background=True)
+        _safe_create_index(fa_col, "team_ids", background=True)
+        _safe_create_index(fa_col, "project_ids", background=True)
+
+        # 19. Mentor Connect (Human-to-Human Faculty-Student Communication)
+        mc_conv_col = db[Config.MONGODB_COLLECTION_MC_CONVERSATIONS]
+        _safe_create_index(mc_conv_col, "conversation_id", unique=True, background=True)
+        _safe_create_index(
+            mc_conv_col,
+            [("project_id", 1), ("student_id", 1), ("faculty_id", 1)],
+            unique=True,
+            background=True,
+        )
+        _safe_create_index(mc_conv_col, [("student_id", 1), ("last_message_at", -1)], background=True)
+        _safe_create_index(mc_conv_col, [("faculty_id", 1), ("last_message_at", -1)], background=True)
+
+        mc_msg_col = db[Config.MONGODB_COLLECTION_MC_MESSAGES]
+        _safe_create_index(mc_msg_col, "message_id", unique=True, background=True)
+        _safe_create_index(mc_msg_col, [("conversation_id", 1), ("seq", 1)], unique=True, background=True)
+        _safe_create_index(mc_msg_col, [("conversation_id", 1), ("created_at", -1)], background=True)
+        _safe_create_index(
+            mc_msg_col,
+            [("conversation_id", 1), ("sender_id", 1), ("client_message_id", 1)],
+            unique=True,
+            partialFilterExpression={"client_message_id": {"$type": "string"}},
+            background=True,
+        )
+        _safe_create_index(mc_msg_col, [("conversation_id", 1), ("recipient_id", 1), ("read_at", 1)], background=True)
+
+        mc_doc_col = db[Config.MONGODB_COLLECTION_MC_DOCUMENTS]
+        _safe_create_index(mc_doc_col, "document_id", unique=True, background=True)
+        _safe_create_index(mc_doc_col, [("conversation_id", 1), ("uploaded_at", -1)], background=True)
+        _safe_create_index(mc_doc_col, [("project_id", 1), ("student_id", 1), ("uploaded_at", -1)], background=True)
+        _safe_create_index(mc_doc_col, "storage_id", unique=True, background=True)
+
+        mc_rev_col = db[Config.MONGODB_COLLECTION_MC_REVIEWS]
+        _safe_create_index(mc_rev_col, "review_id", unique=True, background=True)
+        _safe_create_index(mc_rev_col, [("document_id", 1), ("created_at", -1)], background=True)
+        _safe_create_index(mc_rev_col, [("project_id", 1), ("created_at", -1)], background=True)
+
+        mc_rem_col = db[Config.MONGODB_COLLECTION_MC_REMINDERS]
+        _safe_create_index(mc_rem_col, "reminder_id", unique=True, background=True)
+        _safe_create_index(mc_rem_col, [("project_id", 1), ("student_id", 1), ("created_at", -1)], background=True)
+        _safe_create_index(mc_rem_col, [("faculty_id", 1), ("created_at", -1)], background=True)
+        _safe_create_index(
+            mc_rem_col,
+            "dedup_key",
+            unique=True,
+            partialFilterExpression={"dedup_key": {"$type": "string"}},
+            background=True,
+        )
 
         logger.info(f"MongoDB Atlas indexes initialized successfully on '{db.name}'.")
         return True

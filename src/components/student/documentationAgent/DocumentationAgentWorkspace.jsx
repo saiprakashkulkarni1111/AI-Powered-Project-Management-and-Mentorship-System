@@ -343,7 +343,7 @@ export const DocumentationAgentWorkspace = () => {
             <FileCheck2 className="w-5 h-5 text-[#00F2FE]" />
             <h2 className="text-lg font-bold text-white">Documentation Generation Agent</h2>
             <Badge variant="cyan" size="xs">
-              Shared Groq Pipeline
+              Shared AI Pipeline
             </Badge>
             {healthInfo && (
               <Badge variant={llmConfigured ? 'emerald' : 'amber'} size="xs">

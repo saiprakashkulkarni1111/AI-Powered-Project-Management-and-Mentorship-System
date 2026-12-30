@@ -1,8 +1,7 @@
-import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import React, { useState, useEffect, useRef } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { useApp } from '../../context/AppContext';
 import {
-  Layers,
   GraduationCap,
   Users,
   ShieldCheck,
@@ -12,20 +11,54 @@ import {
   Eye,
   EyeOff,
   ArrowRight,
-  CheckCircle2,
-  Sparkles,
   AlertCircle,
-  ExternalLink,
-  Smartphone,
-  Fingerprint
+  KeyRound,
 } from 'lucide-react';
 import { Badge } from '../common/Badge';
+import { PublicNavbar } from '../public/PublicNavbar';
+import { PublicLink, useRouter } from '../../context/RouterContext';
+import { AE_SPRING } from '../ui/MotionPrimitives';
+import { AuthUniverseStage } from './AuthUniverseStage';
+import { StudentOnboardingWizard } from './StudentOnboardingWizard';
 
-export const LoginPage = ({ onClose }) => {
-  const { login, register, loginAs, role } = useApp();
+const REGISTRATION_ROLES = [
+  {
+    id: 'student',
+    label: 'Student',
+    icon: GraduationCap,
+    badge: 'Student Researcher',
+    requiresInvite: false,
+    accent: 'from-cyan-500/20 to-indigo-500/15',
+    description: 'Submit project ideas, track milestones, and collaborate with your advisor.',
+  },
+  {
+    id: 'faculty',
+    label: 'Faculty / Mentor',
+    icon: Users,
+    badge: 'Faculty Advisor',
+    requiresInvite: true,
+    accent: 'from-amber-500/20 to-orange-500/15',
+    description: 'Monitor assigned students & teams, review documents, and send reminders.',
+  },
+  {
+    id: 'admin',
+    label: 'Administrator',
+    icon: ShieldCheck,
+    badge: 'Administrator',
+    requiresInvite: true,
+    accent: 'from-rose-500/20 to-purple-500/15',
+    description: 'Manage invitations, role approvals, and faculty-to-project assignments.',
+  },
+];
 
-  const [authMode, setAuthMode] = useState('login'); // 'login' | 'register'
-  const [portalType, setPortalType] = useState('student'); // 'student' | 'mentor' | 'admin'
+export const LoginPage = ({ initialMode = 'login', activePath = null } = {}) => {
+  const { login, register } = useApp();
+  const { navigate } = useRouter();
+  const prefersReducedMotion = useReducedMotion();
+
+  const [authMode, setAuthMode] = useState(initialMode === 'register' ? 'register' : 'login'); // 'login' | 'register'
+  const [selectedRole, setSelectedRole] = useState('student');
+  const [invitationCode, setInvitationCode] = useState('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -33,12 +66,35 @@ export const LoginPage = ({ onClose }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [successMsg, setSuccessMsg] = useState('');
+  const [studentWizardOpen, setStudentWizardOpen] = useState(false);
+  const registrationAttemptIdRef = useRef('');
+
+  useEffect(() => {
+    setAuthMode(initialMode === 'register' ? 'register' : 'login');
+    setError('');
+    setStudentWizardOpen(false);
+  }, [initialMode]);
+
+  useEffect(() => {
+    registrationAttemptIdRef.current = '';
+  }, [authMode, selectedRole, email, password]);
+
+  const resolvedActivePath = activePath || (authMode === 'register' ? '/get-started' : '/login');
+
+  const switchAuthMode = (nextMode) => {
+    const mode = nextMode === 'register' ? 'register' : 'login';
+    setAuthMode(mode);
+    setError('');
+    navigate(mode === 'register' ? '/get-started' : '/login');
+  };
+
+  const activeRoleMeta =
+    REGISTRATION_ROLES.find((r) => r.id === selectedRole) || REGISTRATION_ROLES[0];
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setError('');
-    setSuccessMsg('');
     setIsSubmitting(true);
 
     try {
@@ -48,13 +104,29 @@ export const LoginPage = ({ onClose }) => {
           throw new Error('Please enter a valid academic or personal email address.');
         }
         if (password.length < 8) {
-          throw new Error('Password must be at least 8 characters long.');
+          throw new Error('Password must contain at least 8 characters.');
         }
         if (password !== confirmPassword) {
           throw new Error('Passwords do not match. Please re-enter your password.');
         }
+        if (activeRoleMeta.requiresInvite && !invitationCode.trim()) {
+          throw new Error(
+            `An administrator invitation or approval code is required to register as ${activeRoleMeta.label}.`
+          );
+        }
 
-        await register(name.trim(), email.trim(), password);
+        if (!registrationAttemptIdRef.current) {
+          registrationAttemptIdRef.current =
+            typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+              ? crypto.randomUUID()
+              : `reg_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+        }
+
+        await register(name.trim(), email.trim(), password, {
+          role: selectedRole,
+          invitationCode: invitationCode.trim(),
+          registrationRequestId: registrationAttemptIdRef.current,
+        });
       } else {
         if (!email.trim()) throw new Error('Please enter your email address.');
         if (!password) throw new Error('Please enter your password.');
@@ -62,7 +134,14 @@ export const LoginPage = ({ onClose }) => {
         await login(email.trim(), password);
       }
     } catch (err) {
-      setError(err.message || 'Authentication failed. Please verify your credentials.');
+      const msg = err?.message || 'Authentication failed. Please verify your credentials.';
+      if (authMode === 'register' && msg.toLowerCase().includes('timed out')) {
+        setError(
+          `${msg} If your account was already created on the server, click Create Account again or Sign In — Aetheris will prevent duplicate account creation.`
+        );
+      } else {
+        setError(msg);
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -70,408 +149,401 @@ export const LoginPage = ({ onClose }) => {
 
   const handleQuickFill = (type) => {
     setError('');
+    setAuthMode('login');
     if (type === 'student') {
       setEmail('student@academic.edu');
       setPassword('CapstonePass2026!');
-      setName('Student Researcher');
-      setPortalType('student');
     } else if (type === 'mentor') {
       setEmail('elena.vance@mit.edu');
       setPassword('CapstonePass2026!');
-      setName('Dr. Elena Vance');
-      setPortalType('mentor');
     }
   };
 
-  const portals = [
-    {
-      id: 'student',
-      label: 'Student Portal',
-      icon: GraduationCap,
-      accent: 'glacier',
-      badge: 'Student Researcher',
-      description: 'Submit project ideas, run AI feasibility, and track milestones'
-    },
-    {
-      id: 'mentor',
-      label: 'Faculty & Mentor Portal',
-      icon: Users,
-      accent: 'amber',
-      badge: 'Faculty Advisor',
-      description: 'Supervise multi-team health, grade deliverables & sign off milestones'
-    },
-    {
-      id: 'admin',
-      label: 'Department Admin Console',
-      icon: ShieldCheck,
-      accent: 'coral',
-      badge: 'System Admin',
-      description: 'Zero-trust RBAC policy engine, cluster SLA & audit trail'
-    }
-  ];
+  if (authMode === 'register' && selectedRole === 'student' && studentWizardOpen) {
+    return (
+      <StudentOnboardingWizard
+        initialStep={1}
+        isAuthenticated={false}
+        onCancelToLogin={() => {
+          setStudentWizardOpen(false);
+          setAuthMode('login');
+          setError('');
+        }}
+      />
+    );
+  }
 
   return (
-    <div className="relative min-h-screen w-full flex flex-col justify-between py-8 px-4 sm:px-6">
-      {/* Top Header */}
-      <div className="max-w-6xl w-full mx-auto flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-white/[0.06] border border-white/[0.12] flex items-center justify-center shadow-inner">
-            <Layers className="w-5 h-5 text-[#00F2FE]" strokeWidth={1.5} />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-mono-tabular text-base font-bold tracking-wider text-white">
-                Aetheris OS
-              </span>
-              <span className="text-[10px] font-mono-tabular px-2 py-0.5 rounded bg-white/[0.06] text-[#CBD5E1] border border-white/[0.08]">
-                Milestone 2 Live
-              </span>
-            </div>
-            <p className="text-xs text-[#94A3B8]">
-              Academic Project Management & Mentorship Platform
-            </p>
-          </div>
-        </div>
+    <div className="relative min-h-screen w-full flex flex-col justify-between">
+      {/* Consistent Public Navigation Bar */}
+      <PublicNavbar activePath={resolvedActivePath} />
 
-        <div className="hidden sm:flex items-center gap-2 text-xs font-mono-tabular text-[#94A3B8]">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-          <span>MongoDB & Flask API Active</span>
-        </div>
-      </div>
+      {/* Main Split Grid: Interactive AI Universe + Auth Form Card */}
+      <main className="max-w-7xl w-full mx-auto my-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 xl:gap-12 items-center">
+          {/* Left Stage: AI Intelligence Core + Academic Journey */}
+          <div className="lg:col-span-7 order-2 lg:order-1">
+            <AuthUniverseStage activeRole={selectedRole} />
+          </div>
 
-      {/* Main Authentication Card */}
-      <div className="max-w-4xl w-full mx-auto my-auto py-6">
-        {/* Role Selector Tabs */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
-          {portals.map((p) => {
-            const Icon = p.icon;
-            const isSelected = portalType === p.id;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => {
-                  setPortalType(p.id);
-                  setError('');
-                }}
-                className={`p-3.5 rounded-2xl border text-left transition-all ${
-                  isSelected
-                    ? p.accent === 'amber'
-                      ? 'bg-[#F59E0B]/10 border-[#F59E0B]/50 shadow-lg shadow-[#F59E0B]/10'
-                      : p.accent === 'coral'
-                      ? 'bg-[#F43F5E]/10 border-[#F43F5E]/50 shadow-lg shadow-[#F43F5E]/10'
-                      : 'bg-[#38BDF8]/10 border-[#38BDF8]/50 shadow-lg shadow-[#38BDF8]/10'
-                    : 'bg-white/[0.02] border-white/[0.08] hover:bg-white/[0.05]'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1.5">
-                  <div className="flex items-center gap-2">
-                    <div className={`p-1.5 rounded-lg ${
-                      p.accent === 'amber' ? 'bg-[#F59E0B]/15 text-[#F59E0B]' :
-                      p.accent === 'coral' ? 'bg-[#F43F5E]/15 text-[#F43F5E]' :
-                      'bg-[#38BDF8]/15 text-[#38BDF8]'
-                    }`}>
-                      <Icon className="w-4 h-4" strokeWidth={1.5} />
-                    </div>
-                    <span className="text-xs font-semibold text-[#F1F5F9]">
-                      {p.label}
+          {/* Right Card: Animated Sign In / Create Account */}
+          <div className="lg:col-span-5 order-1 lg:order-2 w-full">
+            <motion.div
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={AE_SPRING}
+              className="glass-modal rounded-3xl p-6 sm:p-8 border border-white/[0.12] relative overflow-hidden"
+            >
+              <div
+                className="absolute -top-24 -right-24 w-64 h-64 rounded-full blur-[90px] pointer-events-none opacity-20"
+                style={{ backgroundColor: '#00F2FE' }}
+              />
+
+              <div className="relative space-y-5">
+                {/* Heading */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Badge variant="glacier" size="xs">
+                      {authMode === 'register' ? activeRoleMeta.badge : 'Unified Sign In'}
+                    </Badge>
+                    <span className="text-[11px] text-[#94A3B8] font-mono-tabular">
+                      MongoDB RBAC
                     </span>
                   </div>
-                  {isSelected && (
-                    <span className="w-2 h-2 rounded-full bg-[#38BDF8] shadow-sm shadow-[#38BDF8]/50" />
-                  )}
-                </div>
-                <p className="text-[11px] text-[#94A3B8] leading-tight">
-                  {p.description}
-                </p>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Portal Authentication Card */}
-        <div className="glass-modal rounded-3xl p-6 sm:p-10 border border-white/[0.12] shadow-2xl relative overflow-hidden">
-          {/* Subtle Ambient Glow */}
-          <div
-            className="absolute -top-24 -right-24 w-72 h-72 rounded-full blur-[100px] pointer-events-none opacity-20"
-            style={{
-              backgroundColor: portalType === 'student' ? '#38BDF8' : portalType === 'mentor' ? '#F59E0B' : '#F43F5E'
-            }}
-          />
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            {/* Left Column: Form (7 cols) */}
-            <div className="lg:col-span-7 space-y-5">
-              <div>
-                <div className="flex items-center gap-2 mb-2">
-                  <Badge
-                    variant={portalType === 'student' ? 'glacier' : portalType === 'mentor' ? 'amber' : 'coral'}
-                    size="sm"
-                  >
-                    {portalType === 'student' ? 'Student Workspace' : portalType === 'mentor' ? 'Faculty Advisor' : 'Administrator'}
-                  </Badge>
-                  <span className="text-xs text-[#94A3B8] font-mono-tabular">
-                    Session & DB Authentication
-                  </span>
+                  <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+                    {authMode === 'register' ? 'Create Your Account' : 'Welcome Back'}
+                  </h2>
+                  <p className="text-xs text-[#94A3B8] leading-relaxed">
+                    {authMode === 'register'
+                      ? 'Choose your role to get started. Faculty and Admin accounts require an administrator invitation code.'
+                      : 'Sign in with your email and password. Your workspace opens automatically from your verified account role.'}
+                  </p>
                 </div>
 
-                <h2 className="text-xl sm:text-2xl font-bold text-[#F1F5F9] tracking-tight">
-                  {authMode === 'register' ? 'Register Student Account' : 'Sign In to Your Workspace'}
-                </h2>
-                <p className="text-xs text-[#94A3B8] mt-1 leading-relaxed">
-                  {authMode === 'register'
-                    ? 'Create your dedicated academic identity. Your personal workspace will track your project ideas, skills, and feasibility reports.'
-                    : 'Enter your registered credentials to access your personal dashboard and saved feasibility analyses.'}
-                </p>
-              </div>
-
-              {/* Mode Switcher Tabs */}
-              {portalType === 'student' && (
-                <div className="flex items-center p-1 rounded-xl bg-white/[0.04] border border-white/[0.08] w-fit">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode('login');
-                      setError('');
-                    }}
-                    className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                      authMode === 'login'
-                        ? 'bg-[#00F2FE] text-[#06070B] shadow-sm'
-                        : 'text-[#94A3B8] hover:text-white'
-                    }`}
-                  >
-                    Sign In
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode('register');
-                      setError('');
-                    }}
-                    className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                      authMode === 'register'
-                        ? 'bg-[#00F2FE] text-[#06070B] shadow-sm'
-                        : 'text-[#94A3B8] hover:text-white'
-                    }`}
-                  >
-                    Create Account
-                  </button>
-                </div>
-              )}
-
-              {/* Error Notice */}
-              {error && (
-                <div className="p-3.5 rounded-xl bg-[#F43F5E]/10 border border-[#F43F5E]/30 text-xs text-[#F1F5F9] flex items-start gap-2.5">
-                  <AlertCircle className="w-4 h-4 text-[#F43F5E] shrink-0 mt-0.5" />
-                  <span className="leading-relaxed">{error}</span>
-                </div>
-              )}
-
-              {/* Form */}
-              <form onSubmit={handleSubmit} className="space-y-3.5">
-                {/* Full Name Input (Register mode) */}
-                {authMode === 'register' && (
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-[#94A3B8]">
-                      Full Name *
-                    </label>
-                    <div className="relative">
-                      <User className="w-4 h-4 text-[#94A3B8] absolute left-3 top-3" strokeWidth={1.5} />
-                      <input
-                        type="text"
-                        required
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        placeholder="e.g. Sai Prakash"
-                        className="w-full text-xs pl-9 pr-3 py-2.5 rounded-xl glass-input text-white"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* Email Input */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-[#94A3B8]">
-                    Email Address *
-                  </label>
-                  <div className="relative">
-                    <Mail className="w-4 h-4 text-[#94A3B8] absolute left-3 top-3" strokeWidth={1.5} />
-                    <input
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="e.g. yourname@gmail.com or student@university.edu"
-                      className="w-full text-xs pl-9 pr-3 py-2.5 rounded-xl glass-input text-white font-mono-tabular"
-                    />
-                  </div>
+                {/* Animated Mode Switcher */}
+                <div className="relative grid grid-cols-2 p-1 rounded-xl bg-white/[0.04] border border-white/[0.08]">
+                  {[
+                    { id: 'login', label: 'Sign In' },
+                    { id: 'register', label: 'Create Account' },
+                  ].map((tab) => {
+                    const active = authMode === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => switchAuthMode(tab.id)}
+                        className={`relative z-10 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                          active ? 'text-[#06070B]' : 'text-[#94A3B8] hover:text-white'
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="ae-auth-mode-pill"
+                            transition={AE_SPRING}
+                            className="absolute inset-0 -z-10 rounded-lg bg-[#00F2FE] shadow-sm"
+                          />
+                        )}
+                        <span className={active ? 'font-bold' : ''}>{tab.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
 
-                {/* Password Input */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-[#94A3B8]">
-                    Password {authMode === 'register' && '(Minimum 8 characters)'} *
-                  </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-[#94A3B8] absolute left-3 top-3" strokeWidth={1.5} />
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Enter secure password"
-                      className="w-full text-xs pl-9 pr-10 py-2.5 rounded-xl glass-input text-white font-mono-tabular"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3 top-3 text-[#94A3B8] hover:text-[#F1F5F9]"
+                {/* Error Banner */}
+                <AnimatePresence>
+                  {error && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -4 }}
+                      className="p-3 rounded-xl bg-[#F43F5E]/10 border border-[#F43F5E]/35 text-xs text-white flex items-start gap-2.5"
                     >
-                      {showPassword ? <EyeOff className="w-4 h-4" strokeWidth={1.5} /> : <Eye className="w-4 h-4" strokeWidth={1.5} />}
-                    </button>
-                  </div>
-                </div>
+                      <AlertCircle className="w-4 h-4 text-[#F43F5E] shrink-0 mt-0.5" />
+                      <span className="leading-relaxed">{error}</span>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
 
-                {/* Confirm Password (Register mode) */}
-                {authMode === 'register' && (
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-[#94A3B8]">
-                      Confirm Password *
-                    </label>
-                    <div className="relative">
-                      <Lock className="w-4 h-4 text-[#94A3B8] absolute left-3 top-3" strokeWidth={1.5} />
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        required
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        placeholder="Re-enter your password"
-                        className="w-full text-xs pl-9 pr-3 py-2.5 rounded-xl glass-input text-white font-mono-tabular"
-                      />
+                <AnimatePresence mode="wait">
+                  <motion.form
+                    key={authMode}
+                    initial={prefersReducedMotion ? false : { opacity: 0, x: authMode === 'login' ? -8 : 8 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={prefersReducedMotion ? undefined : { opacity: 0, x: authMode === 'login' ? 8 : -8 }}
+                    transition={{ duration: 0.18 }}
+                    onSubmit={handleSubmit}
+                    className="space-y-3.5"
+                  >
+                    {/* Animated Role Cards (Registration Only) */}
+                    {authMode === 'register' && (
+                      <div className="space-y-2">
+                        <label className="text-xs font-medium text-[#94A3B8] block">
+                          Select Your Role *
+                        </label>
+                        <div className="grid grid-cols-1 gap-2">
+                          {REGISTRATION_ROLES.map((r) => {
+                            const RIcon = r.icon;
+                            const isSelected = selectedRole === r.id;
+                            return (
+                              <motion.button
+                                key={r.id}
+                                type="button"
+                                whileTap={prefersReducedMotion ? undefined : { scale: 0.99 }}
+                                onClick={() => {
+                                  setSelectedRole(r.id);
+                                  setInvitationCode('');
+                                  setError('');
+                                }}
+                                className={`p-3 rounded-xl border text-left transition-all flex items-start gap-3 ${
+                                  isSelected
+                                    ? `bg-gradient-to-r ${r.accent} border-[#00F2FE]/60`
+                                    : 'bg-white/[0.02] border-white/[0.08] hover:bg-white/[0.05]'
+                                }`}
+                              >
+                                <div
+                                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                                    isSelected
+                                      ? 'bg-[#00F2FE]/20 text-[#00F2FE]'
+                                      : 'bg-white/[0.06] text-[#94A3B8]'
+                                  }`}
+                                >
+                                  <RIcon className="w-4 h-4" />
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-xs font-bold text-white">{r.label}</span>
+                                    <span
+                                      className={`text-[9px] font-mono-tabular px-1.5 py-0.5 rounded-full border ${
+                                        r.requiresInvite
+                                          ? 'bg-amber-500/15 text-amber-300 border-amber-400/30'
+                                          : 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'
+                                      }`}
+                                    >
+                                      {r.requiresInvite ? 'Invite Required' : 'Open Signup'}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-[#94A3B8] mt-0.5 leading-snug">
+                                    {r.description}
+                                  </p>
+                                </div>
+                              </motion.button>
+                            );
+                          })}
+                        </div>
+
+                        {selectedRole === 'student' && (
+                          <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] text-[#94A3B8]">
+                            <span>New students complete a guided skill onboarding after signup.</span>
+                            <button
+                              type="button"
+                              onClick={() => setStudentWizardOpen(true)}
+                              className="shrink-0 font-semibold text-[#00F2FE] hover:underline"
+                            >
+                              Guided Wizard →
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Full Name (Register) */}
+                    {authMode === 'register' && (
+                      <div className="space-y-1">
+                        <label htmlFor="auth-name" className="text-xs font-medium text-[#94A3B8]">
+                          Full Name *
+                        </label>
+                        <div className="relative">
+                          <User className="w-4 h-4 text-[#94A3B8] absolute left-3 top-3" strokeWidth={1.5} />
+                          <input
+                            id="auth-name"
+                            type="text"
+                            required
+                            value={name}
+                            onChange={(e) => setName(e.target.value)}
+                            placeholder="e.g. Sai Prakash"
+                            className="w-full text-xs pl-9 pr-3 py-2.5 rounded-xl glass-input"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Email */}
+                    <div className="space-y-1">
+                      <label htmlFor="auth-email" className="text-xs font-medium text-[#94A3B8]">
+                        Email Address *
+                      </label>
+                      <div className="relative">
+                        <Mail className="w-4 h-4 text-[#94A3B8] absolute left-3 top-3" strokeWidth={1.5} />
+                        <input
+                          id="auth-email"
+                          type="email"
+                          required
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="yourname@university.edu"
+                          className="w-full text-xs pl-9 pr-3 py-2.5 rounded-xl glass-input font-mono-tabular"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Invitation Code */}
+                    {authMode === 'register' && activeRoleMeta.requiresInvite && (
+                      <div className="space-y-1.5 p-3 rounded-xl bg-[#F59E0B]/[0.06] border border-[#F59E0B]/30">
+                        <label htmlFor="auth-invite" className="text-xs font-medium text-[#FBBF24] block">
+                          Administrator Invitation / Approval Code *
+                        </label>
+                        <div className="relative">
+                          <KeyRound className="w-4 h-4 text-[#F59E0B] absolute left-3 top-3" strokeWidth={1.5} />
+                          <input
+                            id="auth-invite"
+                            type="text"
+                            required
+                            value={invitationCode}
+                            onChange={(e) => setInvitationCode(e.target.value)}
+                            placeholder="e.g. AETH-FAC-XXXXXXXX"
+                            className="w-full text-xs pl-9 pr-3 py-2.5 rounded-xl glass-input font-mono-tabular"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Password */}
+                    <div className="space-y-1">
+                      <label htmlFor="auth-password" className="text-xs font-medium text-[#94A3B8]">
+                        Password {authMode === 'register' && '(Min 8 chars)'} *
+                      </label>
+                      <div className="relative">
+                        <Lock className="w-4 h-4 text-[#94A3B8] absolute left-3 top-3" strokeWidth={1.5} />
+                        <input
+                          id="auth-password"
+                          type={showPassword ? 'text' : 'password'}
+                          required
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="Enter secure password"
+                          className="w-full text-xs pl-9 pr-10 py-2.5 rounded-xl glass-input font-mono-tabular"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword(!showPassword)}
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          className="absolute right-3 top-3 text-[#94A3B8] hover:text-white"
+                        >
+                          {showPassword ? <EyeOff className="w-4 h-4" strokeWidth={1.5} /> : <Eye className="w-4 h-4" strokeWidth={1.5} />}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Confirm Password */}
+                    {authMode === 'register' && (
+                      <div className="space-y-1">
+                        <label htmlFor="auth-confirm-password" className="text-xs font-medium text-[#94A3B8]">
+                          Confirm Password *
+                        </label>
+                        <div className="relative">
+                          <Lock className="w-4 h-4 text-[#94A3B8] absolute left-3 top-3" strokeWidth={1.5} />
+                          <input
+                            id="auth-confirm-password"
+                            type={showPassword ? 'text' : 'password'}
+                            required
+                            value={confirmPassword}
+                            onChange={(e) => setConfirmPassword(e.target.value)}
+                            placeholder="Re-enter your password"
+                            className="w-full text-xs pl-9 pr-3 py-2.5 rounded-xl glass-input font-mono-tabular"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={isSubmitting}
+                      className="w-full py-3 px-4 rounded-xl text-xs font-bold btn-neon-cyan flex items-center justify-center gap-2 disabled:opacity-60"
+                    >
+                      {isSubmitting ? (
+                        <span className="flex items-center gap-2">
+                          <span className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                          {authMode === 'register' ? 'Creating Account...' : 'Authenticating...'}
+                        </span>
+                      ) : (
+                        <>
+                          <span>
+                            {authMode === 'register'
+                              ? `Create ${activeRoleMeta.label} Account`
+                              : 'Sign In to AETHERIS'}
+                          </span>
+                          <ArrowRight className="w-4 h-4" strokeWidth={2.5} />
+                        </>
+                      )}
+                    </button>
+                  </motion.form>
+                </AnimatePresence>
+
+                {/* Subtle Demo Quick Fill (Sign In only; role verified by backend) */}
+                {authMode === 'login' && (
+                  <div className="pt-3 border-t border-white/[0.08] flex items-center justify-between gap-2 text-[11px] text-[#94A3B8]">
+                    <span>Quick fill:</span>
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => handleQuickFill('student')}
+                        className="hover:text-[#00F2FE] underline"
+                      >
+                        Student
+                      </button>
+                      <span>•</span>
+                      <button
+                        type="button"
+                        onClick={() => handleQuickFill('mentor')}
+                        className="hover:text-amber-400 underline"
+                      >
+                        Faculty
+                      </button>
                     </div>
                   </div>
                 )}
 
-                {/* Submit Button */}
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className={`w-full py-3 px-4 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 shadow-lg ${
-                    portalType === 'student'
-                      ? 'bg-[#00F2FE] text-[#06070B] hover:bg-[#38BDF8] shadow-neon-cyan hover:shadow-neon-cyan-lg'
-                      : portalType === 'mentor'
-                      ? 'bg-[#FF6B00] text-[#06070B] hover:bg-[#FF8533] shadow-warm-orange'
-                      : 'bg-[#FF007F] text-white hover:bg-[#FF2E93] shadow-neon-pink'
-                  }`}
-                >
-                  {isSubmitting ? (
-                    <span className="flex items-center gap-2">
-                      <span className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                      {authMode === 'register' ? 'Creating Account & Initializing Workspace...' : 'Authenticating...'}
+                {/* Navigation Links (Home / Get Started / Sign In) */}
+                <div className="pt-3 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#94A3B8]">
+                  <PublicLink to="/" className="hover:text-[#00F2FE] transition-colors">
+                    ← Back to Home
+                  </PublicLink>
+                  {authMode === 'login' ? (
+                    <span>
+                      New to AETHERIS?{' '}
+                      <PublicLink
+                        to="/get-started"
+                        className="font-semibold text-[#00F2FE] hover:underline"
+                      >
+                        Get Started
+                      </PublicLink>
                     </span>
                   ) : (
-                    <>
-                      <span>{authMode === 'register' ? 'Create Student Account' : 'Sign In'}</span>
-                      <ArrowRight className="w-4 h-4" strokeWidth={2.5} />
-                    </>
+                    <span>
+                      Already have an account?{' '}
+                      <PublicLink
+                        to="/login"
+                        className="font-semibold text-[#00F2FE] hover:underline"
+                      >
+                        Sign In
+                      </PublicLink>
+                    </span>
                   )}
-                </button>
-              </form>
-
-              {/* Quick Fill Shortcuts for Testing */}
-              <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px] text-[#94A3B8]">
-                <span>Testing shortcuts:</span>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleQuickFill('student')}
-                    className="hover:text-[#38BDF8] underline"
-                  >
-                    Test Student
-                  </button>
-                  <span>•</span>
-                  <button
-                    type="button"
-                    onClick={() => handleQuickFill('mentor')}
-                    className="hover:text-[#F59E0B] underline"
-                  >
-                    Test Mentor
-                  </button>
                 </div>
               </div>
-            </div>
-
-            {/* Right Column: Persona Card (5 cols) */}
-            <div className="lg:col-span-5 p-6 rounded-2xl glass-panel border-white/[0.08] bg-black/30 space-y-5">
-              <div className="flex items-center gap-3.5">
-                <div className="w-14 h-14 rounded-2xl bg-white/[0.05] border border-white/[0.1] flex items-center justify-center">
-                  <GraduationCap className="w-7 h-7 text-[#00F2FE]" strokeWidth={1.5} />
-                </div>
-                <div>
-                  <h4 className="text-sm font-bold text-[#F1F5F9]">
-                    Personalized Student Space
-                  </h4>
-                  <p className="text-[11px] text-[#94A3B8] font-mono-tabular">
-                    Milestone 2 Agentic Architecture
-                  </p>
-                  <span className="text-[10px] text-emerald-400 flex items-center gap-1 mt-1 font-mono-tabular">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    Isolated MongoDB Storage
-                  </span>
-                </div>
-              </div>
-
-              <div className="space-y-2.5 text-xs text-[#94A3B8]">
-                <span className="text-[10px] font-mono-tabular uppercase block text-[#CBD5E1]">
-                  Authenticated Capabilities:
-                </span>
-                <ul className="space-y-2 text-[11px]">
-                  <li className="flex items-start gap-2">
-                    <span className="text-[#38BDF8] mt-0.5">›</span>
-                    <span>Submit authentic project ideas and technical skills</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="text-[#38BDF8] mt-0.5">›</span>
-                    <span>Groq API executes real feasibility and scoring analysis</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="text-[#38BDF8] mt-0.5">›</span>
-                    <span>Reports persist in MongoDB and restore on browser refresh</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="text-[#38BDF8] mt-0.5">›</span>
-                    <span>Your account data is strictly isolated from other students</span>
-                  </li>
-                </ul>
-              </div>
-
-              <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] text-[10px] font-mono-tabular text-[#94A3B8] space-y-1">
-                <div className="flex justify-between">
-                  <span>Backend Auth:</span>
-                  <span className="text-emerald-400">Flask HTTP-Only Session Cookie</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Report Store:</span>
-                  <span className="text-[#38BDF8]">MongoDB Atlas (academic_mentor_integration)</span>
-                </div>
-              </div>
-            </div>
+            </motion.div>
           </div>
         </div>
-      </div>
+      </main>
 
-      {/* Footer Info */}
-      <div className="max-w-6xl w-full mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs font-mono-tabular text-[#94A3B8]">
-        <div>
-          <span>AETHERIS Academic OS • Milestone 2 Feasibility Agent</span>
-        </div>
-        <div className="flex items-center gap-4">
-          <span className="text-emerald-400 flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-            Backend: Port 5000 • MongoDB Atlas
-          </span>
-        </div>
-      </div>
+      {/* Footer */}
+      <footer className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pb-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] font-mono-tabular text-[#94A3B8] pt-2">
+        <span>AETHERIS • AI-Powered Project Management &amp; Mentorship</span>
+        <span className="flex items-center gap-1.5 text-emerald-400">
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+          HTTP-Only Flask Session • MongoDB Atlas
+        </span>
+      </footer>
     </div>
   );
 };

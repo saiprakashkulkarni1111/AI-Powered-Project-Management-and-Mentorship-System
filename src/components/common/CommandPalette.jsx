@@ -1,42 +1,48 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useApp } from '../../context/AppContext';
-import { 
-  Search, 
-  Sparkles, 
-  FileText, 
-  CheckSquare, 
-  Users, 
-  ShieldCheck, 
-  Kanban, 
-  Calendar, 
-  Layers, 
-  ArrowRight, 
+import { useTheme } from '../../context/ThemeContext';
+import {
+  Search,
+  Sparkles,
+  FileText,
+  CheckSquare,
+  Users,
+  ShieldCheck,
+  Calendar,
+  Layers,
+  ArrowRight,
   X,
-  Cpu
+  Cpu,
+  MessageCircle,
+  TrendingUp,
+  Sun,
+  Moon,
+  BarChart3,
+  Award,
+  FolderGit2,
+  Compass,
+  FileCheck2,
 } from 'lucide-react';
-import { Badge } from './Badge';
 
 export const CommandPalette = () => {
-  const { 
-    commandPaletteOpen, 
-    setCommandPaletteOpen, 
-    tasks, 
-    documents, 
-    setRole, 
-    setActiveStudentView, 
-    setActiveMentorView, 
+  const {
+    role,
+    commandPaletteOpen,
+    setCommandPaletteOpen,
+    tasks = [],
+    documents = [],
+    setActiveStudentView,
+    setActiveMentorView,
     setActiveAdminView,
-    setAiDrawerOpen,
-    setAiActiveTab,
     setSelectedDocument,
-    setCreateTaskModalOpen
+    setCreateTaskModalOpen,
   } = useApp();
+  const { isDark, toggleTheme } = useTheme();
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
 
-  // Reset query on open
   useEffect(() => {
     if (commandPaletteOpen) {
       setQuery('');
@@ -44,235 +50,104 @@ export const CommandPalette = () => {
     }
   }, [commandPaletteOpen]);
 
-  // Command items registry
   const commands = useMemo(() => {
-    const list = [
-      // AI Tools
-      {
-        id: 'cmd-ai-feasibility',
-        title: 'Feasibility Agent: Run Feasibility Analysis',
-        category: 'AI Agents',
-        icon: Sparkles,
-        accent: 'glacier',
-        action: () => {
-          setRole('student');
-          setActiveStudentView('feasibility');
-        }
-      },
-      {
-        id: 'cmd-ai-scope',
-        title: 'Scope Agent: Open 7-Section Scope Workspace',
-        category: 'AI Agents',
-        icon: Layers,
-        accent: 'glacier',
-        action: () => {
-          setRole('student');
-          setActiveStudentView('scope');
-        }
-      },
-      {
-        id: 'cmd-ai-techstack',
-        title: 'Technology Stack Agent: Manage Selected Tech & Preview',
-        category: 'AI Agents',
-        icon: Cpu,
-        accent: 'amber',
-        action: () => {
-          setRole('student');
-          setActiveStudentView('tech_stack');
-        }
-      },
-      {
-        id: 'cmd-ai-milestones',
-        title: 'Milestone Agent: Open Milestone & Timeline Planner',
-        category: 'AI Agents',
-        icon: Calendar,
-        accent: 'glacier',
-        action: () => {
-          setRole('student');
-          setActiveStudentView('milestones');
-        }
-      },
-      {
-        id: 'cmd-ai-mentor',
-        title: 'Conversational Mentor: Open AI Mentor & Check-ins',
-        category: 'AI Agents',
-        icon: Sparkles,
-        accent: 'glacier',
-        action: () => {
-          setRole('student');
-          setActiveStudentView('mentor');
-        }
-      },
-      {
-        id: 'cmd-ai-progress',
-        title: 'Progress Tracker: Health, Blockers & Timeline Adjustments',
-        category: 'AI Agents',
-        icon: Layers,
-        accent: 'glacier',
-        action: () => {
-          setRole('student');
-          setActiveStudentView('progress_tracker');
-        }
-      },
-      {
-        id: 'cmd-ai-documentation',
-        title: 'Documentation Agent: Synopsis, Methodology & Progress Reports',
-        category: 'AI Agents',
-        icon: FileText,
-        accent: 'glacier',
-        action: () => {
-          setRole('student');
-          setActiveStudentView('documentation');
-        }
-      },
-      {
-        id: 'cmd-ai-risks-agent',
-        title: 'Risk Assessment Agent: Identify, Score & Mitigate Project Risks',
-        category: 'AI Agents',
-        icon: ShieldCheck,
-        accent: 'amber',
-        action: () => {
-          setRole('student');
-          setActiveStudentView('risks');
-        }
-      },
-      {
-        id: 'cmd-skills',
-        title: 'Skill Assessment: Evaluate Verified Student Skills',
-        category: 'Workspaces',
-        icon: ShieldCheck,
-        accent: 'glacier',
-        action: () => {
-          setRole('student');
-          setActiveStudentView('skills');
-        }
-      },
-      {
-        id: 'cmd-discovery',
-        title: 'Project Discovery: Create or Select Project',
-        category: 'Workspaces',
-        icon: FileText,
-        accent: 'glacier',
-        action: () => {
-          setRole('student');
-          setActiveStudentView('discovery');
-        }
-      },
-      {
-        id: 'cmd-reports',
-        title: 'Project Reports: View & Download PDF Reports',
-        category: 'Workspaces',
-        icon: FileText,
-        accent: 'glacier',
-        action: () => {
-          setRole('student');
-          setActiveStudentView('reports');
-        }
-      },
-      {
-        id: 'cmd-ai-roadmap',
-        title: 'AI: Generate Capstone Sprint Roadmap',
-        category: 'AI Intelligence',
-        icon: Sparkles,
-        accent: 'amber',
-        action: () => {
-          setAiActiveTab('roadmap');
-          setAiDrawerOpen(true);
-        }
-      },
-      {
-        id: 'cmd-ai-rec',
-        title: 'AI: Review Task Recommendations & Apply',
-        category: 'AI Intelligence',
-        icon: Sparkles,
-        accent: 'amber',
-        action: () => {
-          setAiActiveTab('recommendations');
-          setAiDrawerOpen(true);
-        }
-      },
-      {
-        id: 'cmd-ai-risk',
-        title: 'AI: Run Real-time Hardware Risk & Thermal Scan',
-        category: 'AI Intelligence',
-        icon: Cpu,
-        accent: 'amber',
-        action: () => {
-          setAiActiveTab('risk');
-          setAiDrawerOpen(true);
-        }
-      },
-      // Fast Actions
-      {
-        id: 'cmd-new-task',
-        title: 'Create New Engineering Task',
-        category: 'Actions',
-        icon: CheckSquare,
-        accent: 'glacier',
-        action: () => {
-          setCreateTaskModalOpen(true);
-        }
-      },
-      // Role Switchers
-      {
-        id: 'cmd-role-student',
-        title: 'Switch to Student Workspace (Execution Mode)',
-        category: 'RBAC Switch',
-        icon: Kanban,
-        accent: 'slate',
-        action: () => setRole('student')
-      },
-      {
-        id: 'cmd-role-mentor',
-        title: 'Switch to Faculty Advisor / Mentor View',
-        category: 'RBAC Switch',
-        icon: Users,
-        accent: 'slate',
-        action: () => setRole('mentor')
-      },
-      {
-        id: 'cmd-role-admin',
-        title: 'Switch to Department Admin View',
-        category: 'RBAC Switch',
-        icon: ShieldCheck,
-        accent: 'slate',
-        action: () => setRole('admin')
-      },
-      // Tasks
-      ...tasks.map((t) => ({
-        id: `task-${t.id}`,
-        title: `${t.id}: ${t.title}`,
-        category: 'Tasks',
-        icon: CheckSquare,
-        accent: t.priority === 'P0' ? 'coral' : 'glacier',
-        action: () => {
-          setRole('student');
-          setActiveStudentView('kanban');
-        }
-      })),
-      // Documents
-      ...documents.map((d) => ({
-        id: `doc-${d.id}`,
-        title: `${d.name} (${d.version})`,
-        category: 'Documents',
-        icon: FileText,
-        accent: 'slate',
-        action: () => {
-          setSelectedDocument(d);
-        }
-      }))
-    ];
+    const list = [];
+
+    if (role === 'student') {
+      list.push(
+        { id: 'cmd-dash', title: 'Dashboard Overview (Mission Control)', category: 'Navigation', icon: Layers, accent: 'glacier', action: () => setActiveStudentView('dashboard') },
+        { id: 'cmd-discovery', title: 'Project Discovery: Create or Select Project', category: 'Workspaces', icon: FolderGit2, accent: 'glacier', action: () => setActiveStudentView('discovery') },
+        { id: 'cmd-skills', title: 'Skill Assessment: Evaluate Verified Skills', category: 'Workspaces', icon: Award, accent: 'glacier', action: () => setActiveStudentView('skills') },
+        { id: 'cmd-ai-feasibility', title: 'Feasibility Agent: Run Viability Analysis', category: 'AI Agents', icon: ShieldCheck, accent: 'glacier', action: () => setActiveStudentView('feasibility') },
+        { id: 'cmd-ai-scope', title: 'Scope Definition Agent: Boundaries & Deliverables', category: 'AI Agents', icon: Compass, accent: 'glacier', action: () => setActiveStudentView('scope') },
+        { id: 'cmd-ai-techstack', title: 'Technology Stack Agent: Recommendations & Catalog', category: 'AI Agents', icon: Cpu, accent: 'amber', action: () => setActiveStudentView('tech_stack') },
+        { id: 'cmd-ai-milestones', title: 'Milestone & Timeline Agent: Schedule Planner', category: 'AI Agents', icon: Calendar, accent: 'glacier', action: () => setActiveStudentView('milestones') },
+        { id: 'cmd-ai-progress', title: 'Progress Tracker: Health, Forecast & Blockers', category: 'Execution', icon: TrendingUp, accent: 'glacier', action: () => setActiveStudentView('progress_tracker') },
+        { id: 'cmd-kanban', title: 'Kanban Task Board', category: 'Execution', icon: CheckSquare, accent: 'glacier', action: () => setActiveStudentView('kanban') },
+        { id: 'cmd-ai-risks-agent', title: 'Risk Assessment Agent: Score & Mitigate Risks', category: 'AI Agents', icon: ShieldCheck, accent: 'amber', action: () => setActiveStudentView('risks') },
+        { id: 'cmd-ai-documentation', title: 'Documentation Agent: Synopsis & Reports', category: 'AI Agents', icon: FileCheck2, accent: 'glacier', action: () => setActiveStudentView('documentation') },
+        { id: 'cmd-documents', title: 'Document Library: Uploads & Exports', category: 'Workspaces', icon: FileText, accent: 'glacier', action: () => setActiveStudentView('documents') },
+        { id: 'cmd-ai-mentor', title: 'AETHERIS Mentor Studio (AI Mentorship)', category: 'Mentorship', icon: Sparkles, accent: 'glacier', action: () => setActiveStudentView('mentor') },
+        { id: 'cmd-mentor-connect', title: 'Mentor Connect (Private Faculty Chat & PDFs)', category: 'Mentorship', icon: MessageCircle, accent: 'glacier', action: () => setActiveStudentView('mentor_connect') },
+        { id: 'cmd-tokens', title: 'AI Token Usage Analytics', category: 'Execution', icon: BarChart3, accent: 'amber', action: () => setActiveStudentView('token_usage') },
+        { id: 'cmd-new-task', title: 'Create New Task', category: 'Actions', icon: CheckSquare, accent: 'glacier', action: () => setCreateTaskModalOpen(true) }
+      );
+
+      tasks.forEach((t) => {
+        list.push({
+          id: `task-${t.id}`,
+          title: `${t.id}: ${t.title}`,
+          category: 'Tasks',
+          icon: CheckSquare,
+          accent: t.priority === 'P0' ? 'coral' : 'glacier',
+          action: () => setActiveStudentView('kanban'),
+        });
+      });
+
+      documents.forEach((d) => {
+        list.push({
+          id: `doc-${d.id}`,
+          title: `${d.name} (${d.version || 'v1'})`,
+          category: 'Documents',
+          icon: FileText,
+          accent: 'slate',
+          action: () => {
+            setSelectedDocument(d);
+            setActiveStudentView('documents');
+          },
+        });
+      });
+    } else if (role === 'mentor' || role === 'faculty') {
+      list.push(
+        { id: 'fac-summaries', title: 'Automated Mentor Summaries', category: 'Faculty', icon: Sparkles, accent: 'glacier', action: () => setActiveMentorView('summaries') },
+        { id: 'fac-teams', title: 'Multi-Team Health Grid', category: 'Faculty', icon: Layers, accent: 'glacier', action: () => setActiveMentorView('teams') },
+        { id: 'fac-approvals', title: 'Milestone Approval Center', category: 'Faculty', icon: Award, accent: 'amber', action: () => setActiveMentorView('approvals') },
+        { id: 'fac-connect', title: 'Mentor Connect (Private Student Threads)', category: 'Faculty', icon: MessageCircle, accent: 'glacier', action: () => setActiveMentorView('connect') }
+      );
+    } else if (role === 'admin') {
+      list.push(
+        { id: 'adm-matrix', title: 'RBAC Permission Matrix', category: 'Admin', icon: ShieldCheck, accent: 'glacier', action: () => setActiveAdminView('matrix') },
+        { id: 'adm-assign', title: 'Faculty Assignments', category: 'Admin', icon: Users, accent: 'glacier', action: () => setActiveAdminView('assignments') },
+        { id: 'adm-analytics', title: 'Platform Analytics', category: 'Admin', icon: BarChart3, accent: 'amber', action: () => setActiveAdminView('analytics') }
+      );
+    }
+
+    // Global theme action
+    list.push({
+      id: 'cmd-theme',
+      title: isDark ? 'Switch to Light Theme' : 'Switch to Dark Theme',
+      category: 'Appearance',
+      icon: isDark ? Sun : Moon,
+      accent: 'amber',
+      action: () => toggleTheme(),
+    });
 
     if (!query.trim()) return list;
-    return list.filter((item) =>
-      item.title.toLowerCase().includes(query.toLowerCase()) ||
-      item.category.toLowerCase().includes(query.toLowerCase())
+    const q = query.toLowerCase();
+    return list.filter(
+      (item) => item.title.toLowerCase().includes(q) || item.category.toLowerCase().includes(q)
     );
-  }, [query, tasks, documents]);
+  }, [
+    role,
+    query,
+    tasks,
+    documents,
+    isDark,
+    toggleTheme,
+    setActiveStudentView,
+    setActiveMentorView,
+    setActiveAdminView,
+    setSelectedDocument,
+    setCreateTaskModalOpen,
+  ]);
 
-  // Handle keyboard navigation
   useEffect(() => {
     const handleKeyDown = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((prev) => !prev);
+        return;
+      }
       if (!commandPaletteOpen) return;
 
       if (e.key === 'Escape') {
@@ -295,116 +170,110 @@ export const CommandPalette = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [commandPaletteOpen, commands, selectedIndex]);
+  }, [commandPaletteOpen, commands, selectedIndex, setCommandPaletteOpen]);
 
   return (
     <AnimatePresence>
       {commandPaletteOpen && (
         <div className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4">
-          {/* Backdrop */}
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={() => setCommandPaletteOpen(false)}
-            className="fixed inset-0 bg-[#0B0D12]/80 backdrop-blur-md"
+            className="fixed inset-0 bg-black/60 backdrop-blur-md"
           />
 
-          {/* Modal Container */}
           <motion.div
             initial={{ opacity: 0, scale: 0.96, y: -10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: -10 }}
-            transition={{ duration: 0.18, ease: 'easeOut' }}
-            className="relative w-full max-w-2xl rounded-2xl glass-modal overflow-hidden z-10 shadow-2xl border border-white/[0.14]"
+            transition={{ duration: 0.16, ease: 'easeOut' }}
+            className="relative w-full max-w-2xl rounded-2xl glass-modal overflow-hidden z-10 border border-white/[0.14]"
+            role="dialog"
+            aria-label="Command Palette"
           >
-            {/* Input Bar */}
-            <div className="flex items-center gap-3 px-4 py-3.5 border-b border-white/[0.08] bg-white/[0.02]">
-              <Search className="w-5 h-5 text-[#38BDF8] shrink-0" strokeWidth={1.5} />
+            <div className="flex items-center gap-3 px-4 py-3.5 border-b border-white/[0.08]">
+              <Search className="w-5 h-5 text-[#38BDF8] shrink-0" strokeWidth={1.6} />
               <input
                 autoFocus
                 type="text"
-                placeholder="Type a command, task, document, or AI prompt..."
+                placeholder="Jump to workspace, task, document, or theme..."
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);
                   setSelectedIndex(0);
                 }}
-                className="w-full bg-transparent text-sm text-[#F1F5F9] placeholder-[#94A3B8]/60 focus:outline-none"
+                className="w-full bg-transparent text-sm text-white placeholder-[#94A3B8] focus:outline-none"
               />
               <button
+                type="button"
                 onClick={() => setCommandPaletteOpen(false)}
-                className="p-1 rounded-md text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-white/[0.06] transition-colors"
+                aria-label="Close command palette"
+                className="p-1 rounded-md text-[#94A3B8] hover:text-white hover:bg-white/[0.06]"
               >
-                <X className="w-4 h-4" strokeWidth={1.5} />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Commands List */}
-            <div className="max-h-[380px] overflow-y-auto p-2 divide-y divide-white/[0.02]">
+            <div className="max-h-[380px] overflow-y-auto p-2">
               {commands.length === 0 ? (
                 <div className="py-12 text-center text-xs text-[#94A3B8]">
-                  No matching commands or entities found for "{query}"
+                  No matching commands found for &ldquo;{query}&rdquo;
                 </div>
               ) : (
                 commands.map((cmd, idx) => {
                   const Icon = cmd.icon;
                   const isSelected = idx === selectedIndex;
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={cmd.id}
                       onClick={() => {
                         cmd.action();
                         setCommandPaletteOpen(false);
                       }}
                       onMouseEnter={() => setSelectedIndex(idx)}
-                      className={`flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg text-xs cursor-pointer transition-all ${
+                      className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-xs text-left transition-all ${
                         isSelected
-                          ? 'bg-white/[0.08] text-[#F1F5F9] border border-white/[0.1]'
-                          : 'text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-white/[0.03] border border-transparent'
+                          ? 'bg-white/[0.08] text-white border border-white/[0.12]'
+                          : 'text-[#94A3B8] hover:text-white hover:bg-white/[0.04] border border-transparent'
                       }`}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div
-                          className={`p-1.5 rounded-md shrink-0 ${
+                          className={`p-1.5 rounded-lg shrink-0 ${
                             cmd.accent === 'amber'
                               ? 'bg-[#F59E0B]/15 text-[#F59E0B]'
                               : cmd.accent === 'coral'
                               ? 'bg-[#F43F5E]/15 text-[#F43F5E]'
-                              : 'bg-white/[0.05] text-[#38BDF8]'
+                              : 'bg-white/[0.06] text-[#38BDF8]'
                           }`}
                         >
-                          <Icon className="w-4 h-4" strokeWidth={1.5} />
+                          <Icon className="w-4 h-4" strokeWidth={1.6} />
                         </div>
-                        <span className="font-medium text-[#F1F5F9] truncate">
-                          {cmd.title}
-                        </span>
+                        <span className="font-medium text-white truncate">{cmd.title}</span>
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
-                        <span className="text-[10px] font-mono-tabular px-1.5 py-0.5 rounded bg-white/[0.04] text-[#94A3B8] border border-white/[0.06]">
+                        <span className="text-[10px] font-mono-tabular px-1.5 py-0.5 rounded bg-white/[0.05] text-[#94A3B8] border border-white/[0.08]">
                           {cmd.category}
                         </span>
-                        {isSelected && (
-                          <ArrowRight className="w-3.5 h-3.5 text-[#38BDF8]" strokeWidth={1.5} />
-                        )}
+                        {isSelected && <ArrowRight className="w-3.5 h-3.5 text-[#38BDF8]" />}
                       </div>
-                    </div>
+                    </button>
                   );
                 })
               )}
             </div>
 
-            {/* Quick Helper Footer */}
-            <div className="flex items-center justify-between px-4 py-2 border-t border-white/[0.06] bg-white/[0.01] text-[11px] font-mono-tabular text-[#94A3B8]">
+            <div className="flex items-center justify-between px-4 py-2 border-t border-white/[0.08] text-[11px] font-mono-tabular text-[#94A3B8]">
               <div className="flex items-center gap-3">
                 <span>↑↓ Navigate</span>
                 <span>↵ Select</span>
                 <span>ESC Dismiss</span>
               </div>
-              <div className="flex items-center gap-1.5 text-xs text-[#38BDF8]">
-                <span>Aetheris Command Engine</span>
-              </div>
+              <span className="text-[#38BDF8]">AETHERIS Command Palette</span>
             </div>
           </motion.div>
         </div>

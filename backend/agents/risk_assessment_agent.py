@@ -20,10 +20,14 @@ from config import Config
 from schemas.risk_schema import normalize_category, validate_likelihood_impact
 from services.groq_service import (
     GroqServiceError,
-    generate_structured_completion_with_usage,
+    GroqTruncatedError,
+    generate_structured_completion_with_usage as _default_risk_generate_structured,
     get_groq_api_key,
     get_groq_model_name,
 )
+
+generate_structured_completion_with_usage = _default_risk_generate_structured
+from services.token_usage_service import empty_usage, merge_usage
 from services.token_budget_manager import (
     estimate_messages_tokens,
     get_cumulative_tpm_tracker,
@@ -63,11 +67,12 @@ def _escape_tags(data: Any) -> str:
 
 
 def _get_risk_max_completion_tokens() -> int:
-    raw = os.getenv("RISK_MAX_COMPLETION_TOKENS") or getattr(Config, "RISK_MAX_COMPLETION_TOKENS", 1400)
+    ceiling = int(getattr(Config, "RISK_MAX_COMPLETION_CEILING", 3000))
+    raw = os.getenv("RISK_MAX_COMPLETION_TOKENS") or getattr(Config, "RISK_MAX_COMPLETION_TOKENS", 2000)
     try:
-        return max(400, min(2000, int(raw)))
+        return max(600, min(ceiling, int(raw)))
     except (TypeError, ValueError):
-        return 1400
+        return min(ceiling, 2000)
 
 
 class RiskAssessmentAgent:
@@ -84,29 +89,65 @@ class RiskAssessmentAgent:
 
     def _call_groq_json(self, user_prompt: str, max_completion_override: Optional[int] = None) -> tuple[Any, str, dict[str, Any]]:
         resolved_model = str(self.model_name or get_groq_model_name()).strip()
+        ceiling = int(getattr(Config, "RISK_MAX_COMPLETION_CEILING", 3000))
         max_comp = max_completion_override or _get_risk_max_completion_tokens()
 
-        est_tokens = estimate_messages_tokens([
+        est_prompt = estimate_messages_tokens([
             {"role": "system", "content": self.system_prompt},
             {"role": "user", "content": user_prompt},
-        ]) + max_comp
+        ])
         tracker = get_cumulative_tpm_tracker()
         tpm_limit = get_groq_tpm_limit()
-        wait_sec = tracker.seconds_until_capacity(est_tokens, tpm_limit)
+        wait_sec = tracker.seconds_until_capacity(est_prompt + max_comp, tpm_limit)
         if wait_sec > 0 and wait_sec <= get_rate_limit_max_wait_seconds():
             import time
             time.sleep(wait_sec)
 
-        raw_text, usage, used_model = generate_structured_completion_with_usage(
-            system_instruction=self.system_prompt,
-            user_content=user_prompt,
-            model_name=resolved_model,
-            temperature=0.2,
-            max_completion_tokens=max_comp,
-            reasoning_effort=get_effective_reasoning_effort(resolved_model),
-            notify_active_tracker=True,
-        )
-        return _parse_json_payload(raw_text), used_model, usage
+        # Bounded retry on finish_reason='length' with escalated completion budget
+        # (even if RISK_MAX_COMPLETION_TOKENS=1400 is set in backend/.env).
+        total_usage = empty_usage()
+        active_prompt = user_prompt
+        active_max_comp = max_comp
+        for attempt in range(2):
+            try:
+                if generate_structured_completion_with_usage is not _default_risk_generate_structured:
+                    raw_text, call_usage, used_model = generate_structured_completion_with_usage(
+                        system_instruction=self.system_prompt,
+                        user_content=active_prompt,
+                        model_name=resolved_model,
+                        temperature=0.2,
+                        max_completion_tokens=active_max_comp,
+                        reasoning_effort=get_effective_reasoning_effort(resolved_model),
+                    )
+                else:
+                    from services.llm_provider_router import call_routed_structured_legacy
+                    raw_text, call_usage, used_model = call_routed_structured_legacy(
+                        agent="risk_assessment_agent",
+                        system_instruction=self.system_prompt,
+                        user_content=active_prompt,
+                        model_name=resolved_model,
+                        temperature=0.2,
+                        max_completion_tokens=active_max_comp,
+                        reasoning_effort=get_effective_reasoning_effort(resolved_model),
+                        notify_active_tracker=True,
+                    )
+                total_usage = merge_usage(total_usage, call_usage or empty_usage())
+                return _parse_json_payload(raw_text), used_model, total_usage
+            except GroqTruncatedError as trunc_err:
+                total_usage = merge_usage(total_usage, trunc_err.usage or empty_usage())
+                if attempt >= 1:
+                    raise
+                active_max_comp = min(ceiling, max(2200, active_max_comp + 800))
+                active_prompt = (
+                    user_prompt
+                    + "\nKeep descriptions and mitigations concise (1 sentence each) so the complete JSON finishes cleanly."
+                )
+                logger.warning(
+                    "Risk Assessment response truncated at %s completion tokens; retrying once with max_completion_tokens=%d.",
+                    trunc_err.usage.get("completion_tokens", 0),
+                    active_max_comp,
+                )
+        raise GroqTruncatedError("Risk Assessment response truncated after retry.", usage=total_usage)
 
     @staticmethod
     def _compact_context(context: Dict[str, Any]) -> Dict[str, Any]:
@@ -139,6 +180,7 @@ class RiskAssessmentAgent:
                     ]
                 )
             )[:16],
+            "student_skill_profile": context.get("student_skill_profile"),
             "feasibility_concerns": (context.get("feasibility_concerns") or [])[:5],
             "confirmed_blockers": [
                 {"title": b.get("title"), "severity": b.get("severity")}

@@ -19,9 +19,11 @@ from agents.conversational_mentor_agent import ConversationalMentorAgent
 from agents.progress_tracking_agent import ProgressTrackingAgent
 from db.mongo import serialize_doc, serialize_docs
 from services.groq_service import (
-    generate_structured_completion_with_usage,
+    generate_structured_completion_with_usage as _default_mentor_svc_generate_structured,
     get_groq_model_name,
 )
+
+generate_structured_completion_with_usage = _default_mentor_svc_generate_structured
 from services.mentor_checkin_workflow import (
     STATE_AWAITING_BLOCKER,
     STATE_AWAITING_TASK_CONFIRMATION,
@@ -219,9 +221,14 @@ class MentorService:
         conversation_id: Optional[str] = None,
         checkin_mode: Optional[str] = None,
         timezone: Optional[str] = None,
+        input_mode: str = "text",
     ) -> dict[str, Any]:
         if not (message or "").strip():
             raise ValidationError("Message is required.")
+
+        norm_input_mode = str(input_mode or "text").strip().lower()
+        if norm_input_mode not in ("text", "voice"):
+            norm_input_mode = "text"
 
         database, user_doc, project_doc, members, member_map = self._resolve_user_and_project(
             student_id, project_id
@@ -237,6 +244,7 @@ class MentorService:
             conversation_id=conversation_id,
             checkin_mode=checkin_mode,
             explicit_timezone=timezone,
+            input_mode=norm_input_mode,
         )
 
     # ============================================================
@@ -511,12 +519,22 @@ class MentorService:
                 },
                 indent=2,
             )
-            raw, _u, model_used = generate_structured_completion_with_usage(
-                system_instruction=sys_inst,
-                user_content=user_prompt,
-                model_name=model_used,
-                notify_active_tracker=True,
-            )
+            if generate_structured_completion_with_usage is not _default_mentor_svc_generate_structured:
+                raw, _u, model_used = generate_structured_completion_with_usage(
+                    system_instruction=sys_inst,
+                    user_content=user_prompt,
+                    model_name=model_used,
+                )
+            else:
+                from services.llm_provider_router import call_routed_structured_legacy
+                raw, _u, model_used = call_routed_structured_legacy(
+                    agent="conversational_mentor",
+                    system_instruction=sys_inst,
+                    user_content=user_prompt,
+                    model_name=model_used,
+                    reasoning_effort="low",
+                    notify_active_tracker=True,
+                )
             parsed = json.loads(raw)
             mentor_feedback = str(parsed.get("feedback") or "Daily check-in recorded. Keep up the steady momentum.").strip()
             recommended_actions = [str(a).strip() for a in (parsed.get("recommended_actions") or []) if str(a).strip()]
@@ -629,12 +647,22 @@ class MentorService:
                 },
                 indent=2,
             )
-            raw, _u, model_used = generate_structured_completion_with_usage(
-                system_instruction=sys_inst,
-                user_content=user_prompt,
-                model_name=model_used,
-                notify_active_tracker=True,
-            )
+            if generate_structured_completion_with_usage is not _default_mentor_svc_generate_structured:
+                raw, _u, model_used = generate_structured_completion_with_usage(
+                    system_instruction=sys_inst,
+                    user_content=user_prompt,
+                    model_name=model_used,
+                )
+            else:
+                from services.llm_provider_router import call_routed_structured_legacy
+                raw, _u, model_used = call_routed_structured_legacy(
+                    agent="conversational_mentor",
+                    system_instruction=sys_inst,
+                    user_content=user_prompt,
+                    model_name=model_used,
+                    reasoning_effort="low",
+                    notify_active_tracker=True,
+                )
             parsed = json.loads(raw)
             ai_summary = str(parsed.get("summary") or "").strip()
             ai_recs = _clean_list(parsed.get("mentor_recommendations"))
@@ -750,12 +778,22 @@ class MentorService:
                 },
                 indent=2,
             )
-            raw, _u, model_used = generate_structured_completion_with_usage(
-                system_instruction=sys_inst,
-                user_content=user_prompt,
-                model_name=model_used,
-                notify_active_tracker=True,
-            )
+            if generate_structured_completion_with_usage is not _default_mentor_svc_generate_structured:
+                raw, _u, model_used = generate_structured_completion_with_usage(
+                    system_instruction=sys_inst,
+                    user_content=user_prompt,
+                    model_name=model_used,
+                )
+            else:
+                from services.llm_provider_router import call_routed_structured_legacy
+                raw, _u, model_used = call_routed_structured_legacy(
+                    agent="conversational_mentor",
+                    system_instruction=sys_inst,
+                    user_content=user_prompt,
+                    model_name=model_used,
+                    reasoning_effort="low",
+                    notify_active_tracker=True,
+                )
             parsed = json.loads(raw)
 
         summary_id = f"sum_{uuid.uuid4().hex[:12]}"
@@ -793,24 +831,44 @@ class MentorService:
     def list_notifications(self, student_id: str, limit: int = 25) -> list[dict[str, Any]]:
         database = self.db
         col = database[getattr(Config, "MONGODB_COLLECTION_NOTIFICATIONS", "notifications")]
-        docs = list(col.find({"student_id": str(student_id)}).sort("created_at", -1).limit(limit))
-        return serialize_docs(docs)
+        uid = str(student_id)
+        docs = list(
+            col.find({"$or": [{"user_id": uid}, {"student_id": uid}]})
+            .sort("created_at", -1)
+            .limit(limit)
+        )
+        normalized: list[dict[str, Any]] = []
+        for d in serialize_docs(docs):
+            if "unread" not in d:
+                d["unread"] = not bool(d.get("read") or d.get("is_read"))
+            normalized.append(d)
+        return normalized
 
     def mark_notification_read(self, student_id: str, notification_id: str) -> bool:
         database = self.db
         col = database[getattr(Config, "MONGODB_COLLECTION_NOTIFICATIONS", "notifications")]
+        uid = str(student_id)
         res = col.update_one(
-            {"notification_id": str(notification_id), "student_id": str(student_id)},
-            {"$set": {"unread": False, "read_at": utc_now().isoformat()}},
+            {
+                "notification_id": str(notification_id),
+                "$or": [{"user_id": uid}, {"student_id": uid}],
+            },
+            {"$set": {"unread": False, "read": True, "is_read": True, "read_at": utc_now().isoformat()}},
         )
         return res.matched_count > 0
 
     def mark_all_notifications_read(self, student_id: str) -> int:
         database = self.db
         col = database[getattr(Config, "MONGODB_COLLECTION_NOTIFICATIONS", "notifications")]
+        uid = str(student_id)
         res = col.update_many(
-            {"student_id": str(student_id), "unread": True},
-            {"$set": {"unread": False, "read_at": utc_now().isoformat()}},
+            {
+                "$and": [
+                    {"$or": [{"user_id": uid}, {"student_id": uid}]},
+                    {"$or": [{"unread": True}, {"read": False}, {"is_read": False}]},
+                ]
+            },
+            {"$set": {"unread": False, "read": True, "is_read": True, "read_at": utc_now().isoformat()}},
         )
         return int(res.modified_count)
 

@@ -1,138 +1,171 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { facultyMentorApi } from '../../services/api';
 import { RBACMatrix } from './RBACMatrix';
 import { SystemAnalytics } from './SystemAnalytics';
-import { AuditLogsViewer } from './AuditLogsViewer';
-import { 
-  ShieldCheck, 
-  Terminal, 
-  BarChart3, 
-  Lock, 
-  Layers, 
-  Server, 
-  Key,
-  FileCheck
-} from 'lucide-react';
+import { FacultyAssignmentsPanel } from './FacultyAssignmentsPanel';
+import { Server } from 'lucide-react';
 import { Badge } from '../common/Badge';
 
 export const AdminDashboard = () => {
-  const { activeAdminView, setActiveAdminView } = useApp();
+  const { activeAdminView } = useApp();
+  const [liveStatus, setLiveStatus] = useState({
+    state: 'checking', // 'checking' | 'connected' | 'unavailable'
+    studentsCount: null,
+    facultyCount: null,
+    projectsCount: null,
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    const probeBackend = async () => {
+      try {
+        const [stuRes, facRes, projRes] = await Promise.allSettled([
+          facultyMentorApi.getAdminStudents(),
+          facultyMentorApi.getAdminFacultyMembers(),
+          facultyMentorApi.getAdminTeamsProjects(),
+        ]);
+        if (cancelled) return;
+        const ok =
+          (stuRes.status === 'fulfilled' && stuRes.value?.success) ||
+          (facRes.status === 'fulfilled' && facRes.value?.success) ||
+          (projRes.status === 'fulfilled' && projRes.value?.success);
+        const stuList =
+          stuRes.status === 'fulfilled' && stuRes.value?.success
+            ? stuRes.value.data?.students || stuRes.value.data
+            : null;
+        const facList =
+          facRes.status === 'fulfilled' && facRes.value?.success
+            ? facRes.value.data?.faculty_members || facRes.value.data
+            : null;
+        const projList =
+          projRes.status === 'fulfilled' && projRes.value?.success
+            ? projRes.value.data?.projects || projRes.value.data
+            : null;
+        setLiveStatus({
+          state: ok ? 'connected' : 'unavailable',
+          studentsCount: Array.isArray(stuList) ? stuList.length : null,
+          facultyCount: Array.isArray(facList) ? facList.length : null,
+          projectsCount: Array.isArray(projList) ? projList.length : null,
+        });
+      } catch {
+        if (!cancelled) {
+          setLiveStatus({
+            state: 'unavailable',
+            studentsCount: null,
+            facultyCount: null,
+            projectsCount: null,
+          });
+        }
+      }
+    };
+    probeBackend();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const dbLabel =
+    liveStatus.state === 'connected'
+      ? 'Connected'
+      : liveStatus.state === 'checking'
+      ? 'Checking...'
+      : 'Unavailable';
+
+  const dbColor =
+    liveStatus.state === 'connected'
+      ? 'text-emerald-400'
+      : liveStatus.state === 'checking'
+      ? 'text-[#94A3B8]'
+      : 'text-[#F43F5E]';
 
   return (
     <div className="space-y-6">
-      {/* Admin Bento Header */}
+      {/* Admin Bento Header (duplicate horizontal primary tabs removed — use Hamburger Drawer) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Left Bento: Admin Governance Header (8 cols) */}
-        <div className="lg:col-span-8 p-6 rounded-2xl glass-panel relative overflow-hidden flex flex-col justify-between border-white/[0.08]">
+        <div className="lg:col-span-8 p-6 rounded-2xl glass-panel relative overflow-hidden flex flex-col justify-between">
           <div className="space-y-2">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <Badge variant="coral" size="xs">
-                GOVERNANCE & SYSTEM SECURITY CONSOLE
+                GOVERNANCE &amp; SYSTEM SECURITY CONSOLE
               </Badge>
               <span className="text-xs text-[#94A3B8]">
-                School of Computing
+                Administrator Workspace
               </span>
             </div>
             <h1 className="text-xl sm:text-2xl font-bold text-[#F1F5F9] tracking-tight">
-              Academic Security & RBAC Governance Operations
+              Academic Security &amp; RBAC Governance Operations
             </h1>
             <p className="text-xs text-[#94A3B8] max-w-2xl leading-relaxed">
-              Enforce least-privilege role matrices, monitor compute cluster utilization, and inspect cryptographic audit trails across all 48 Capstone research teams.
+              Manage server-enforced role access, faculty-to-project supervision mappings, and administrator invitations. Use the menu button to switch between RBAC Matrix, Faculty Assignments, and Platform Analytics.
             </p>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-5 mt-5 border-t border-white/[0.06] text-xs font-mono-tabular">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-5 mt-5 border-t border-white/[0.06] text-xs font-mono-tabular">
             <div>
-              <span className="text-[10px] text-[#94A3B8] block">Policy Engine</span>
-              <span className="font-semibold text-emerald-400">
-                Active (Zero-Trust)
-              </span>
-            </div>
-            <div>
-              <span className="text-[10px] text-[#94A3B8] block">RBAC Roles</span>
+              <span className="text-[10px] text-[#94A3B8] block">Students (Live)</span>
               <span className="font-semibold text-[#F1F5F9]">
-                5 Defined Personas
+                {liveStatus.studentsCount !== null ? liveStatus.studentsCount : '—'}
               </span>
             </div>
             <div>
-              <span className="text-[10px] text-[#94A3B8] block">Total Monitored Users</span>
+              <span className="text-[10px] text-[#94A3B8] block">Faculty (Live)</span>
+              <span className="font-semibold text-[#F1F5F9]">
+                {liveStatus.facultyCount !== null ? liveStatus.facultyCount : '—'}
+              </span>
+            </div>
+            <div>
+              <span className="text-[10px] text-[#94A3B8] block">Projects (Live)</span>
               <span className="font-semibold text-[#38BDF8]">
-                222 Registered
-              </span>
-            </div>
-            <div>
-              <span className="text-[10px] text-[#94A3B8] block">Audit Integrity</span>
-              <span className="font-semibold text-emerald-400">
-                SHA-256 Validated
+                {liveStatus.projectsCount !== null ? liveStatus.projectsCount : '—'}
               </span>
             </div>
           </div>
         </div>
 
-        {/* Right Bento: API Gateway Telemetry (4 cols) */}
-        <div className="lg:col-span-4 p-6 rounded-2xl glass-panel flex flex-col justify-between border-white/[0.08]">
+        <div className="lg:col-span-4 p-6 rounded-2xl glass-panel flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[#F1F5F9] flex items-center gap-1.5">
               <Server className="w-4 h-4 text-[#38BDF8]" strokeWidth={1.5} />
-              API Gateway State
+              Backend Connectivity
             </span>
-            <Badge variant="glacier" size="xs">
-              Flask 3.0 REST
+            <Badge
+              variant={liveStatus.state === 'connected' ? 'emerald' : liveStatus.state === 'checking' ? 'slate' : 'coral'}
+              size="xs"
+            >
+              {dbLabel}
             </Badge>
           </div>
 
           <div className="p-3.5 rounded-xl bg-black/20 border border-white/[0.04] space-y-2 text-xs font-mono-tabular my-2">
             <div className="flex justify-between">
-              <span className="text-[#94A3B8]">CORS Policy:</span>
-              <span className="text-emerald-400">Strict (Origin Whitelist)</span>
+              <span className="text-[#94A3B8]">RBAC Roles:</span>
+              <span className="text-[#F1F5F9]">Student • Faculty • Admin</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-[#94A3B8]">JWT Secret Expiry:</span>
-              <span className="text-[#F1F5F9]">86,400s (Rolling)</span>
+              <span className="text-[#94A3B8]">Auth Check:</span>
+              <span className="text-[#F1F5F9]">Flask Session (Server)</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-[#94A3B8]">Audit Merkle Depth:</span>
-              <span className="text-[#38BDF8]">Level 16 Tree</span>
+              <span className="text-[#94A3B8]">MongoDB Atlas:</span>
+              <span className={dbColor}>{dbLabel}</span>
             </div>
           </div>
 
           <div className="text-[11px] font-mono-tabular text-[#94A3B8] text-center pt-1">
-            System uptime: 99.98% • Latency: 24ms p99
+            Verified via authenticated admin API probe
           </div>
         </div>
       </div>
 
-      {/* Admin View Switcher */}
-      <div className="flex items-center gap-1.5 p-1 rounded-xl bg-white/[0.03] border border-white/[0.08] w-fit">
-        {[
-          { id: 'matrix', label: 'RBAC Permission Matrix', icon: ShieldCheck },
-          { id: 'analytics', label: 'Platform Analytics', icon: BarChart3 },
-          { id: 'audit', label: 'Monospace Audit Trail', icon: Terminal },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeAdminView === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setActiveAdminView(tab.id)}
-              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                isActive
-                  ? 'bg-white/[0.08] text-[#F1F5F9] border border-white/[0.12] shadow-sm'
-                  : 'text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-white/[0.02]'
-              }`}
-            >
-              <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-[#38BDF8]' : 'text-[#94A3B8]'}`} strokeWidth={1.5} />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Render Active View */}
-      {activeAdminView === 'matrix' && <RBACMatrix />}
-      {activeAdminView === 'analytics' && <SystemAnalytics />}
-      {activeAdminView === 'audit' && <AuditLogsViewer />}
-
+      {/* Render Active Admin View (selected from Hamburger Drawer / Command Palette) */}
+      {activeAdminView === 'assignments' ? (
+        <FacultyAssignmentsPanel />
+      ) : activeAdminView === 'analytics' ? (
+        <SystemAnalytics />
+      ) : (
+        <RBACMatrix />
+      )}
     </div>
   );
 };

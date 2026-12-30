@@ -14,14 +14,17 @@ from db.mongo import parse_object_id, serialize_doc, serialize_docs
 from services.groq_service import (
     DEFAULT_GROQ_MODEL,
     GroqServiceError,
+    GroqTruncatedError,
     _parse_json_object,
-    generate_structured_completion_with_usage,
+    generate_structured_completion_with_usage as _default_planning_generate_structured,
     get_groq_backoff_base,
     get_groq_client,
     get_groq_fallback_models,
     get_groq_model_name,
     get_groq_retry_attempts,
 )
+
+generate_structured_completion_with_usage = _default_planning_generate_structured
 from services.token_usage_service import (
     empty_usage,
     extract_usage_metadata,
@@ -321,12 +324,37 @@ def invoke_planning_structured_with_usage(
 
     try:
         for attempt in range(max_schema_attempts):
-            raw_text, call_usage, used_model = generate_structured_completion_with_usage(
-                system_instruction=full_sys,
-                user_content=prompt or "",
-                messages=conv_messages,
-                notify_active_tracker=False,
-            )
+            try:
+                if generate_structured_completion_with_usage is not _default_planning_generate_structured:
+                    raw_text, call_usage, used_model = generate_structured_completion_with_usage(
+                        system_instruction=full_sys,
+                        user_content=prompt or "",
+                        messages=conv_messages,
+                        reasoning_effort="low",
+                    )
+                else:
+                    from services.llm_provider_router import call_routed_structured_legacy
+                    raw_text, call_usage, used_model = call_routed_structured_legacy(
+                        agent="milestone_planning_agent",
+                        system_instruction=full_sys,
+                        user_content=prompt or "",
+                        messages=conv_messages,
+                        reasoning_effort="low",
+                        notify_active_tracker=False,
+                    )
+            except GroqTruncatedError as trunc_err:
+                total_usage = merge_usage(total_usage, trunc_err.usage or empty_usage())
+                last_model = trunc_err.model_used or last_model
+                if attempt + 1 < max_schema_attempts:
+                    conv_messages.append({
+                        "role": "user",
+                        "content": (
+                            "Your previous JSON response was truncated before finishing. "
+                            "Regenerate the complete JSON more concisely so all required fields close cleanly."
+                        ),
+                    })
+                    continue
+                raise
             total_usage = merge_usage(total_usage, call_usage)
             last_model = used_model
 

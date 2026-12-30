@@ -127,6 +127,11 @@ def test_strict_pymongo_boolean_safety_across_all_repositories_and_routes(strict
     )
     assert reg_a.status_code == 201
     user_a = reg_a.get_json()["user"]
+    from services.mongodb_service import get_mongo_db
+    get_mongo_db()[Config.MONGODB_COLLECTION_USERS].update_one(
+        {"id": str(user_a["id"])},
+        {"$set": {"onboarding_completed": True, "onboarding_status": "completed"}},
+    )
 
     # Create a project matching exact custom string ID format from bug report
     custom_pid = "proj_1797451077116"
@@ -162,9 +167,14 @@ def test_strict_pymongo_boolean_safety_across_all_repositories_and_routes(strict
 
     # Verify cross-student isolation under strict DB
     client_b = flask_app.test_client()
-    client_b.post(
+    reg_b = client_b.post(
         "/api/v1/auth/register",
         json={"name": "Bob", "email": "bob_strict@test.edu", "password": "StrongPass123!"},
+    )
+    user_b = reg_b.get_json()["user"]
+    get_mongo_db()[Config.MONGODB_COLLECTION_USERS].update_one(
+        {"id": str(user_b["id"])},
+        {"$set": {"onboarding_completed": True, "onboarding_status": "completed"}},
     )
     assert client_b.get(f"/api/v1/risks/projects/{custom_pid}").status_code == 403
     assert client_b.post(f"/api/v1/risks/projects/{custom_pid}/assess", json={}).status_code == 403

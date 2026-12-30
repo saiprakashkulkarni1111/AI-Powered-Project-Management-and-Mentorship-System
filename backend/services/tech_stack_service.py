@@ -22,6 +22,7 @@ from repositories.scope_repository import ScopeRepository
 from repositories.tech_stack_repository import TechStackRepository
 from services.milestone_service import _resolve_project_members
 from services.mongodb_service import get_mongo_db
+from services.skill_assessment_service import build_student_skill_context
 from services.token_usage_service import has_active_token_tracker, track_agent_tokens
 
 logger = logging.getLogger("Aetheris.TechStackService")
@@ -86,18 +87,33 @@ class TechStackService:
 
         scope_doc = ScopeRepository(db=database).get_latest_by_project(canonical_pid)
         scope_rep = None
+        scope_meta = None
         if scope_doc and str(scope_doc.get("student_id")) == str(student_id):
             scope_rep = scope_doc.get("generated_scope") or scope_doc.get("scope_report")
+            if isinstance(scope_rep, dict):
+                scope_meta = {
+                    "scope_report_id": scope_doc.get("scope_report_id"),
+                    "scope_version": scope_doc.get("scope_version") or 1,
+                    "overview": str(scope_rep.get("project_overview") or "")[:400],
+                    "objectives": (scope_rep.get("project_objectives") or [])[:5],
+                    "core_modules": [
+                        m.get("module_name") if isinstance(m, dict) else str(m)
+                        for m in (scope_rep.get("core_modules") or [])[:8]
+                    ],
+                    "in_scope_count": len(scope_rep.get("in_scope_features") or []),
+                }
 
         return {
             "project": proj,
             "canonical_project_id": canonical_pid,
             "academic_level": proj.get("academic_level") or user_doc.get("academic_level") or "Undergraduate",
             "student_skills": student_skills,
+            "student_skill_profile": build_student_skill_context(database, student_id),
             "team_skills": team_skills,
             "team_profiles": members,
             "feasibility": feas_rep,
             "scope": scope_rep,
+            "scope_meta": scope_meta,
         }
 
     def get_project_tech_stack_state(self, project_id: str, student_id: str) -> Dict[str, Any]:
@@ -116,9 +132,12 @@ class TechStackService:
             "selected_technologies": list(proj.get("selected_technologies") or proj.get("preferred_technologies") or []),
             "latest_report": latest,
             "history": history,
+            "saved_scope": ctx.get("scope_meta"),
             "context_readiness": {
                 "has_feasibility": bool(ctx["feasibility"]),
                 "has_scope": bool(ctx["scope"]),
+                "scope_report_id": (ctx.get("scope_meta") or {}).get("scope_report_id"),
+                "scope_version": (ctx.get("scope_meta") or {}).get("scope_version"),
                 "student_skills_count": len(ctx["student_skills"]),
                 "team_skills_count": len(ctx["team_skills"]),
             },

@@ -85,6 +85,9 @@ async function request(endpoint, options = {}) {
       err.status = response.status;
       err.code = data.code || null;
       err.details = data.details || null;
+      if (response.status === 403 && data.code === 'ONBOARDING_REQUIRED' && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('aetheris:onboarding-required', { detail: data }));
+      }
       throw err;
     }
 
@@ -146,10 +149,28 @@ export const api = {
     });
   },
 
-  register: async ({ name, email, password, academic_level = 'Undergraduate' }) => {
+  register: async ({
+    name,
+    email,
+    password,
+    role = 'student',
+    invitation_code = '',
+    registration_request_id = '',
+    academic_level = 'Undergraduate',
+    interests = ''
+  }) => {
     return await request('/api/v1/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ name, email, password, academic_level })
+      body: JSON.stringify({
+        name,
+        email,
+        password,
+        role,
+        ...(invitation_code ? { invitation_code } : {}),
+        ...(registration_request_id ? { registration_request_id } : {}),
+        academic_level,
+        interests
+      })
     });
   },
 
@@ -257,11 +278,30 @@ export const api = {
   // Skill Assessment Endpoints (MongoDB Atlas Backed)
   // ============================================================
 
-  generateSkillQuestions: async (skills) => {
+  generateSkillQuestions: async (payloadOrSkills) => {
+    const body = Array.isArray(payloadOrSkills)
+      ? { skills: payloadOrSkills }
+      : payloadOrSkills || {};
     return await request('/api/v1/skill-assessment/generate', {
       method: 'POST',
-      body: JSON.stringify({ skills }),
+      body: JSON.stringify(body),
       timeout: 180000
+    });
+  },
+
+  getSkillAssessmentConfig: async () => {
+    return await request('/api/v1/skill-assessment/config');
+  },
+
+  getActiveSkillAssessment: async (mode = null) => {
+    const query = mode ? `?mode=${encodeURIComponent(mode)}` : '';
+    return await request(`/api/v1/skill-assessment/active${query}`);
+  },
+
+  saveSkillAssessmentProgress: async (assessmentId, answers, currentQuestionIndex = 0) => {
+    return await request(`/api/v1/skill-assessment/sessions/${encodeURIComponent(assessmentId)}/progress`, {
+      method: 'PATCH',
+      body: JSON.stringify({ answers, current_question_index: currentQuestionIndex })
     });
   },
 
@@ -270,6 +310,17 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ assessment_id: assessmentId, answers })
     });
+  },
+
+  completeOnboarding: async () => {
+    return await request('/api/v1/skill-assessment/complete-onboarding', {
+      method: 'POST',
+      body: JSON.stringify({})
+    });
+  },
+
+  getSkillProfile: async () => {
+    return await request('/api/v1/skill-assessment/profile');
   },
 
   getSkillAssessmentHistory: async () => {
@@ -724,7 +775,7 @@ export const api = {
     });
   },
 
-  sendMentorChat: async ({ projectId = null, conversationId = null, message, checkinMode = null, timezone = null }) => {
+  sendMentorChat: async ({ projectId = null, conversationId = null, message, checkinMode = null, timezone = null, inputMode = 'text' }) => {
     return await request('/api/v1/mentor/chat', {
       method: 'POST',
       body: JSON.stringify({
@@ -732,9 +783,23 @@ export const api = {
         conversation_id: conversationId,
         message,
         checkin_mode: checkinMode,
+        input_mode: inputMode === 'voice' ? 'voice' : 'text',
         timezone: timezone || (typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC')
       }),
       timeout: 120000
+    });
+  },
+
+  transcribeMentorAudio: async ({ audioBlob, filename = 'recording.webm', language = 'en-IN' } = {}) => {
+    const formData = new FormData();
+    formData.append('audio', audioBlob, filename);
+    if (language) {
+      formData.append('language', language);
+    }
+    return await request('/api/v1/mentor/transcribe', {
+      method: 'POST',
+      body: formData,
+      timeout: 60000,
     });
   },
 
@@ -1319,5 +1384,309 @@ export const techStackApi = {
         assess_tech_risks: assessTechRisks,
       }),
       timeout: 120000,
+    }),
+};
+
+// ============================================================
+// Faculty Automated Mentor Summaries API
+// ============================================================
+
+export const facultyMentorApi = {
+  getSummaries: ({ priority = '', search = '', needsConsultation = false, onTrack = false } = {}) => {
+    const params = new URLSearchParams();
+    if (priority) params.append('priority', priority);
+    if (search) params.append('search', search);
+    if (needsConsultation) params.append('needs_consultation', 'true');
+    if (onTrack) params.append('on_track', 'true');
+    const qs = params.toString();
+    return request(`/api/v1/faculty/mentor-summaries${qs ? `?${qs}` : ''}`);
+  },
+
+  getStudentDetail: (studentId) =>
+    request(`/api/v1/faculty/mentor-summaries/${encodeURIComponent(studentId)}`),
+
+  getTeamDetail: (teamId) =>
+    request(`/api/v1/faculty/mentor-summaries/team/${encodeURIComponent(teamId)}`),
+
+  generateSummaries: ({
+    projectId = null,
+    teamId = null,
+    studentId = null,
+    force = false,
+    attentionOnly = false,
+  } = {}) =>
+    request('/api/v1/faculty/mentor-summaries/generate', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...(projectId ? { project_id: projectId } : {}),
+        ...(teamId ? { team_id: teamId } : {}),
+        ...(studentId ? { student_id: studentId } : {}),
+        force,
+        attention_only: attentionOnly,
+      }),
+      timeout: 180000,
+    }),
+
+  listMentors: () => request('/api/v1/projects/advisors'),
+
+  assignProjectAdvisor: (projectId, mentorId) =>
+    request(`/api/v1/projects/${encodeURIComponent(projectId)}/advisor`, {
+      method: 'PUT',
+      body: JSON.stringify({ mentor_id: mentorId || null }),
+    }),
+
+  getMyAssignments: () => request('/api/v1/faculty/my-assignments'),
+
+  getAdminFacultyMembers: () => request('/api/v1/admin/faculty-members'),
+
+  getAdminStudents: () => request('/api/v1/admin/students'),
+
+  getAdminTeamsProjects: () => request('/api/v1/admin/teams-projects'),
+
+  getAssignments: () => request('/api/v1/admin/faculty-assignments'),
+
+  getFacultyAssignment: (facultyId) =>
+    request(`/api/v1/admin/faculty-assignments/${encodeURIComponent(facultyId)}`),
+
+  saveFacultyAssignment: ({
+    facultyId,
+    projectIds = [],
+    mode = 'replace',
+  }) =>
+    request('/api/v1/admin/faculty-assignments', {
+      method: 'POST',
+      body: JSON.stringify({
+        faculty_id: facultyId,
+        project_ids: projectIds,
+        mode,
+      }),
+    }),
+
+  updateFacultyAssignment: (facultyId, { projectIds = [] }) =>
+    request(`/api/v1/admin/faculty-assignments/${encodeURIComponent(facultyId)}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        project_ids: projectIds,
+      }),
+    }),
+
+  deleteFacultyAssignment: (facultyId, { projectIds = null } = {}) =>
+    request(`/api/v1/admin/faculty-assignments/${encodeURIComponent(facultyId)}`, {
+      method: 'DELETE',
+      body: JSON.stringify({
+        ...(projectIds ? { project_ids: projectIds } : {}),
+      }),
+    }),
+
+  assignFacultyTarget: ({ facultyId, projectId = null, studentId = null, teamId = null }) =>
+    request('/api/v1/faculty/assignments', {
+      method: 'POST',
+      body: JSON.stringify({
+        faculty_id: facultyId,
+        ...(projectId ? { project_id: projectId } : {}),
+        ...(studentId ? { student_id: studentId } : {}),
+        ...(teamId ? { team_id: teamId } : {}),
+      }),
+    }),
+
+  unassignFacultyTarget: ({ facultyId, projectId = null, studentId = null, teamId = null }) =>
+    request('/api/v1/faculty/assignments', {
+      method: 'DELETE',
+      body: JSON.stringify({
+        faculty_id: facultyId,
+        ...(projectId ? { project_id: projectId } : {}),
+        ...(studentId ? { student_id: studentId } : {}),
+        ...(teamId ? { team_id: teamId } : {}),
+      }),
+    }),
+};
+
+export const adminAuthApi = {
+  listInvitations: () => request('/api/v1/admin/invitations'),
+
+  createInvitation: ({ targetRole = 'faculty', email = '', expiresInHours = 72 }) =>
+    request('/api/v1/admin/invitations', {
+      method: 'POST',
+      body: JSON.stringify({
+        target_role: targetRole,
+        ...(email ? { email } : {}),
+        expires_in_hours: expiresInHours,
+      }),
+    }),
+
+  revokeInvitation: (inviteId) =>
+    request(`/api/v1/admin/invitations/${encodeURIComponent(inviteId)}`, {
+      method: 'DELETE',
+    }),
+
+  submitRoleRequest: ({ requestedRole, reason = '' }) =>
+    request('/api/v1/auth/role-requests', {
+      method: 'POST',
+      body: JSON.stringify({ requested_role: requestedRole, reason }),
+    }),
+
+  listRoleRequests: () => request('/api/v1/admin/role-requests'),
+
+  decideRoleRequest: (requestId, decision) =>
+    request(`/api/v1/admin/role-requests/${encodeURIComponent(requestId)}/decision`, {
+      method: 'POST',
+      body: JSON.stringify({ decision }),
+    }),
+};
+
+// ============================================================
+// Mentor Connect API (Human-to-Human Faculty–Student Messaging)
+// ============================================================
+
+export const mentorConnectApi = {
+  listConversations: (search = '') => {
+    const qs = search ? `?search=${encodeURIComponent(search)}` : '';
+    return request(`/api/v1/mentor-connect/conversations${qs}`);
+  },
+
+  getOrCreateConversation: ({ projectId, studentId = null, facultyId = null }) =>
+    request('/api/v1/mentor-connect/conversations', {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        ...(studentId ? { student_id: studentId } : {}),
+        ...(facultyId ? { faculty_id: facultyId } : {}),
+      }),
+    }),
+
+  getMessages: (conversationId, { afterSeq = null, beforeSeq = null, limit = 50 } = {}) => {
+    const params = new URLSearchParams();
+    if (afterSeq !== null && afterSeq !== undefined) params.append('after_seq', String(afterSeq));
+    if (beforeSeq !== null && beforeSeq !== undefined) params.append('before_seq', String(beforeSeq));
+    if (limit) params.append('limit', String(limit));
+    const qs = params.toString();
+    return request(`/api/v1/mentor-connect/conversations/${encodeURIComponent(conversationId)}/messages${qs ? `?${qs}` : ''}`);
+  },
+
+  sendMessage: (conversationId, { body, clientMessageId = null }) =>
+    request(`/api/v1/mentor-connect/conversations/${encodeURIComponent(conversationId)}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({
+        body,
+        ...(clientMessageId ? { client_message_id: clientMessageId } : {}),
+      }),
+    }),
+
+  markRead: (conversationId, upToSeq = null) =>
+    request(`/api/v1/mentor-connect/conversations/${encodeURIComponent(conversationId)}/read`, {
+      method: 'POST',
+      body: JSON.stringify(upToSeq !== null ? { up_to_seq: upToSeq } : {}),
+    }),
+
+  uploadAttachments: (conversationId, { files = [], body = '', clientMessageId = null, revisesDocumentId = null, onProgress = null }) =>
+    new Promise((resolve, reject) => {
+      const formData = new FormData();
+      files.forEach((f) => formData.append('files', f));
+      if (body) formData.append('body', body);
+      if (clientMessageId) formData.append('client_message_id', clientMessageId);
+      if (revisesDocumentId) formData.append('revises_document_id', revisesDocumentId);
+
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${API_BASE_URL}/api/v1/mentor-connect/conversations/${encodeURIComponent(conversationId)}/attachments`, true);
+      xhr.withCredentials = true;
+
+      if (typeof onProgress === 'function' && xhr.upload) {
+        xhr.upload.onprogress = (evt) => {
+          if (evt.lengthComputable && evt.total > 0) {
+            onProgress(Math.min(100, Math.round((evt.loaded / evt.total) * 100)));
+          }
+        };
+      }
+
+      xhr.onload = () => {
+        let data = null;
+        try {
+          data = JSON.parse(xhr.responseText || '{}');
+        } catch {
+          data = {};
+        }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(data);
+        } else {
+          const err = new Error(data.error || data.message || `Upload failed (${xhr.status})`);
+          err.status = xhr.status;
+          reject(err);
+        }
+      };
+      xhr.onerror = () => reject(new Error('Network error during file upload.'));
+      xhr.send(formData);
+    }),
+
+  getDocumentDownloadUrl: (documentId) =>
+    `${API_BASE_URL}/api/v1/mentor-connect/documents/${encodeURIComponent(documentId)}/download`,
+
+  getDocumentPreviewUrl: (documentId) =>
+    `${API_BASE_URL}/api/v1/mentor-connect/documents/${encodeURIComponent(documentId)}/preview`,
+
+  fetchDocumentPreviewBlob: async (documentId) => {
+    const cleanBase = API_BASE_URL ? API_BASE_URL.replace(/\/+$/, '') : '';
+    const url = `${cleanBase}/api/v1/mentor-connect/documents/${encodeURIComponent(documentId)}/preview`;
+    const response = await fetch(url, {
+      method: 'GET',
+      credentials: 'include',
+    });
+    if (!response.ok) {
+      const errJson = await response.json().catch(() => ({}));
+      const err = new Error(
+        errJson.error || errJson.message || `Preview failed (${response.status})`
+      );
+      err.status = response.status;
+      throw err;
+    }
+    const contentType = (response.headers.get('Content-Type') || 'application/octet-stream')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    const rawBlob = await response.blob();
+    const blob =
+      rawBlob.type === contentType
+        ? rawBlob
+        : new Blob([rawBlob], { type: contentType });
+    const disp = response.headers.get('Content-Disposition') || '';
+    const match = disp.match(/filename\*?=(?:UTF-8''|")?([^";\n]+)/i);
+    const filename = match ? decodeURIComponent(match[1].replace(/"/g, '').trim()) : 'document';
+    return { blob, mimeType: contentType, filename };
+  },
+
+  submitReview: (documentId, { status, comments = '' }) =>
+    request(`/api/v1/mentor-connect/documents/${encodeURIComponent(documentId)}/review`, {
+      method: 'POST',
+      body: JSON.stringify({ status, comments }),
+    }),
+
+  getReviewHistory: (documentId) =>
+    request(`/api/v1/mentor-connect/documents/${encodeURIComponent(documentId)}/reviews`),
+
+  getProjectItems: (conversationId) =>
+    request(`/api/v1/mentor-connect/conversations/${encodeURIComponent(conversationId)}/project-items`),
+
+  listReminders: (conversationId = '') => {
+    const qs = conversationId ? `?conversation_id=${encodeURIComponent(conversationId)}` : '';
+    return request(`/api/v1/mentor-connect/reminders${qs}`);
+  },
+
+  createReminder: (conversationId, payload) =>
+    request(`/api/v1/mentor-connect/conversations/${encodeURIComponent(conversationId)}/reminders`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  acknowledgeReminder: (reminderId) =>
+    request(`/api/v1/mentor-connect/reminders/${encodeURIComponent(reminderId)}/acknowledge`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  listNotifications: (unreadOnly = false) =>
+    request(`/api/v1/mentor-connect/notifications${unreadOnly ? '?unread_only=true' : ''}`),
+
+  markNotificationRead: (notificationId) =>
+    request(`/api/v1/mentor-connect/notifications/${encodeURIComponent(notificationId)}/read`, {
+      method: 'PATCH',
     }),
 };

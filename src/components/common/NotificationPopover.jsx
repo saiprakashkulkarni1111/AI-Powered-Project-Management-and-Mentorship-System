@@ -1,11 +1,12 @@
 import React, { useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useApp } from '../../context/AppContext';
-import { Bell, CheckCheck, MessageSquare, AlertTriangle, CheckCircle, Shield, X } from 'lucide-react';
+import { Bell, CheckCheck, MessageSquare, MessageCircle, FileText, BellRing, AlertTriangle, CheckCircle, Shield, X } from 'lucide-react';
 import { Badge } from './Badge';
+import { formatLocalCompactDateTime } from '../../utils/dateFormat';
 
 export const NotificationPopover = ({ isOpen, onClose }) => {
-  const { notifications, markNotificationRead, markAllNotificationsRead } = useApp();
+  const { notifications, markNotificationRead, markAllNotificationsRead, openNotificationTarget } = useApp();
   const popoverRef = useRef(null);
 
   useEffect(() => {
@@ -22,6 +23,14 @@ export const NotificationPopover = ({ isOpen, onClose }) => {
 
   const getIcon = (type) => {
     switch (type) {
+      case 'mentor_connect_message':
+        return <MessageCircle className="w-4 h-4 text-indigo-400" strokeWidth={1.5} />;
+      case 'mentor_connect_document':
+      case 'mentor_connect_review':
+        return <FileText className="w-4 h-4 text-violet-400" strokeWidth={1.5} />;
+      case 'mentor_connect_reminder':
+      case 'mentor_connect_reminder_ack':
+        return <BellRing className="w-4 h-4 text-amber-400" strokeWidth={1.5} />;
       case 'feedback':
         return <MessageSquare className="w-4 h-4 text-[#38BDF8]" strokeWidth={1.5} />;
       case 'risk':
@@ -85,7 +94,14 @@ export const NotificationPopover = ({ isOpen, onClose }) => {
               notifications.map((item) => (
                 <div
                   key={item.id}
-                  onClick={() => markNotificationRead(item.id)}
+                  onClick={() => {
+                    if (typeof openNotificationTarget === 'function') {
+                      openNotificationTarget(item);
+                    } else {
+                      markNotificationRead(item.id);
+                    }
+                    onClose();
+                  }}
                   className={`p-3.5 flex items-start gap-3 transition-colors cursor-pointer hover:bg-white/[0.04] ${
                     item.unread ? 'bg-white/[0.02]' : 'opacity-80'
                   }`}
@@ -99,7 +115,7 @@ export const NotificationPopover = ({ isOpen, onClose }) => {
                         {item.title}
                       </h4>
                       <span className="text-[10px] font-mono-tabular text-[#94A3B8] shrink-0">
-                        {item.time}
+                        {item.createdAt ? formatLocalCompactDateTime(item.createdAt, item.time) : item.time}
                       </span>
                     </div>
                     <p className="text-xs text-[#94A3B8] leading-relaxed line-clamp-2">

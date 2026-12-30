@@ -22,7 +22,7 @@ from schemas.feasibility_schema import (
     DownstreamScopeContext,
 )
 from services.groq_service import (
-    generate_structured_completion,
+    generate_structured_completion as _default_feasibility_generate_structured,
     get_groq_api_key,
     get_groq_model_name,
     GroqServiceError,
@@ -30,6 +30,8 @@ from services.groq_service import (
     GroqRateLimitError,
     GroqAuthError,
 )
+
+generate_structured_completion = _default_feasibility_generate_structured
 
 logger = logging.getLogger(__name__)
 
@@ -351,11 +353,24 @@ class FeasibilityAgent:
             api_attempts = 2  # At most 1 quick backoff retry for transient 503
             for api_try in range(1, api_attempts + 1):
                 try:
-                    raw_response_text = generate_structured_completion(
-                        system_instruction=system_instruction,
-                        user_content=current_prompt,
-                        model_name=self.model_name,
-                    )
+                    if generate_structured_completion is not _default_feasibility_generate_structured:
+                        raw_response_text = generate_structured_completion(
+                            system_instruction=system_instruction,
+                            user_content=current_prompt,
+                            model_name=self.model_name,
+                        )
+                    else:
+                        from services.llm_provider_router import call_routed_structured_legacy
+                        raw_response_text, _u, used_m = call_routed_structured_legacy(
+                            agent="feasibility_agent",
+                            system_instruction=system_instruction,
+                            user_content=current_prompt,
+                            model_name=self.model_name,
+                            reasoning_effort="low",
+                            notify_active_tracker=True,
+                        )
+                        if used_m:
+                            self.model_name = used_m
                     break
                 except GroqUnavailableError as unavail_err:
                     if api_try < api_attempts:
