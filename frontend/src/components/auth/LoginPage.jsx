@@ -362,8 +362,8 @@ export const LoginPage = () => {
             <p className="font-semibold text-white">No account found</p>
             <p className="text-[#A8B4C7] leading-relaxed">
               {selectedPortalConfig?.accountCreation
-                ? "We couldn't find an account matching those details in this portal. You can register to get started."
-                : "We couldn't find a faculty account matching those details. Contact your institution administrator for access."}
+                ? "You can register to get started."
+                : "Contact your institution administrator for access."}
             </p>
           </div>
           {selectedPortalConfig?.accountCreation && (
