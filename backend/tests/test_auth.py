@@ -126,6 +126,39 @@ def test_user_cannot_sign_in_through_a_different_portal(client):
     )
 
     assert response.status_code == 401
+    assert response.get_json()["code"] == "ACCOUNT_NOT_FOUND"
+
+
+def test_login_distinguishes_missing_account_and_invalid_password(client):
+    client.post("/api/v1/auth/register", json=student_account())
+
+    missing_response = client.post(
+        "/api/v1/auth/login",
+        json={
+            "identifier": "missing@college.edu",
+            "password": "test-password-123",
+            "role": "student",
+        },
+    )
+    assert missing_response.status_code == 401
+    assert missing_response.get_json() == {
+        "message": "No account found with those details.",
+        "code": "ACCOUNT_NOT_FOUND",
+    }
+
+    wrong_password_response = client.post(
+        "/api/v1/auth/login",
+        json={
+            "identifier": "ari@college.edu",
+            "password": "wrong-password-123",
+            "role": "student",
+        },
+    )
+    assert wrong_password_response.status_code == 401
+    assert wrong_password_response.get_json() == {
+        "message": "Invalid email or password.",
+        "code": "INVALID_CREDENTIALS",
+    }
 
 
 def test_logout_revokes_access_token(client):

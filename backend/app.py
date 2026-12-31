@@ -496,7 +496,13 @@ def init_app(
             }
         )
         if not user:
-            return jsonify(message="The account could not be authenticated."), 401
+            return (
+                jsonify(
+                    message="No account found with those details.",
+                    code="ACCOUNT_NOT_FOUND",
+                ),
+                401,
+            )
 
         otp = body.get("otp")
         if otp:
@@ -537,7 +543,13 @@ def init_app(
         else:
             password = body.get("password")
             if not isinstance(password, str) or not check_password_hash(user["password_hash"], password):
-                return jsonify(message="The account could not be authenticated."), 401
+                return (
+                    jsonify(
+                        message="Invalid email or password.",
+                        code="INVALID_CREDENTIALS",
+                    ),
+                    401,
+                )
 
         return _session_response(user)
 

@@ -12,6 +12,7 @@ import {
   MapPin,
   ShieldCheck,
   Sparkles,
+  UserPlus,
   Users
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
@@ -161,6 +162,7 @@ export const LoginPage = () => {
   const [otpSent, setOtpSent] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [accountNotFound, setAccountNotFound] = useState(false);
   const [notice, setNotice] = useState('');
 
   const selectedPortalConfig = portals.find((portal) => portal.id === selectedPortal);
@@ -174,6 +176,7 @@ export const LoginPage = () => {
     setPassword('');
     setOtp('');
     setError('');
+    setAccountNotFound(false);
     setNotice('');
   };
 
@@ -188,6 +191,7 @@ export const LoginPage = () => {
   const handleLogin = async (event) => {
     event.preventDefault();
     setError('');
+    setAccountNotFound(false);
     setNotice('');
 
     if (!identifier.trim() || (authMethod === 'password' && !password) || (authMethod === 'otp' && !otp.trim())) {
@@ -205,7 +209,16 @@ export const LoginPage = () => {
         rememberMe
       });
     } catch (loginError) {
-      setError(loginError.message || 'Unable to sign in. Check your details and try again.');
+      if (loginError.data?.code === 'ACCOUNT_NOT_FOUND') {
+        setAccountNotFound(true);
+        setError('');
+      } else if (loginError.data?.code === 'INVALID_CREDENTIALS') {
+        setAccountNotFound(false);
+        setError('Invalid email or password.');
+      } else {
+        setAccountNotFound(false);
+        setError(loginError.message || 'Unable to sign in. Check your details and try again.');
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -322,8 +335,49 @@ export const LoginPage = () => {
     }
   };
 
+  const handleCreateAccountFromError = () => {
+    const trimmedIdentifier = identifier.trim();
+    if (trimmedIdentifier.includes('@')) {
+      setAccount((current) => ({
+        ...current,
+        ...(selectedPortal === 'admin'
+          ? { managerEmail: trimmedIdentifier }
+          : { email: trimmedIdentifier })
+      }));
+    }
+    setAccountNotFound(false);
+    setError('');
+    setNotice('');
+    setMode('register');
+  };
+
   const renderMessages = () => (
     <>
+      {accountNotFound && (
+        <div
+          role="alert"
+          className="rounded-xl border border-[#00F2FE]/25 bg-[#00F2FE]/[0.06] px-4 py-3 text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+        >
+          <div className="space-y-0.5 min-w-0">
+            <p className="font-semibold text-white">No account found</p>
+            <p className="text-[#A8B4C7] leading-relaxed">
+              {selectedPortalConfig?.accountCreation
+                ? "We couldn't find an account matching those details in this portal. You can register to get started."
+                : "We couldn't find a faculty account matching those details. Contact your institution administrator for access."}
+            </p>
+          </div>
+          {selectedPortalConfig?.accountCreation && (
+            <button
+              type="button"
+              onClick={handleCreateAccountFromError}
+              className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#00F2FE] px-3.5 py-2 text-xs font-bold text-[#06070B] shadow-[0_0_20px_rgba(0,242,254,0.28)] hover:bg-[#58F5FC] transition-colors"
+            >
+              <UserPlus className="h-3.5 w-3.5" strokeWidth={2} />
+              Create New Account
+            </button>
+          )}
+        </div>
+      )}
       {error && (
         <div role="alert" className="rounded-xl border border-[#F43F5E]/25 bg-[#F43F5E]/10 px-3.5 py-2.5 text-xs text-[#FDA4AF]">
           {error}
@@ -450,7 +504,10 @@ export const LoginPage = () => {
                         type="text"
                         autoComplete="username"
                         value={identifier}
-                        onChange={(event) => setIdentifier(event.target.value)}
+                        onChange={(event) => {
+                          setIdentifier(event.target.value);
+                          if (accountNotFound) setAccountNotFound(false);
+                        }}
                         placeholder={selectedPortal === 'student' ? 'name@college.edu or role number' : 'name@college.edu or account ID'}
                         className={`${inputClass} pl-10`}
                         disabled={isSubmitting}
@@ -471,6 +528,7 @@ export const LoginPage = () => {
                           onClick={() => {
                             setAuthMethod(method.id);
                             setError('');
+                            setAccountNotFound(false);
                             setNotice('');
                           }}
                           className={`flex-1 rounded-lg px-3 py-2 text-xs transition-colors ${
@@ -555,6 +613,7 @@ export const LoginPage = () => {
                         onClick={() => {
                           setMode('register');
                           setError('');
+                          setAccountNotFound(false);
                           setNotice('');
                         }}
                         className="text-[#38BDF8] hover:text-[#00F2FE] font-medium"
