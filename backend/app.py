@@ -15,7 +15,7 @@ from bson import ObjectId
 from dotenv import load_dotenv
 from flask import Flask, current_app, g, jsonify, request
 from flask_cors import CORS
-from pymongo import ASCENDING, DESCENDING, MongoClient
+from pymongo import ASCENDING, DESCENDING, MongoClient, ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -24,10 +24,34 @@ load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 ALLOWED_ROLES = {"student", "faculty", "administrator"}
+ALLOWED_RESUME_VISIBILITIES = {"public", "faculty_only", "private"}
 OTP_LENGTH = 6
 OTP_LIFETIME = timedelta(minutes=5)
 OTP_RESEND_DELAY = timedelta(seconds=60)
 OTP_MAX_ATTEMPTS = 5
+
+
+def _is_valid_http_url(value: str) -> bool:
+    if not value:
+        return True
+    lowered = value.lower()
+    return lowered.startswith("http://") or lowered.startswith("https://")
+
+
+def _clean_string_list(value: Any, *, field_label: str, max_items: int, max_length: int = 100):
+    if not isinstance(value, list):
+        return None, f"{field_label} must be a list of strings."
+    if len(value) > max_items:
+        return None, f"{field_label} can contain at most {max_items} entries."
+    cleaned = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip() or len(item.strip()) > max_length:
+            return (
+                None,
+                f"{field_label} must contain non-empty strings of at most {max_length} characters.",
+            )
+        cleaned.append(item.strip())
+    return cleaned, None
 
 app = Flask(__name__)
 
@@ -65,12 +89,18 @@ def _public_user(user: dict[str, Any]) -> dict[str, Any]:
         "faculty": "Faculty / Mentor",
         "administrator": "System Admin",
     }
+    created_at = user.get("created_at")
     return {
         "id": str(user["_id"]),
         "name": user.get("name", ""),
         "full_name": user.get("name", ""),
         "email": user["email"],
         "role": user["role"],
+        "role_number": user.get("role_number"),
+        "usn": user.get("role_number"),
+        "faculty_id": user.get("faculty_id"),
+        "admin_id": user.get("admin_id"),
+        "created_at": created_at.isoformat() if isinstance(created_at, datetime) else created_at,
         "title": user.get("title", role_titles[user["role"]]),
         "badge": user.get("badge", role_badges[user["role"]]),
         "profile": user.get("profile", {}),
@@ -211,6 +241,10 @@ def _create_indexes(db) -> None:
         unique=True,
         name="revoked_token_id_unique",
     )
+    db.token_usage_logs.create_index(
+        [("project_id", ASCENDING)],
+        name="token_usage_project",
+    )
 
 
 def init_app(
@@ -301,22 +335,81 @@ def init_app(
             return jsonify(message="Enter a valid institutional email address."), 400
 
         if role == "student":
-            name = body.get("full_name", "").strip()
-            role_number = body.get("role_number", "").strip()
-            college_name = body.get("college_name", "").strip()
-            department = body.get("department", "").strip()
-            program = body.get("program", "").strip()
+            name = str(body.get("full_name", "")).strip()
+            role_number = str(body.get("role_number") or body.get("usn") or "").strip()
+            college_name = str(body.get("college_name", "")).strip()
+            department = str(body.get("department", "")).strip()
+            program = str(body.get("program", "")).strip()
             academic_year = str(body.get("academic_year", "")).strip()
+            semester = str(body.get("semester", "")).strip()
+            if not academic_year and semester:
+                academic_year = semester
+            if not semester and academic_year:
+                semester = academic_year
             skills = body.get("skills")
-            required_values = (name, role_number, college_name, department, program, academic_year)
+            required_values = (name, role_number, college_name, department, program, semester or academic_year)
             if not all(required_values):
                 return jsonify(message="Complete all required student and institution fields."), 400
             if not isinstance(skills, list) or not skills or any(not isinstance(skill, str) for skill in skills):
                 return jsonify(message="Add at least one valid skill."), 400
             if len(skills) > 50 or any(len(skill.strip()) > 100 for skill in skills):
                 return jsonify(message="Skills must be under 100 characters each, with at most 50 entries."), 400
-            if len(name) > 120 or len(college_name) > 180:
-                return jsonify(message="Name or college name is too long."), 400
+            if len(name) > 120 or len(college_name) > 180 or len(semester) > 30:
+                return jsonify(message="Name, college name, or semester value is too long."), 400
+
+            raw_interests = body.get("interests", [])
+            if raw_interests is None:
+                raw_interests = []
+            interests, interests_error = _clean_string_list(
+                raw_interests, field_label="Interests", max_items=25, max_length=100
+            )
+            if interests_error:
+                return jsonify(message=interests_error), 400
+
+            address = body.get("address", "")
+            country = body.get("country", "")
+            state = body.get("state", "")
+            city = body.get("city", "")
+            linkedin_url = body.get("linkedin_url", "")
+            github_url = body.get("github_url", "")
+            portfolio_url = body.get("portfolio_url", "")
+            bio = body.get("bio", "")
+            resume_url = body.get("resume_url", "")
+            resume_visibility = body.get("resume_visibility", "faculty_only")
+            if resume_visibility is None or resume_visibility == "":
+                resume_visibility = "faculty_only"
+
+            string_limits = (
+                ("address", address, 300),
+                ("country", country, 80),
+                ("state", state, 80),
+                ("city", city, 80),
+                ("linkedin_url", linkedin_url, 200),
+                ("github_url", github_url, 200),
+                ("portfolio_url", portfolio_url, 200),
+                ("bio", bio, 400),
+                ("resume_url", resume_url, 500),
+            )
+            for field_name, field_value, max_len in string_limits:
+                if not isinstance(field_value, str) or len(field_value.strip()) > max_len:
+                    return (
+                        jsonify(
+                            message=f"{field_name.replace('_', ' ').capitalize()} must be a string of at most {max_len} characters."
+                        ),
+                        400,
+                    )
+
+            for url_label, url_value in (
+                ("LinkedIn URL", linkedin_url.strip()),
+                ("GitHub URL", github_url.strip()),
+                ("Portfolio URL", portfolio_url.strip()),
+                ("Resume URL", resume_url.strip()),
+            ):
+                if not _is_valid_http_url(url_value):
+                    return jsonify(message=f"{url_label} must start with http:// or https://."), 400
+
+            if not isinstance(resume_visibility, str) or resume_visibility not in ALLOWED_RESUME_VISIBILITIES:
+                return jsonify(message="Resume visibility must be public, faculty_only, or private."), 400
 
             user = {
                 "role": "student",
@@ -332,8 +425,20 @@ def init_app(
                     "department": department,
                     "program": program,
                     "academic_year": academic_year,
+                    "semester": semester,
+                    "address": address.strip(),
+                    "country": country.strip(),
+                    "state": state.strip(),
+                    "city": city.strip(),
                     "phone": str(body.get("phone", "")).strip(),
+                    "bio": bio.strip(),
                     "skills": [skill.strip() for skill in skills if skill.strip()],
+                    "interests": interests,
+                    "linkedin_url": linkedin_url.strip(),
+                    "github_url": github_url.strip(),
+                    "portfolio_url": portfolio_url.strip(),
+                    "resume_visibility": resume_visibility,
+                    "resume_url": resume_url.strip(),
                 },
                 "created_at": _utc_now(),
             }
@@ -489,6 +594,125 @@ def init_app(
     @auth_required
     def current_user():
         return jsonify(user=_public_user(g.auth_user))
+
+    @flask_app.patch("/api/v1/auth/profile")
+    @auth_required
+    def update_profile():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(message="Provide profile fields as a JSON object."), 400
+
+        common_fields = {
+            "full_name": ("name", 120),
+            "phone": ("profile.phone", 30),
+            "bio": ("profile.bio", 400),
+            "github_url": ("profile.github_url", 200),
+            "linkedin_url": ("profile.linkedin_url", 200),
+            "portfolio_url": ("profile.portfolio_url", 200),
+            "avatar_accent": ("profile.avatar_accent", None),
+        }
+        role_fields = {
+            "student": {
+                "department": ("profile.department", 120),
+                "program": ("profile.program", 120),
+                "academic_year": ("profile.academic_year", 30),
+                "semester": ("profile.semester", 30),
+                "specialization": ("profile.specialization", 120),
+                "address": ("profile.address", 300),
+                "country": ("profile.country", 80),
+                "state": ("profile.state", 80),
+                "city": ("profile.city", 80),
+                "skills": ("profile.skills", None),
+                "interests": ("profile.interests", None),
+                "resume_visibility": ("profile.resume_visibility", None),
+                "resume_url": ("profile.resume_url", 500),
+            },
+            "faculty": {
+                "department": ("profile.department", 120),
+                "designation": ("profile.designation", 120),
+                "research_areas": ("profile.research_areas", None),
+            },
+            "administrator": {
+                "college_address": ("profile.college_address", 500),
+                "designation": ("profile.designation", 120),
+            },
+        }
+        allowed_fields = {**common_fields, **role_fields[g.auth_user["role"]]}
+        unsupported_fields = set(body) - set(allowed_fields)
+        if unsupported_fields:
+            return jsonify(message="One or more profile fields cannot be updated."), 400
+        if not body:
+            return jsonify(message="Provide at least one profile field to update."), 400
+
+        update_doc = {}
+        for field, value in body.items():
+            path, max_length = allowed_fields[field]
+            if field == "full_name":
+                if (
+                    not isinstance(value, str)
+                    or len(value) > max_length
+                    or len(value.strip()) < 2
+                ):
+                    return jsonify(message="Full name must be between 2 and 120 characters."), 400
+                value = value.strip()
+            elif field == "avatar_accent":
+                if not isinstance(value, str) or value not in {
+                    "cyan",
+                    "emerald",
+                    "amber",
+                    "violet",
+                    "pink",
+                }:
+                    return jsonify(message="Choose a valid avatar accent."), 400
+            elif field == "resume_visibility":
+                if not isinstance(value, str) or value not in ALLOWED_RESUME_VISIBILITIES:
+                    return jsonify(message="Resume visibility must be public, faculty_only, or private."), 400
+            elif field == "interests":
+                cleaned_interests, interests_error = _clean_string_list(
+                    value, field_label="Interests", max_items=25, max_length=100
+                )
+                if interests_error:
+                    return jsonify(message=interests_error), 400
+                value = cleaned_interests
+            elif field in {"github_url", "linkedin_url", "portfolio_url", "resume_url"}:
+                if not isinstance(value, str) or len(value) > max_length:
+                    return jsonify(message=f"{field.replace('_', ' ').capitalize()} must be a string of at most {max_length} characters."), 400
+                value = value.strip()
+                if not _is_valid_http_url(value):
+                    return jsonify(message=f"{field.replace('_', ' ').capitalize()} must start with http:// or https://."), 400
+            elif field == "skills":
+                if (
+                    not isinstance(value, list)
+                    or len(value) > 50
+                    or any(
+                        not isinstance(skill, str)
+                        or not skill.strip()
+                        or len(skill) > 100
+                        for skill in value
+                    )
+                ):
+                    return jsonify(message="Skills must contain up to 50 non-empty strings of at most 100 characters."), 400
+                value = [skill.strip() for skill in value]
+            elif field == "research_areas":
+                if not isinstance(value, list) or len(value) > 25 or any(
+                    not isinstance(area, str) for area in value
+                ):
+                    return jsonify(message="Research areas must be a list of up to 25 strings."), 400
+                value = [area.strip() for area in value]
+            else:
+                if not isinstance(value, str) or len(value) > max_length:
+                    return jsonify(message=f"{field.replace('_', ' ').capitalize()} must be a string of at most {max_length} characters."), 400
+                value = value.strip()
+            update_doc[path] = value
+
+        updated_user = database.users.find_one_and_update(
+            {"_id": g.auth_user["_id"]},
+            {"$set": update_doc},
+            return_document=ReturnDocument.AFTER,
+        )
+        if updated_user is None:
+            return jsonify(message="User account not found."), 404
+        return jsonify(user=_public_user(updated_user), message="Profile updated.")
 
     @flask_app.post("/api/v1/auth/logout")
     @auth_required

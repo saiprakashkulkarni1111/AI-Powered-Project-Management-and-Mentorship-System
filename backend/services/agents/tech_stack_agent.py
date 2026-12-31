@@ -8,4 +8,5 @@ def recommend_technology(context: dict) -> dict:
         "chosen technology, reasoning, learning curve, and rejected alternatives.",
         context,
         TechStackOutput,
+        agent_name="technology_recommendation",
     )

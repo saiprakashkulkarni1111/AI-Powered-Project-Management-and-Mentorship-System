@@ -4,9 +4,12 @@ from services.agents.models import MilestonePlanOutput
 
 def plan_milestones(context: dict) -> dict:
     return run_structured_agent(
-        "Create a week-by-week academic project plan for the requested duration. "
-        "Include objectives, deliverables, verification criteria and estimated hours. "
-        "For replanning, retain completed work and adapt remaining weeks to the check-in.",
+        "Create a concise, realistic week-by-week academic project plan for the exact "
+        "requested duration. Include measurable objectives, deliverables, verification "
+        "criteria, and reasonable estimated hours. When previous weeks and a check-in "
+        "are supplied, plan the remaining work around the reported blockers and delays; "
+        "do not claim completed work is unfinished. Use only the supplied project context.",
         context,
         MilestonePlanOutput,
+        agent_name="milestone_planner",
     )

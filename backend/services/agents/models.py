@@ -1,22 +1,26 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from typing import Literal
 
 
-class FeasibilityOutput(BaseModel):
+class AgentOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class FeasibilityOutput(AgentOutput):
     feasibility_score: int = Field(ge=0, le=100)
-    summary_verdict: str
-    technical_feasibility: str
-    time_feasibility: str
-    resource_feasibility: str
+    summary_verdict: str = Field(min_length=1, max_length=200)
+    technical_feasibility: str = Field(min_length=1, max_length=600)
+    time_feasibility: str = Field(min_length=1, max_length=600)
+    resource_feasibility: str = Field(min_length=1, max_length=600)
 
 
-class ScopeOutput(BaseModel):
+class ScopeOutput(AgentOutput):
     objective: str
     in_scope: list[str]
     out_of_scope: list[str]
 
 
-class TechnologyRecommendation(BaseModel):
+class TechnologyRecommendation(AgentOutput):
     layer: str
     chosen_tech: str
     reasoning: str
@@ -24,52 +28,52 @@ class TechnologyRecommendation(BaseModel):
     rejected_alternatives: list[str]
 
 
-class TechStackOutput(BaseModel):
+class TechStackOutput(AgentOutput):
     recommendations: list[TechnologyRecommendation]
 
 
-class MilestoneWeek(BaseModel):
+class MilestoneWeek(AgentOutput):
     week_number: int = Field(ge=1)
     phase_name: str
     objectives: list[str]
     deliverables: list[str]
     verification_criteria: list[str]
     estimated_hours: int = Field(ge=1)
-    status: str = "pending"
+    status: Literal["pending", "in_progress", "completed", "adjusted"] = "pending"
 
 
-class MilestonePlanOutput(BaseModel):
+class MilestonePlanOutput(AgentOutput):
     weeks: list[MilestoneWeek]
 
 
-class ProjectRisk(BaseModel):
-    severity: str
-    title: str
-    category: str
+class ProjectRisk(AgentOutput):
+    severity: Literal["low", "medium", "high"]
+    title: str = Field(min_length=3, max_length=160)
+    category: str = Field(min_length=2, max_length=100)
     probability: float = Field(ge=0, le=1)
-    early_warning_sign: str
-    mitigation_steps: list[str]
-    fallback_plan: str
+    early_warning_sign: str = Field(min_length=3, max_length=500)
+    mitigation_steps: list[str] = Field(min_length=1, max_length=8)
+    fallback_plan: str = Field(min_length=3, max_length=800)
 
 
-class RiskAssessmentOutput(BaseModel):
-    risks: list[ProjectRisk]
+class RiskAssessmentOutput(AgentOutput):
+    risks: list[ProjectRisk] = Field(min_length=1, max_length=10)
 
 
-class MentorCheckinOutput(BaseModel):
-    mentor_reply: str
+class MentorCheckinOutput(AgentOutput):
+    mentor_reply: str = Field(min_length=1, max_length=2400)
     progress_assessment: Literal["On Track", "At Risk", "Delayed"]
-    action_items: list[str]
+    action_items: list[str] = Field(min_length=1, max_length=10)
     requires_plan_adjustment: bool
 
 
-class ProjectDocumentOutput(BaseModel):
+class ProjectDocumentOutput(AgentOutput):
     title: str
     summary: str
     full_markdown: str
 
 
-class SkillQuestion(BaseModel):
+class SkillQuestion(AgentOutput):
     q: str
     o: list[str] = Field(min_length=4, max_length=4)
     a: int = Field(ge=0, le=3)
@@ -77,5 +81,5 @@ class SkillQuestion(BaseModel):
     explanation: str
 
 
-class SkillQuestionsOutput(BaseModel):
+class SkillQuestionsOutput(AgentOutput):
     questions: list[SkillQuestion]

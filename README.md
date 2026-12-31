@@ -25,6 +25,7 @@
 - [Tech Stack](#-tech-stack)
 - [Project Structure](#-project-structure)
 - [Getting Started](#-getting-started)
+- [Technical Documentation](#-technical-documentation)
 - [Role-Based Dashboards](#-role-based-dashboards)
 - [AI Intelligence Features](#-ai-intelligence-features)
 - [Keyboard Shortcuts](#-keyboard-shortcuts)
@@ -145,7 +146,7 @@ The interface layers semi-transparent frosted-glass panels over a deep space gra
 | **Animation** | Framer Motion | 11.11.17 |
 | **Icons** | Lucide React (1.5px stroke) | 0.460.0 |
 | **Utilities** | clsx, tailwind-merge | latest |
-| **Authentication API** | Flask, PyMongo, MongoDB | Python 3.10+ |
+| **Backend API** | Flask, PyMongo, MongoDB, Gemini | Python 3.10+ |
 
 ---
 
@@ -159,11 +160,16 @@ ai-powered-project-management/
 ├── postcss.config.js                 # Autoprefixer
 ├── package.json
 ├── README.md
+├── ARCHITECTURE.md
+├── PROJECT_REPORT.md
+├── DEMO_SCRIPT.md
 ├── backend/
-│   ├── app.py                        # Flask authentication API and MongoDB persistence
+│   ├── app.py                        # Flask API, authentication, and MongoDB setup
 │   ├── requirements.txt              # Backend runtime dependencies
 │   ├── requirements-dev.txt          # Backend test dependencies
-│   └── tests/test_auth.py             # Authentication API tests
+│   ├── routes/                       # Auth, project agents, and skill assessment APIs
+│   ├── services/agents/              # Pydantic schemas and Gemini agent pipeline
+│   └── tests/                        # pytest and mongomock API/agent tests
 │
 └── src/
     ├── main.jsx                      # React DOM root
@@ -180,8 +186,7 @@ ai-powered-project-management/
     │                                 # (Edge-AI Traffic Telemetry capstone)
     │
     ├── services/
-    │   └── api.js                    # Flask REST API adapter with simulated latency
-    │                                 # (ready to swap for real endpoints)
+    │   └── api.js                    # Shared Flask REST API adapter
     │
     └── components/
         ├── common/
@@ -247,7 +252,7 @@ npm install
 npm run dev
 ```
 
-The app will be available at **[http://localhost:5173](http://localhost:5173)**
+The app will be available at **[http://localhost:3000](http://localhost:3000)** (the Vite port configured in `vite.config.js`).
 
 ### Start the authentication backend
 
@@ -262,7 +267,7 @@ Edit `backend\.env` before starting the API:
 - Set `MONGODB_URI` to your MongoDB connection string.
 - Replace `JWT_SECRET` with a private random value of at least 32 characters.
 - Set `ADMIN_REGISTRATION_CODE` to the institution code administrators must enter during registration.
-- Keep `CORS_ORIGINS` aligned with the frontend's origin. The defaults include Vite's `http://localhost:5173` and `http://127.0.0.1:5173`.
+- Keep `CORS_ORIGINS` aligned with the frontend's origin. The defaults include the configured Vite origin `http://localhost:3000` and `http://127.0.0.1:3000`.
 - Configure the `SMTP_*` settings if administrator email OTP sign-in is needed. Administrator password sign-in does not require SMTP.
 
 Then run the backend from the repository root:
@@ -285,7 +290,13 @@ npm run build        # Outputs to dist/
 npm run preview      # Preview the production build locally
 ```
 
-> The production bundle is ~425 kB (gzipped) with 1,957 modules transformed.
+> Run `npm run build` to verify the current production bundle.
+
+## 📚 Technical Documentation
+
+- [Architecture and API routes](./ARCHITECTURE.md)
+- [Project report](./PROJECT_REPORT.md)
+- [Student, Mentor, and Admin demo script](./DEMO_SCRIPT.md)
 
 ---
 
@@ -343,67 +354,23 @@ All AI panels show realistic shimmer skeleton loaders during the simulated gener
 
 ## 🔌 API Integration
 
-The file `src/services/api.js` is a **Flask REST API adapter**. Authentication uses the MongoDB-backed Flask API; project and AI actions that are not yet integrated with the backend still simulate async latency using `setTimeout`.
-
-### Authentication and account access
-
-The login gateway calls the Flask API; it does not store or validate passwords in the browser. Set `VITE_API_URL` to the API base URL (by default, `http://127.0.0.1:5000/api/v1`). The current authentication contract is:
+The frontend uses `src/services/api.js` and the shared `AppContext` for live authentication, project, check-in, documentation, dashboard, and skill-assessment requests. The API base URL defaults to `http://127.0.0.1:5000/api/v1`; set `VITE_API_URL` to override it. Protected requests send the stored Bearer access token, and API errors are surfaced to the active portal.
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| `POST` | `/auth/login` | Sign in with an identifier and password, or an administrator one-time code |
-| `POST` | `/auth/register` | Register a student or request an institution administrator account |
-| `POST` | `/auth/otp/request` | Send a one-time sign-in code to an eligible administrator |
-| `POST` | `/auth/logout` | End the server session |
+| `GET` | `/health` | Check MongoDB connectivity |
+| `POST` | `/auth/register`, `/auth/login`, `/auth/otp/request`, `/auth/logout` | Register, authenticate, request admin OTP, and revoke a session |
+| `GET` / `PATCH` | `/auth/me`, `/auth/profile` | Read and update the current profile |
+| `POST` | `/admin/faculty` | Provision a faculty account (administrator only) |
+| `GET` | `/projects/seed-samples`, `/projects`, `/projects/<id>` | Read sample ideas, list projects, and read saved project details |
+| `POST` | `/projects/bootstrap` | Generate and persist a project plan |
+| `PATCH` | `/projects/<id>/milestones/<week>` | Update a milestone; `adjusted` replans remaining work |
+| `POST` | `/projects/<id>/checkin` | Save a check-in and optionally replan |
+| `POST` | `/projects/<id>/documents` | Generate and save a synopsis, methodology, or progress report |
+| `GET` | `/dashboard/summary` | Read portal-scoped projects, health metrics, risks, domains, check-ins, documents, and activity |
+| `POST` | `/skill-assessment/generate`, `/skill-assessment/submit` | Generate and score an authenticated skill assessment |
 
-Login sends `identifier`, `role`, and either `password` or `otp`; it also sends `email` when the identifier is email-shaped for compatibility with the earlier login contract. Student registration sends `full_name`, `email`, `role_number`, `college_name`, `department`, `program`, `academic_year`, `phone`, `skills` (an array), and `password`. Administrator registration sends `college_name`, `college_code`, `college_address`, `manager_name`, `manager_email`, `manager_phone`, and `password`.
-
-The API returns an `access_token` and `user` object after successful registration or login. Student accounts can sign in with their institutional email or role number; faculty accounts can sign in with their institutional email or faculty ID. Faculty accounts must be provisioned by an administrator.
-
-The Flask backend validates credentials, checks the configured institution registration code, enforces portal roles, and authorizes protected endpoints. Administrator OTP delivery requires SMTP configuration. If registration or login cannot reach the API, verify the backend is running, the MongoDB health check succeeds, and `VITE_API_URL` and `CORS_ORIGINS` match the frontend.
-
-### Project and AI endpoints
-
-Project and AI actions are still mocked in `api.js`. Replace these implementations when the corresponding Flask endpoints are available:
-
-```js
-// Current mock implementation
-export const fetchTasks = async (projectId) => {
-  await delay(400);
-  return mockData.tasks.filter(t => t.projectId === projectId);
-};
-
-// Replace with your Flask endpoint:
-export const fetchTasks = async (projectId) => {
-  const res = await fetch(`/api/projects/${projectId}/tasks`);
-  return res.json();
-};
-```
-
-### Expected Flask Endpoints
-
-```
-GET    /api/projects                       → List all projects
-GET    /api/projects/:id/tasks             → Get tasks for a project
-POST   /api/projects/:id/tasks             → Create a new task
-PATCH  /api/tasks/:id                      → Update task (status, priority)
-DELETE /api/tasks/:id                      → Delete a task
-
-GET    /api/projects/:id/milestones        → List milestones
-PATCH  /api/milestones/:id/approve         → Approve milestone (Faculty)
-
-GET    /api/documents                      → List documents
-POST   /api/documents                      → Upload document
-POST   /api/documents/:id/annotations      → Add annotation
-
-GET    /api/admin/audit-logs               → Paginated audit log
-GET    /api/admin/analytics                → System-wide metrics
-PATCH  /api/admin/rbac                     → Update role permissions
-
-POST   /api/ai/roadmap                     → Generate project roadmap
-POST   /api/ai/tasks                       → Recommend next tasks
-POST   /api/ai/risk                        → Analyze project risk
-```
+Project plans run feasibility, scope, technology, milestone, and risk agents using structured Pydantic output schemas. Check-ins and documents use the same Gemini client. The backend persists users, projects, check-ins, documents, skill assessments, and audit events in MongoDB. Skill/task/demo data that remains local to the UI is not a persisted backend record.
 
 ---
 
@@ -415,16 +382,17 @@ Central state provider. Exposes:
 | State | Type | Description |
 |---|---|---|
 | `role` | `string` | Active persona: `'student'`, `'mentor'`, `'admin'` |
-| `tasks` | `Task[]` | All Kanban tasks for current project |
-| `milestones` | `Milestone[]` | Sprint milestones with status and dates |
-| `documents` | `Document[]` | Uploaded files with version history |
-| `notifications` | `Notification[]` | Unread notification queue |
-| `auditLogs` | `AuditLog[]` | Tamper-evident admin audit trail |
-| `aiRecommendations` | `Task[]` | Pending AI-suggested tasks |
-| `addTask` | `fn` | Add task to Kanban board |
-| `updateTask` | `fn` | Move task / change status |
-| `approveMilestone` | `fn` | Faculty approval action |
-| `applyAiTask` | `fn` | Insert AI recommendation into board |
+| `activeProject` | `Project \| null` | Selected project and saved plan |
+| `projectDetails` | `object \| null` | Selected project, recent check-ins, and generated documents |
+| `dashboardSummary` | `object \| null` | Role-scoped live metrics, risks, domains, documents, and activity |
+| `tasks` | `Task[]` | Kanban deliverables derived from the selected project's milestones |
+| `milestones` | `Milestone[]` | Week-wise saved plan and milestone status |
+| `documents` | `Document[]` | Generated Markdown documents from the backend |
+| `workspaceLoading` / `workspaceError` | `boolean` / `string` | Visible workspace request state |
+| `createProject` | `fn` | Create and save a generated project blueprint |
+| `updateProjectMilestone` | `fn` | Persist a milestone status and refresh live summaries |
+| `submitProjectCheckin` | `fn` | Save a check-in and sync any plan revision |
+| `generateProjectDocument` | `fn` | Generate and persist a project document |
 
 ### `<CommandPalette />`
 - Triggered by `Ctrl+K`
@@ -434,8 +402,8 @@ Central state provider. Exposes:
 
 ### `<AiDrawer />`
 - Collapsible right-side panel (triggered from top nav AI button)
-- Three tab panels: Roadmap, Tasks, Risk
-- Each panel has: input area, generate button, shimmer skeleton state, result display, and Apply/Accept actions
+- Four tab panels: Roadmap, Tasks, Risk, and Ask AI
+- Risk telemetry and mentor responses are drawn from the selected saved project and backend check-ins
 - Solar Amber (`#FF6B00`) border and icon tints throughout
 
 ---

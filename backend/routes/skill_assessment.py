@@ -45,9 +45,10 @@ def generate_questions_route():
     try:
         for skill in dict.fromkeys(item.strip() for item in skills):
             generated = generate_questions(skill, count=10)
+            first_question_id = len(questions) + 1
             questions.extend(
                 {
-                    "id": len(questions) + index + 1,
+                    "id": first_question_id + index,
                     "skill": skill,
                     "q": item["q"],
                     "o": item["o"],
