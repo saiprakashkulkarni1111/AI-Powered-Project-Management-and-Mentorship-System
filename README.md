@@ -1,15 +1,17 @@
-# AI Powered Project Management and Mentorship System
+# AI Powered Project Management and Mentorship System (Aetheris OS)
 
 <div align="center">
 
-![Version](https://img.shields.io/badge/version-1.0.0-cyan?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-2.4-cyan?style=for-the-badge)
 ![React](https://img.shields.io/badge/React-18.3-61DAFB?style=for-the-badge&logo=react&logoColor=black)
 ![Vite](https://img.shields.io/badge/Vite-5.4-646CFF?style=for-the-badge&logo=vite&logoColor=white)
 ![TailwindCSS](https://img.shields.io/badge/Tailwind-3.4-38BDF8?style=for-the-badge&logo=tailwindcss&logoColor=white)
-![Framer Motion](https://img.shields.io/badge/Framer_Motion-11-black?style=for-the-badge&logo=framer&logoColor=white)
+![Flask](https://img.shields.io/badge/Flask-3.x-000000?style=for-the-badge&logo=flask&logoColor=white)
+![MongoDB](https://img.shields.io/badge/MongoDB-PyMongo-47A248?style=for-the-badge&logo=mongodb&logoColor=white)
+![Gemini](https://img.shields.io/badge/Google_GenAI-Gemini-FF6B00?style=for-the-badge&logo=googlegemini&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-10B981?style=for-the-badge)
 
-**A production-grade academic SaaS platform for managing capstone projects, AI-assisted mentorship, faculty oversight, and institutional governance — built with Deep Space Glassmorphic design.**
+**A full-stack academic SaaS platform for managing capstone projects, multi-agent AI mentorship, faculty oversight, and institutional governance — built with Tactile Frosted Obsidian glassmorphic design.**
 
 [Report Bug](https://github.com/saiprakashkulkarni1111/AI-Powered-Project-Management-and-Mentorship-System/issues) · [Request Feature](https://github.com/saiprakashkulkarni1111/AI-Powered-Project-Management-and-Mentorship-System/issues)
 
@@ -25,13 +27,14 @@
 - [Tech Stack](#-tech-stack)
 - [Project Structure](#-project-structure)
 - [Getting Started](#-getting-started)
+- [Deployment (Vercel)](#-deployment-vercel)
 - [Technical Documentation](#-technical-documentation)
-- [Role-Based Dashboards](#-role-based-dashboards)
-- [AI Intelligence Features](#-ai-intelligence-features)
+- [Role-Based Workspaces](#-role-based-workspaces)
+- [AI Multi-Agent Pipeline & Voice](#-ai-multi-agent-pipeline--voice)
+- [Performance Optimizations](#-performance-optimizations)
 - [Keyboard Shortcuts](#-keyboard-shortcuts)
-- [API Integration](#-api-integration)
-- [Component Reference](#-component-reference)
-- [Mock Data](#-mock-data)
+- [API Reference](#-api-reference)
+- [Testing](#-testing)
 - [Roadmap](#-roadmap)
 - [Contributing](#-contributing)
 - [License](#-license)
@@ -40,189 +43,194 @@
 
 ## 🛰️ About The Project
 
-**AI Powered Project Management and Mentorship System** is a full-featured, role-aware web application designed for academic institutions managing capstone and research projects. It supports three distinct user personas — **Student**, **Faculty/Mentor**, and **Admin** — each with a purpose-built workspace.
+**Aetheris OS** (*AI Powered Project Management and Mentorship System*) is a role-aware full-stack web application built for academic institutions managing capstone and research projects. It provides dedicated workspaces for **Students**, **Faculty / Mentors**, and **Administrators**, backed by a **Flask 3 REST API**, **MongoDB**, and a **structured Gemini multi-agent pipeline** validated with Pydantic.
 
-The platform integrates:
-- **Real-time project tracking** with Kanban boards and timeline views
-- **AI mentorship tools** (roadmap generation, task recommendations, risk analysis)
-- **Faculty oversight** with inline document annotation and milestone approvals
-- **Institutional governance** via RBAC management, analytics, and tamper-evident audit logs
-
-The UI is inspired by tools like **Linear**, **Raycast**, and **Cron** — prioritising information density, micro-interactions, and authenticity over generic template aesthetics.
-
-> **Academic Context:** The bundled mock dataset models a real capstone project — *"Edge-AI Traffic Telemetry System"* — with realistic sprint milestones, document revisions, commit history, and risk flags.
+Key capabilities:
+- **Multi-agent project planning** — turns a rough idea into feasibility analysis, scope, tech stack, week-by-week milestones, and risk assessments
+- **Real-time project execution** — multi-project switcher, optimistic Kanban & milestone updates, timeline view, and document management
+- **On-demand documentation & PDF export** — generates synopsis, methodology, and progress reports with Copy, `.md`, and formatted A4 **PDF** download
+- **Voice-enabled AI mentorship** — seamless backend Gemini audio transcription + browser speech synthesis replies
+- **Full student profiles & faculty oversight** — structured Academic, Location, Additional Info, and Resume Visibility profile schema with live per-project and aggregate AI token usage tracking
+- **Institutional governance** — admin faculty provisioning, project registry, live analytics, and audit trail
 
 ---
 
 ## 🎨 Design System
 
-### Visual Aesthetic: *Deep Space Glassmorphism*
+### Visual Aesthetic: *Tactile Frosted Obsidian*
 
-The interface layers semi-transparent frosted-glass panels over a deep space gradient background — giving every surface a sense of physical depth and grain.
+The interface layers frosted-glass panels (`glass-panel`, `glass-panel-interactive`, `glass-modal`, `glass-input`) over a deep space gradient canvas with subtle noise texture and fine grid lines.
 
-#### Background Canvas
+#### Background & Surface Tokens
 
-| Token | Value | Usage |
+| Token / Class | Value | Usage |
 |---|---|---|
-| `--bg-base` | `#06070B` | Root background (near-black) |
-| `--bg-gradient-top` | `#38125E` | Rich purple (top of canvas) |
-| `--bg-gradient-left` | `#0F328C` | Electric blue (bottom-left) |
-| `--bg-gradient-right` | `#0891B2` | Vibrant cyan/teal (bottom-right) |
-
-#### Glass Surface Tokens
-
-| Surface | Background | Backdrop Filter | Border |
-|---|---|---|---|
-| Primary Panel | `rgba(24, 18, 36, 0.58)` | `blur(20px) saturate(140%)` | `1px solid rgba(255,255,255,0.08)` |
-| Elevated Modal | `rgba(30, 22, 48, 0.72)` | `blur(28px)` | `1px solid rgba(255,255,255,0.12)` |
-| Top Navigation | `rgba(10, 8, 20, 0.75)` | `blur(24px)` | Bottom hairline `rgba(255,255,255,0.06)` |
+| `--bg-dark` | `#06070B` | Root background |
+| `.glass-panel` | `rgba(24, 18, 36, 0.58)` · `blur(20px) saturate(140%)` | Primary cards and panels |
+| `.glass-modal` | `rgba(18, 13, 28, 0.94)` · `blur(28px)` | Elevated modals & drawers (rendered via portal for full-screen blur) |
+| `.glass-input` | `rgba(14, 10, 24, 0.7)` · `blur(12px)` | Inputs, selects, and textareas |
 
 #### Color Palette
 
 | Role | Color | Hex | Usage |
 |---|---|---|---|
 | **Primary Accent** | Glacier Cyan | `#00F2FE` | Active nav, CTAs, avatar rings, links |
-| **AI Accent** | Solar Amber | `#FF6B00` | All AI-powered features exclusively |
-| **On-Track** | Teal | `#14B8A6` | Status badges, progress charts |
-| **Progress Ring** | Emerald | `#10B981` | Percentage numerals inside ring |
-| **High Risk** | Coral | `#F43F5E` | Overdue milestones, risk flags |
-| **P0 Priority** | Neon Pink | `#FF007F` | Critical task badges |
-| **P1 Priority** | Orange | `#FF6B00` | High-priority task badges |
-| **P2 Priority** | Blue | `#3B82F6` | Medium-priority task badges |
-| **Secondary Text** | Slate | `#94A3B8` | Descriptions, metadata |
+| **AI & Tokens Accent** | Solar Orange | `#FF6B00` | AI controls, token counters, Copilot drawer |
+| **On-Track** | Teal | `#14B8A6` | Status badges, live sync indicator, interest pills |
+| **Feasibility / Success** | Emerald | `#10B981` | Progress ring, approved states |
+| **Critical / P0 / Private** | Neon Pink | `#FF007F` | Critical badges, delete actions, private resume notice |
+| **P2 / Links** | Electric Blue | `#3B82F6` | Medium-priority badges, LinkedIn links |
+| **Secondary Text** | Slate | `#94A3B8` | Descriptions, labels, metadata |
 | **Primary Text** | Off-White | `#F1F5F9` | Headings, card titles |
 
 #### Typography
 
-| Font | Weight | Usage |
-|---|---|---|
-| **Inter / Plus Jakarta Sans** | 300–700 | UI hierarchy, headings, body |
-| **JetBrains Mono** | 400–600 | Dates, risk scores, audit timestamps, version numbers, commit hashes |
+| Font | Usage |
+|---|---|
+| **Plus Jakarta Sans / Inter** | Headings, UI hierarchy, body copy |
+| **JetBrains Mono** (`font-mono-tabular`) | USNs, token counts, percentages, dates, audit timestamps |
 
 ---
 
 ## ✨ Features
 
-### 🧑‍🎓 Student Workspace
-- **Interactive Kanban Board** — task cards across `To Do → In Progress → Review → Done` columns
-- **Timeline / Gantt View** — milestone timeline with status indicators and date ranges
-- **Progress Ring** — animated circular progress tracker showing sprint completion
-- **Document Manager** — file dropzone with version history, revision tags, and document preview
-- **Create Task Modal** — rich form with priority, assignee, label, and due date fields
-- **AI Mentorship Drawer** — slide-over pane with roadmap generation, task recommendations, and risk analysis
+### 🧑‍🎓 Student Onboarding & Workspace
+- **Structured Registration & Edit Profile (4 Sections)**
+  - **Academic Details**: Degree Program (`program`), USN / Registration Number (`role_number` / `usn`), College Name (`college_name`), Department / Branch (`department`), Semester (`1–8` / `Postgraduate`)
+  - **Location**: Street Address (`address`), Country (`country`), State (`state`), City (`city`)
+  - **Additional Info**: Editable pill tags for `skills` and `interests`, `linkedin_url`, plus optional `github_url`, `portfolio_url`, `phone`, `bio`, and `avatar_accent`
+  - **Documents**: `resume_visibility` (`public` | `faculty_only` | `private`) and `resume_url` with a **View Resume** button
+  - `email`, `college_name`, and `usn`/`role_number` remain read-only after creation
+- **AI Project Blueprint** — runs 5 structured agents (Feasibility, Scope, Tech Stack, Milestones, Risk) with sample starter ideas and per-project AI token tracking
+- **On-Demand Documentation Studio** — generates `synopsis`, `methodology`, and `progress_report` Markdown docs stored in MongoDB with **Copy to Clipboard**, **Download .md**, and **Download PDF** (formatted A4 PDF via `jsPDF`, lazy-loaded)
+- **Conversational Mentor & Weekly Check-ins** — tracks completed tasks, blockers, delay days, and automatically triggers remaining-week replanning when needed (preserving completed weeks)
+- **Kanban Board & Milestone Timeline** — derived from saved project milestones with optimistic UI updates and task creation
+- **Document Library** — view, copy, download, and inspect generated project documents
+- **AI Skill Assessment** — Gemini-generated 10-question MCQs per selected skill (up to 5 skills), graded and persisted server-side
+- **Project Deletion** — portal-rendered confirmation modal that cascades check-ins, documents, and token usage logs and writes an audit event
 
 ### 👩‍🏫 Faculty / Mentor Workspace
-- **Multi-Team Health Grid** — overview cards for all supervised projects with health indicators
-- **Milestone Approval Center** — one-click approve/reject for student milestone submissions
-- **Document Annotation Modal** — split-screen viewer with text highlight and pinned inline feedback threads
-- **Progress & Risk Analyzer** — AI-flagged risk items with severity ratings and suggested interventions
+- **Multi-Team Health Grid** — live project cards displaying health/feasibility score, progress %, risk flags, latest AI mentor check-in summary, student **USN**, **Department / Semester**, and per-project **AI Tokens Used**
+- **Student Detail Modal** (`StudentDetailModal.jsx`) — live-synced view showing:
+  - Total combined AI tokens used across all student projects (`Input / Output / Total / Calls`)
+  - Full 4-section student profile (`Academic Details`, `Location`, `Additional Info` with skill/interest pills and links, `Documents` respecting `private` resume visibility)
+  - **Projects & AI Token Usage** table with per-project status, progress %, feasibility %, latest check-in, and exact token breakdown
+- **Milestone Approval Center** — review, approve, or request adjustments on student milestones
+- **Document Annotation Modal** — split-screen document inspection and inline feedback UI
 
 ### 🔐 Admin Workspace
-- **RBAC Permission Matrix** — role × permission grid with toggle switches; full audit trail on each change
-- **System Analytics** — platform-wide metrics: active projects, submission rates, milestone completion, user activity
-- **Audit Logs Viewer** — filterable, monospace log stream with actor, action, timestamp, and resource columns
+- **Live Institution Metrics** — total users, projects, average feasibility, delayed projects, high-risk projects, and institution-wide AI tokens used
+- **Project Registry** — oversee and delete any project across the institution
+- **Provision Faculty Account** — create faculty credentials (`POST /api/v1/admin/faculty`); faculty self-registration is disabled
+- **Platform Analytics** — domain allocation and milestone compliance breakdowns from live MongoDB data
+- **Audit Logs Viewer** — searchable, severity-filterable monospace audit stream with JSON export
+- **RBAC Permission Matrix** — role × permission matrix UI (backend matrix endpoint pending)
 
-### 🤖 AI Intelligence Drawer (Global)
-- **Project Roadmap Generator** — generates a phased milestone roadmap from a project brief with streaming skeleton animation
-- **Task Recommendation Engine** — suggests next-sprint tasks ranked by priority with "Apply to Board" action
-- **Risk Analyzer** — evaluates current sprint velocity and flags at-risk milestones with probability scores
-- **Apply to Board** — accepted AI recommendations are inserted directly into the Kanban board via React state
-
-### 🌐 Global UX
-- **Command Palette** (`Ctrl+K` / `Cmd+K`) — fuzzy search across projects, tasks, documents; trigger AI tools instantly
-- **Role Switcher** — switch between Student / Faculty / Admin personas via Profile popover → Sample Login Pages
-- **Notification Popover** — frosted-glass toast stream with unread badge count
-- **Ambient Background** — slow-moving deep space gradient with animated mesh lighting
+### 🌐 Authentication & Global UX
+- **Portal-Based JWT Auth** — separate **Student**, **Faculty / Mentor**, and **Administrator** login portals with hashed passwords, revocable JWTs (`jti`), and optional **Admin Email OTP** sign-in
+- **Smart Login Errors** — distinguishes missing accounts (`ACCOUNT_NOT_FOUND` → shows a **Create New Account** card pre-filling email on self-register portals) from invalid passwords (`INVALID_CREDENTIALS` → `"Invalid email or password."`)
+- **Command Palette** (`Ctrl+K` / `Cmd+K`) — quick navigation across tasks, documents, and AI tools
+- **AI Copilot Drawer** — live tasks, roadmap view, risk telemetry, Ask AI check-in, voice controls, and real-time token usage footer
+- **Live Sync Indicator** — background sync with `Live sync` / `Reconnecting` status badge
 
 ---
 
 ## 🛠️ Tech Stack
 
-| Category | Technology | Version |
-|---|---|---|
-| **UI Framework** | React (Functional Components + Hooks) | 18.3.1 |
-| **Build Tool** | Vite | 5.4.11 |
-| **Styling** | Tailwind CSS | 3.4.15 |
-| **Animation** | Framer Motion | 11.11.17 |
-| **Icons** | Lucide React (1.5px stroke) | 0.460.0 |
-| **Utilities** | clsx, tailwind-merge | latest |
-| **Backend API** | Flask, PyMongo, MongoDB, Gemini | Python 3.10+ |
+### Frontend (`frontend/`)
+| Category | Technology |
+|---|---|
+| **UI Framework** | React 18.3 (Functional Components + Hooks + Context) |
+| **Build Tool** | Vite 5.4 |
+| **Styling** | Tailwind CSS 3.4 + PostCSS + Autoprefixer |
+| **Animation** | Framer Motion 11 |
+| **Icons** | Lucide React |
+| **PDF Generation** | jsPDF (dynamically imported for formatted A4 Markdown-to-PDF export) |
+| **Utilities** | clsx, tailwind-merge |
+
+### Backend (`backend/`)
+| Category | Technology |
+|---|---|
+| **API Framework** | Flask 3.x + Flask-CORS |
+| **Database** | MongoDB via PyMongo + certifi |
+| **Authentication** | PyJWT (HS256 + `jti` revocation) + Werkzeug password hashing + SMTP OTP |
+| **AI & Validation** | Google GenAI SDK (`google-genai`) + Pydantic v2 strict schemas (`extra="forbid"`) |
+| **Config & Testing** | python-dotenv, pytest, mongomock |
 
 ---
 
 ## 📁 Project Structure
 
-```
-ai-powered-project-management/
-├── index.html                        # Vite entry HTML
-├── vite.config.js                    # Vite + React plugin config
-├── tailwind.config.js                # Custom tokens, fonts, glassmorphism utilities
-├── postcss.config.js                 # Autoprefixer
-├── package.json
+```text
+infosysProject/
+├── LICENSE                                  # MIT License
+├── vercel.json                              # Multi-service Vercel config (frontend + backend)
 ├── README.md
 ├── ARCHITECTURE.md
 ├── PROJECT_REPORT.md
 ├── DEMO_SCRIPT.md
-├── backend/
-│   ├── app.py                        # Flask API, authentication, and MongoDB setup
-│   ├── requirements.txt              # Backend runtime dependencies
-│   ├── requirements-dev.txt          # Backend test dependencies
-│   ├── routes/                       # Auth, project agents, and skill assessment APIs
-│   ├── services/agents/              # Pydantic schemas and Gemini agent pipeline
-│   └── tests/                        # pytest and mongomock API/agent tests
 │
-└── src/
-    ├── main.jsx                      # React DOM root
-    ├── App.jsx                       # Root router: Login ↔ Dashboard
-    ├── index.css                     # Global styles, CSS custom properties, noise texture
-    │
-    ├── context/
-    │   └── AppContext.jsx            # Central React Context: role, tasks, milestones,
-    │                                 # documents, RBAC permissions, audit logs,
-    │                                 # notifications, AI recommendations
-    │
-    ├── data/
-    │   └── mockData.js               # Full academic mock dataset
-    │                                 # (Edge-AI Traffic Telemetry capstone)
-    │
-    ├── services/
-    │   └── api.js                    # Shared Flask REST API adapter
-    │
-    └── components/
-        ├── common/
-        │   ├── AmbientBackground.jsx # Animated deep space gradient canvas
-        │   ├── Badge.jsx             # Priority / status badge with variant tokens
-        │   ├── CommandPalette.jsx    # Ctrl+K floating search modal
-        │   ├── NotificationPopover.jsx
-        │   ├── ProfilePopover.jsx    # Avatar menu → role login, settings
-        │   └── TopNavigation.jsx     # App header with logo, search, AI button, avatar
-        │
-        ├── ai/
-        │   └── AiDrawer.jsx          # Collapsible right-panel AI tools
-        │                             # (Roadmap, Tasks, Risk — Solar Amber themed)
-        │
-        ├── auth/
-        │   ├── AuthModal.jsx         # Login modal overlay
-        │   └── LoginPage.jsx         # Full-screen role-specific login pages
-        │
-        ├── student/
-        │   ├── StudentDashboard.jsx  # Layout shell + view switcher
-        │   ├── KanbanBoard.jsx       # 4-column Kanban with state management
-        │   ├── TaskCard.jsx          # Individual task card with priority badge
-        │   ├── TimelineView.jsx      # Milestone Gantt / timeline component
-        │   ├── DocumentManager.jsx   # File list + version history + dropzone
-        │   └── CreateTaskModal.jsx   # New task form modal
-        │
-        ├── mentor/
-        │   ├── MentorDashboard.jsx           # Faculty layout + team health grid
-        │   ├── MilestoneApprovalCenter.jsx   # Approve/reject milestone submissions
-        │   └── DocumentAnnotationModal.jsx   # Split-screen doc viewer + annotations
-        │
-        └── admin/
-            ├── AdminDashboard.jsx    # Admin layout + metric cards
-            ├── RBACMatrix.jsx        # Role × permission toggle matrix
-            ├── SystemAnalytics.jsx   # Platform-wide charts and KPIs
-            └── AuditLogsViewer.jsx   # Searchable, filterable audit log table
+├── backend/
+│   ├── .env.example                         # Environment variable template
+│   ├── app.py                               # Flask app, JWT auth, auth cache, DB indexes, CORS
+│   ├── requirements.txt                     # Runtime dependencies
+│   ├── requirements-dev.txt                 # Dev/test dependencies (pytest, mongomock)
+│   ├── routes/
+│   │   ├── project_agents.py                # Projects, check-ins, docs, voice, dashboard, faculty student API
+│   │   └── skill_assessment.py              # Skill assessment generation & grading
+│   ├── services/
+│   │   └── agents/
+│   │       ├── gemini_client.py             # Shared Gemini client, retries, fallback models, audio transcription
+│   │       ├── models.py                    # Strict Pydantic output schemas for all agents
+│   │       ├── pipeline_orchestrator.py     # Multi-agent plan orchestration & completed-week preservation
+│   │       ├── usage_tracker.py             # Batched atomic MongoDB token usage tracking
+│   │       ├── feasibility_scope_agent.py   # Feasibility & scope agents
+│   │       ├── tech_stack_agent.py          # Technology stack recommender
+│   │       ├── milestone_planner_agent.py   # Week-wise milestone planner & replanner
+│   │       ├── risk_assessment_agent.py     # Risk & mitigation analyzer
+│   │       ├── mentor_checkin_agent.py      # Conversational mentor check-in agent
+│   │       ├── documentation_agent.py       # Synopsis, methodology & progress report generator
+│   │       └── skill_assessment_agent.py    # MCQ question generator
+│   └── tests/
+│       ├── test_auth.py
+│       ├── test_gemini_client.py
+│       ├── test_pipeline.py
+│       ├── test_project_agents.py
+│       ├── test_skill_assessment.py
+│       └── test_usage_tracker.py
+│
+└── frontend/
+    ├── index.html                           # Vite entry HTML
+    ├── package.json
+    ├── vite.config.js                       # Port 3000 dev server config
+    ├── tailwind.config.js
+    ├── postcss.config.js
+    └── src/
+        ├── main.jsx
+        ├── App.jsx
+        ├── index.css                        # Tactile Frosted Obsidian design system tokens
+        ├── context/
+        │   └── AppContext.jsx               # State, caching, optimistic UI, live sync
+        ├── services/
+        │   └── api.js                       # REST API adapter
+        ├── hooks/
+        │   └── useVoiceConversation.js      # MediaRecorder → Gemini backend transcription + TTS
+        ├── utils/
+        │   └── downloadPdf.js               # Lazy-loaded Markdown → formatted A4 PDF exporter
+        ├── data/
+        │   └── mockData.js                  # Legacy reference dataset
+        └── components/
+            ├── common/                      # AmbientBackground, Badge, CommandPalette, EditProfileModal,
+            │                                # NotificationPopover, ProfilePopover, ProjectDeleteModal,
+            │                                # StudentProfileFields, TopNavigation
+            ├── auth/                        # LoginPage, AuthModal (legacy)
+            ├── ai/                          # AiDrawer
+            ├── student/                     # StudentDashboard, ProjectBlueprint, KanbanBoard,
+            │                                # TaskCard, TimelineView, DocumentManager,
+            │                                # CreateTaskModal, SkillAssessment
+            ├── mentor/                      # MentorDashboard, StudentDetailModal,
+            │                                # MilestoneApprovalCenter, DocumentAnnotationModal
+            └── admin/                       # AdminDashboard, RBACMatrix, SystemAnalytics, AuditLogsViewer
 ```
 
 ---
@@ -230,114 +238,118 @@ ai-powered-project-management/
 ## 🚀 Getting Started
 
 ### Prerequisites
-
-- **Node.js** ≥ 18.x
-- **npm** ≥ 9.x
+- **Node.js** ≥ 18.x & **npm** ≥ 9.x
 - **Python** ≥ 3.10
-- **MongoDB** running locally or an accessible MongoDB connection URI
+- **MongoDB** (local or MongoDB Atlas URI)
+- **Google Gemini API key**
 
-### Installation
+### 1. Clone the repository
 
 ```bash
-# 1. Clone the repository
 git clone https://github.com/saiprakashkulkarni1111/AI-Powered-Project-Management-and-Mentorship-System.git
-
-# 2. Navigate into the project directory
 cd AI-Powered-Project-Management-and-Mentorship-System
-
-# 3. Install dependencies
-npm install
-
-# 4. Start the frontend development server
-npm run dev
 ```
 
-The app will be available at **[http://localhost:3000](http://localhost:3000)** (the Vite port configured in `vite.config.js`).
-
-### Start the authentication backend
-
-In a second terminal, configure and start the Flask API. The example configuration uses a local MongoDB server at `mongodb://127.0.0.1:27017`.
+### 2. Configure and start the Backend (`backend/`)
 
 ```powershell
 Copy-Item backend\.env.example backend\.env
 ```
 
-Edit `backend\.env` before starting the API:
+Update `backend\.env` with your values:
+- `MONGODB_URI` — MongoDB connection string
+- `MONGODB_DATABASE` — database name (default: `aetheris`)
+- `JWT_SECRET` — random secret at least **32 characters** long
+- `JWT_ACCESS_TTL_MINUTES` — token lifetime in minutes (e.g., `60`)
+- `ADMIN_REGISTRATION_CODE` — private code required for admin registration
+- `CORS_ORIGINS` — comma-separated allowed frontend origins (includes `http://localhost:3000` and `http://127.0.0.1:3000`)
+- `GEMINI_API_KEY` — Google Gemini API key
+- `GEMINI_MODEL` — model name (default in code: `gemini-3.5-flash-lite`)
+- `SMTP_*` — optional, only needed for administrator email OTP sign-in
 
-- Set `MONGODB_URI` to your MongoDB connection string.
-- Replace `JWT_SECRET` with a private random value of at least 32 characters.
-- Set `ADMIN_REGISTRATION_CODE` to the institution code administrators must enter during registration.
-- Keep `CORS_ORIGINS` aligned with the frontend's origin. The defaults include the configured Vite origin `http://localhost:3000` and `http://127.0.0.1:3000`.
-- Configure the `SMTP_*` settings if administrator email OTP sign-in is needed. Administrator password sign-in does not require SMTP.
-
-Then run the backend from the repository root:
+Then install dependencies and start Flask:
 
 ```powershell
-cd backend
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe app.py
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements-dev.txt
+.\.venv\Scripts\python.exe backend\app.py
 ```
 
-The API listens at **http://127.0.0.1:5000/api/v1**. Confirm that MongoDB is connected at **http://127.0.0.1:5000/api/v1/health**. Start the frontend separately with `npm run dev`. To use another API URL, set `VITE_API_URL` in the frontend environment before starting Vite.
+The API runs at **http://127.0.0.1:5000/api/v1**. Check connectivity at **http://127.0.0.1:5000/api/v1/health**.
 
-Faculty accounts are created by an authenticated administrator through `POST /api/v1/admin/faculty`; faculty self-registration is not enabled. The endpoint requires the administrator's bearer token and `full_name`, `email`, `faculty_id`, and `password` fields.
+### 3. Install and start the Frontend (`frontend/`)
+
+In a second terminal:
+
+```bash
+npm --prefix frontend install
+npm --prefix frontend run dev
+```
+
+The app runs at **[http://localhost:3000](http://localhost:3000)**. Set `VITE_API_URL` to point to a custom API base URL (defaults to `http://127.0.0.1:5000/api/v1` in dev and `/api/v1` in production).
 
 ### Build for Production
 
 ```bash
-npm run build        # Outputs to dist/
-npm run preview      # Preview the production build locally
+npm --prefix frontend run build     # Outputs to frontend/dist/
+npm --prefix frontend run preview   # Preview production build
 ```
 
-> Run `npm run build` to verify the current production bundle.
+---
+
+## ▲ Deployment (Vercel)
+
+`vercel.json` configures two services automatically:
+- **`app`** (`root: "frontend"`, framework `vite`) — serves the SPA
+- **`backend`** (`root: "backend"`, framework `flask`) — serves all `/api/*` routes
+
+Configure the backend environment variables (`MONGODB_URI`, `MONGODB_DATABASE`, `JWT_SECRET`, `JWT_ACCESS_TTL_MINUTES`, `ADMIN_REGISTRATION_CODE`, `CORS_ORIGINS`, `GEMINI_API_KEY`, `GEMINI_MODEL`, and optional `SMTP_*`) in your Vercel project settings.
+
+---
 
 ## 📚 Technical Documentation
 
-- [Architecture and API routes](./ARCHITECTURE.md)
+- [Architecture and API notes](./ARCHITECTURE.md)
 - [Project report](./PROJECT_REPORT.md)
 - [Student, Mentor, and Admin demo script](./DEMO_SCRIPT.md)
 
 ---
 
-## 👥 Role-Based Dashboards
+## 👥 Role-Based Workspaces
 
-The platform supports three RBAC personas, each with a fully independent workspace layout.
+Accounts are authenticated against MongoDB per portal (users cannot sign into a different role's portal).
 
-### Switching Roles (Demo Mode)
-
-1. Click the **avatar / profile icon** in the top-right corner of the navigation bar
-2. Select **"Sample Login Pages"** from the dropdown
-3. Choose the persona card — **Student**, **Faculty / Mentor**, or **Admin**
-4. The entire workspace re-renders for the selected role
-
-> Role state is managed globally via `AppContext`. All role-specific data, permissions, and UI layouts are derived from the active role token.
-
-| Role | Primary Focus | Key Interactions |
+| Role | Account Creation | Key Capabilities |
 |---|---|---|
-| **Student** | Execution & progress | Kanban, Timeline, Document upload, AI Drawer |
-| **Faculty / Mentor** | Oversight & feedback | Team health, Milestone approvals, Annotation threads |
-| **Admin** | Governance | RBAC matrix, System analytics, Audit logs |
+| **Student** | Self-registration in Student portal | Extended 4-section profile, AI blueprint generation, Kanban & timeline, check-ins, docs + PDF export, skill assessments |
+| **Faculty / Mentor** | Provisioned by Admin (`POST /api/v1/admin/faculty`) | Multi-team health grid, Student Detail Modal (profile + resume privacy + token usage), milestone approval center, document inspection |
+| **Administrator** | Registration with server-configured `ADMIN_REGISTRATION_CODE` | Live institution metrics, project registry, faculty provisioning, analytics, audit logs |
 
 ---
 
-## 🤖 AI Intelligence Features
+## 🤖 AI Multi-Agent Pipeline & Voice
 
-All AI features are visually distinguished by the **Solar Amber (#FF6B00)** color accent to make AI-generated content clearly separable from system data.
+All AI calls go through `backend/services/agents/gemini_client.py` with:
+- Strict Pydantic JSON schema validation (`extra="forbid", strict=True`)
+- Automatic retries (3 attempts) and fallback models (`gemini-3.5-flash-lite` → `gemini-3-flash-preview`)
+- Real-time token tracking (`prompt_tokens`, `output_tokens`, `total_tokens`, `calls_count`, `last_model`, `last_updated_at`) persisted atomically per project in MongoDB
 
-### AI Drawer Panels
+### Voice Input & Replies
+- When `MediaRecorder` is supported, mic input in both **AI Copilot Drawer** and **Weekly Check-in** automatically records and transcribes audio via the backend `POST /api/v1/voice/transcribe` Gemini endpoint (no client-side fallback toggle needed), falling back to browser `SpeechRecognition` only if `MediaRecorder` is unavailable.
+- Audio recordings are capped at 60 seconds / 4 MB and are not persisted on the server.
+- Token usage from transcription is automatically attributed to the active project.
+- Replies support browser speech synthesis with voice selection, playback rate, and Auto-Speak toggle.
 
-| Panel | Function |
-|---|---|
-| **Project Roadmap Generator** | Enter a project brief → generates a phased sprint roadmap with milestones and deliverables |
-| **Task Recommendation Engine** | Analyzes current board state → suggests prioritized next-sprint tasks |
-| **Progress & Risk Analyzer** | Evaluates sprint velocity and flags at-risk milestones with probability scores |
+---
 
-### Apply to Board
-When a task recommendation is accepted, clicking **"Apply to Board"** dispatches an action to `AppContext` that inserts the AI-generated task card directly into the Kanban `To Do` column — no page reload, no manual copy-paste.
+## ⚡ Performance Optimizations
 
-### Streaming Skeleton States
-All AI panels show realistic shimmer skeleton loaders during the simulated generation phase, mimicking the latency of a real LLM API response.
+- **No N+1 MongoDB queries**: `list_projects`, `faculty_student_details`, and `dashboard_summary` use single batched `$in` queries (`_load_latest_checkins`, `_load_checkins_snapshot`).
+- **Safe index management**: Compound indexes on `projects`, `project_checkins`, `project_documents`, `audit_events`, `users`, and `token_usage_logs` with `_ensure_index()` handling existing Atlas index name conflicts gracefully (`code 85/86`).
+- **Batched token writes**: `record_token_usage_entries()` uses a single `find_one_and_update` + `insert_many` instead of looping per agent.
+- **CORS preflight caching**: `max_age=86400` eliminates duplicate `OPTIONS` requests before API calls.
+- **Per-app 15s TTL auth cache**: Cuts repeated `revoked_tokens` / `users` lookups per request while invalidating immediately on logout and profile updates.
+- **Frontend request deduplication & optimistic UI**: Removes redundant `GET /projects` and `GET /auth/me` calls, parallelizes initial hydration and workspace refresh, applies optimistic updates on milestone/Kanban actions, caches switched project details (stale-while-revalidate), runs post-mutation syncs in the background, and polls every 20 seconds.
 
 ---
 
@@ -346,113 +358,86 @@ All AI panels show realistic shimmer skeleton loaders during the simulated gener
 | Shortcut | Action |
 |---|---|
 | `Ctrl + K` / `Cmd + K` | Open Command Palette |
-| `Escape` | Close any open modal / drawer / palette |
+| `Escape` | Close Command Palette / modals |
 | `↑` / `↓` | Navigate Command Palette results |
 | `Enter` | Execute highlighted Command Palette action |
 
 ---
 
-## 🔌 API Integration
+## 🔌 API Reference
 
-The frontend uses `src/services/api.js` and the shared `AppContext` for live authentication, project, check-in, documentation, dashboard, and skill-assessment requests. The API base URL defaults to `http://127.0.0.1:5000/api/v1`; set `VITE_API_URL` to override it. Protected requests send the stored Bearer access token, and API errors are surfaced to the active portal.
+Base URL: `/api/v1` (dev: `http://127.0.0.1:5000/api/v1`). Protected routes expect `Authorization: Bearer <access_token>`.
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| `GET` | `/health` | Check MongoDB connectivity |
-| `POST` | `/auth/register`, `/auth/login`, `/auth/otp/request`, `/auth/logout` | Register, authenticate, request admin OTP, and revoke a session |
-| `GET` / `PATCH` | `/auth/me`, `/auth/profile` | Read and update the current profile |
-| `POST` | `/admin/faculty` | Provision a faculty account (administrator only) |
-| `GET` | `/projects/seed-samples`, `/projects`, `/projects/<id>` | Read sample ideas, list projects, and read saved project details |
-| `POST` | `/projects/bootstrap` | Generate and persist a project plan |
-| `PATCH` | `/projects/<id>/milestones/<week>` | Update a milestone; `adjusted` replans remaining work |
-| `POST` | `/projects/<id>/checkin` | Save a check-in and optionally replan |
-| `POST` | `/projects/<id>/documents` | Generate and save a synopsis, methodology, or progress report |
-| `GET` | `/dashboard/summary` | Read portal-scoped projects, health metrics, risks, domains, check-ins, documents, and activity |
-| `POST` | `/skill-assessment/generate`, `/skill-assessment/submit` | Generate and score an authenticated skill assessment |
-
-Project plans run feasibility, scope, technology, milestone, and risk agents using structured Pydantic output schemas. Check-ins and documents use the same Gemini client. The backend persists users, projects, check-ins, documents, skill assessments, and audit events in MongoDB. Skill/task/demo data that remains local to the UI is not a persisted backend record.
-
----
-
-## 📦 Component Reference
-
-### `<AppContext />`
-Central state provider. Exposes:
-
-| State | Type | Description |
-|---|---|---|
-| `role` | `string` | Active persona: `'student'`, `'mentor'`, `'admin'` |
-| `activeProject` | `Project \| null` | Selected project and saved plan |
-| `projectDetails` | `object \| null` | Selected project, recent check-ins, and generated documents |
-| `dashboardSummary` | `object \| null` | Role-scoped live metrics, risks, domains, documents, and activity |
-| `tasks` | `Task[]` | Kanban deliverables derived from the selected project's milestones |
-| `milestones` | `Milestone[]` | Week-wise saved plan and milestone status |
-| `documents` | `Document[]` | Generated Markdown documents from the backend |
-| `workspaceLoading` / `workspaceError` | `boolean` / `string` | Visible workspace request state |
-| `createProject` | `fn` | Create and save a generated project blueprint |
-| `updateProjectMilestone` | `fn` | Persist a milestone status and refresh live summaries |
-| `submitProjectCheckin` | `fn` | Save a check-in and sync any plan revision |
-| `generateProjectDocument` | `fn` | Generate and persist a project document |
-
-### `<CommandPalette />`
-- Triggered by `Ctrl+K`
-- Searches across: projects, tasks, documents, AI tools
-- Each result has an `icon`, `label`, `category`, and `action` callback
-- Rendered as a frosted-glass floating modal with `AnimatePresence` exit animation
-
-### `<AiDrawer />`
-- Collapsible right-side panel (triggered from top nav AI button)
-- Four tab panels: Roadmap, Tasks, Risk, and Ask AI
-- Risk telemetry and mentor responses are drawn from the selected saved project and backend check-ins
-- Solar Amber (`#FF6B00`) border and icon tints throughout
+| Method | Endpoint | Access | Purpose |
+|---|---|---|---|
+| `GET` | `/health` | Public | Check MongoDB connectivity |
+| `POST` | `/auth/register` | Public | Register Student or Administrator (with `ADMIN_REGISTRATION_CODE`) |
+| `POST` | `/auth/login` | Public | Authenticate by email/USN/ID + password or admin OTP (returns `ACCOUNT_NOT_FOUND` / `INVALID_CREDENTIALS` codes) |
+| `POST` | `/auth/otp/request` | Public | Request 6-digit email OTP for Administrator sign-in |
+| `GET` | `/auth/me` | Auth | Fetch current user & extended profile |
+| `PATCH` | `/auth/profile` | Auth | Update allowed role-specific profile fields (`email`, `college_name`, `usn` read-only) |
+| `POST` | `/auth/logout` | Auth | Revoke current JWT (`jti`) |
+| `POST` | `/admin/faculty` | Admin | Provision a faculty account |
+| `GET` | `/projects/seed-samples` | Auth | Sample starter project ideas |
+| `POST` | `/projects/bootstrap` | Auth | Run 5-agent planning pipeline and persist project |
+| `GET` | `/projects` | Auth | List projects (scoped for students; includes owner profile for faculty/admin) |
+| `GET` | `/projects/<project_id>` | Auth | Project details, check-ins, and generated documents |
+| `DELETE` | `/projects/<project_id>` | Owner / Admin | Delete project and cascade check-ins, docs, and token logs |
+| `GET` | `/projects/<project_id>/token-usage` | Auth | Total and per-agent token breakdown |
+| `PATCH` | `/projects/<project_id>/milestones/<week>` | Auth | Update milestone status/deliverables (`adjusted` triggers AI replanning) |
+| `POST` | `/projects/<project_id>/checkin` | Auth | Submit weekly check-in, receive mentor reply & optional replan |
+| `POST` | `/projects/<project_id>/documents` | Auth | Generate and save `synopsis`, `methodology`, or `progress_report` |
+| `POST` | `/voice/transcribe` | Auth | Transcribe audio via Gemini and optionally log token usage to `project_id` |
+| `GET` | `/dashboard/summary` | Auth | Role-scoped metrics, projects, risks, domains, docs, activity (+ `students` summary for faculty/admin) |
+| `GET` | `/faculty/students/<student_id>` | Faculty / Admin | Full student profile (respecting `private` resume visibility), projects, and aggregate token totals |
+| `POST` | `/skill-assessment/generate` | Auth | Generate 10 MCQs per skill (1–5 skills) |
+| `POST` | `/skill-assessment/submit` | Auth | Grade and persist skill assessment results |
 
 ---
 
-## 🗄️ Mock Data
+## 🧪 Testing
 
-Located in `src/data/mockData.js`. Models a realistic academic capstone project:
+Run the backend test suite (71 tests using `pytest` + `mongomock`):
 
-**Project:** *Edge-AI Traffic Telemetry System*
-> Real-time traffic density analysis using edge-deployed neural networks on NVIDIA Jetson hardware, with a React dashboard for visualization.
+```powershell
+$env:MONGODB_URI=''; $env:JWT_SECRET='test'; Push-Location backend; ..\.venv\Scripts\python.exe -m pytest tests -v; Pop-Location
+```
 
-**Mock dataset includes:**
-- 12 Kanban tasks across 4 sprint columns with priorities (P0–P2), assignees, labels, and due dates
-- 6 sprint milestones with statuses (`completed`, `in_progress`, `upcoming`, `at_risk`)
-- 8 project documents with version history and revision timestamps
-- 15 audit log entries covering task creation, role changes, milestone approvals, document uploads
-- 5 AI-generated task recommendations with confidence scores
-- 10 notification events with read/unread state
-- 3 user profiles (student, mentor, admin) with avatars and permission sets
+Verify the frontend production build:
+
+```bash
+npm --prefix frontend run build
+```
 
 ---
 
 ## 🗺️ Roadmap
 
-- [ ] Flask REST API backend integration
-- [ ] PostgreSQL database schema + SQLAlchemy ORM
-- [ ] Real LLM integration (Gemini / GPT-4o) for AI Drawer panels
+- [x] Flask 3 REST API backend & MongoDB persistence
+- [x] Structured Google Gemini multi-agent pipeline with Pydantic validation
+- [x] Multi-project workspace & per-project / per-student AI token tracking
+- [x] Formatted A4 PDF export for generated project documentation
+- [x] Backend Gemini audio transcription & TTS mentor replies
+- [x] Extended Student onboarding/profile schema & Faculty Student Detail oversight
+- [x] Backend & frontend performance optimizations (batched queries, indexes, caching, optimistic UI)
 - [ ] Live WebSocket notifications
 - [ ] Drag-and-drop Kanban (`@dnd-kit`)
+- [ ] Backend persistence for RBAC Permission Matrix & Document Annotations
 - [ ] GitHub / GitLab commit activity feed integration
-- [ ] PDF export for project reports and audit logs
 - [ ] Dark / Light mode toggle
-- [ ] Multi-project workspace support
-- [ ] Mobile-responsive layout (tablet breakpoints)
 - [ ] Internationalization (i18n)
 
 ---
 
 ## 🤝 Contributing
 
-Contributions are welcome and appreciated.
-
 ```bash
 # 1. Fork the repository
 # 2. Create your feature branch
 git checkout -b feature/your-feature-name
 
-# 3. Commit your changes (use conventional commits)
-git commit -m "feat: add drag-and-drop Kanban support"
+# 3. Commit your changes (conventional commits)
+git commit -m "feat: describe your change"
 
 # 4. Push to your branch
 git push origin feature/your-feature-name
@@ -460,17 +445,17 @@ git push origin feature/your-feature-name
 # 5. Open a Pull Request against main
 ```
 
-Please follow the existing component structure and design system tokens. All new AI-powered features must use the **Solar Amber** color accent to maintain visual consistency.
+Follow the existing component structure and **Tactile Frosted Obsidian** design tokens. Use **Solar Orange (`#FF6B00`)** consistently for AI-powered features and token metrics.
 
 ---
 
 ## 📄 License
 
-Distributed under the MIT License. See `LICENSE` for details.
+Distributed under the **MIT License**. See [LICENSE](./LICENSE) for details.
 
 ---
 
-## 👨‍💻 Authors
+## 👨‍💻 Author
 
 | Name | Role |
 |---|---|
@@ -484,8 +469,9 @@ Distributed under the MIT License. See `LICENSE` for details.
 - [Raycast](https://raycast.com) — Command Palette UX pattern
 - [Tailwind CSS](https://tailwindcss.com) — utility-first styling
 - [Framer Motion](https://www.framer.com/motion/) — animation primitives
-- [Lucide Icons](https://lucide.dev) — crisp, consistent icon set
-- [Vite](https://vitejs.dev) — lightning-fast build tooling
+- [Lucide Icons](https://lucide.dev) — crisp icon set
+- [jsPDF](https://github.com/parallax/jsPDF) — client-side PDF generation
+- [Vite](https://vitejs.dev) — fast build tooling
 
 ---
 
@@ -493,6 +479,6 @@ Distributed under the MIT License. See `LICENSE` for details.
 
 Made with ❤️ for academic excellence
 
-**AI Powered Project Management and Mentorship System** · v1.0.0 · MIT License
+**Aetheris OS — AI Powered Project Management and Mentorship System** · v2.4 · MIT License
 
 </div>
