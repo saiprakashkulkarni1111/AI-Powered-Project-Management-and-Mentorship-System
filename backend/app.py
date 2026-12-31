@@ -18,7 +18,7 @@ from dotenv import load_dotenv
 from flask import Flask, current_app, g, jsonify, request
 from flask_cors import CORS
 from pymongo import ASCENDING, DESCENDING, MongoClient, ReturnDocument
-from pymongo.errors import DuplicateKeyError, PyMongoError
+from pymongo.errors import DuplicateKeyError, OperationFailure, PyMongoError
 from werkzeug.security import check_password_hash, generate_password_hash
 
 
@@ -277,68 +277,91 @@ def auth_required(handler):
     return wrapped
 
 
+def _ensure_index(collection, keys, **kwargs) -> None:
+    try:
+        collection.create_index(keys, **kwargs)
+    except OperationFailure as error:
+        if error.code in (85, 86):
+            return
+        raise
+
+
 def _create_indexes(db) -> None:
-    db.users.create_index([("email", ASCENDING)], unique=True, name="email_unique")
-    db.users.create_index(
+    _ensure_index(db.users, [("email", ASCENDING)], unique=True, name="email_unique")
+    _ensure_index(
+        db.users,
         [("college_key", ASCENDING), ("role_number_key", ASCENDING)],
         unique=True,
         partialFilterExpression={"role": "student"},
         name="student_role_number_unique_per_college",
     )
-    db.users.create_index(
+    _ensure_index(
+        db.users,
         [("faculty_id_key", ASCENDING)],
         unique=True,
         partialFilterExpression={"role": "faculty"},
         name="faculty_id_unique",
     )
-    db.auth_otps.create_index(
+    _ensure_index(
+        db.auth_otps,
         [("expires_at", ASCENDING)],
         expireAfterSeconds=0,
         name="otp_expiry_ttl",
     )
-    db.auth_otps.create_index(
+    _ensure_index(
+        db.auth_otps,
         [("user_id", ASCENDING), ("created_at", DESCENDING)],
         name="otp_user_recent",
     )
-    db.revoked_tokens.create_index(
+    _ensure_index(
+        db.revoked_tokens,
         [("expires_at", ASCENDING)],
         expireAfterSeconds=0,
         name="revoked_token_expiry_ttl",
     )
-    db.revoked_tokens.create_index(
+    _ensure_index(
+        db.revoked_tokens,
         [("jti", ASCENDING)],
         unique=True,
         name="revoked_token_id_unique",
     )
-    db.token_usage_logs.create_index(
+    _ensure_index(
+        db.token_usage_logs,
         [("project_id", ASCENDING)],
         name="token_usage_project",
     )
-    db.projects.create_index(
+    _ensure_index(
+        db.projects,
         [("owner_id", ASCENDING), ("updated_at", DESCENDING)],
         name="projects_owner_updated",
     )
-    db.projects.create_index(
+    _ensure_index(
+        db.projects,
         [("updated_at", DESCENDING)],
         name="projects_updated",
     )
-    db.project_checkins.create_index(
+    _ensure_index(
+        db.project_checkins,
         [("project_id", ASCENDING), ("created_at", DESCENDING)],
-        name="checkins_project_created",
+        name="project_checkin_recent",
     )
-    db.project_documents.create_index(
+    _ensure_index(
+        db.project_documents,
         [("project_id", ASCENDING), ("generated_at", DESCENDING)],
-        name="documents_project_generated",
+        name="project_document_recent",
     )
-    db.audit_events.create_index(
+    _ensure_index(
+        db.audit_events,
         [("actor_id", ASCENDING), ("created_at", DESCENDING)],
         name="audit_actor_created",
     )
-    db.audit_events.create_index(
+    _ensure_index(
+        db.audit_events,
         [("created_at", DESCENDING)],
         name="audit_created",
     )
-    db.users.create_index(
+    _ensure_index(
+        db.users,
         [("role", ASCENDING), ("status", ASCENDING)],
         name="users_role_status",
     )
