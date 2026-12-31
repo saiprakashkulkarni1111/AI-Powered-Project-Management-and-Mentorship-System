@@ -112,9 +112,19 @@ export const AppProvider = ({ children }) => {
   };
 
   const refreshCycle = useRef(0);
+  const projectDetailCycle = useRef(0);
   const studentDetailCycle = useRef(0);
+  const projectDetailsCacheRef = useRef(new Map());
+  const lastRefreshAtRef = useRef(0);
+  const selectedProjectIdRef = useRef(selectedProjectId);
+  selectedProjectIdRef.current = selectedProjectId;
   const selectedStudentDetailIdRef = useRef(null);
   selectedStudentDetailIdRef.current = selectedStudentDetailId;
+
+  const cacheProjectDetails = useCallback((details) => {
+    const id = details?.project?.id;
+    if (id) projectDetailsCacheRef.current.set(id, details);
+  }, []);
 
   const refreshStudentDetail = useCallback(
     async (studentId = selectedStudentDetailIdRef.current, { silent = false } = {}) => {
@@ -161,26 +171,51 @@ export const AppProvider = ({ children }) => {
   }, []);
 
   const refreshWorkspace = useCallback(
-    async (preferredProjectId = selectedProjectId, { silent = false } = {}) => {
+    async (preferredProjectId = selectedProjectIdRef.current, { silent = false } = {}) => {
       const cycle = ++refreshCycle.current;
       if (!silent) {
         setWorkspaceLoading(true);
         setWorkspaceError('');
       }
       try {
-        const [nextProjects, nextSummary] = await Promise.all([
-          api.getProjects(),
-          api.getDashboardSummary()
+        // Fetch summary and (when known) active project details in parallel.
+        // dashboard/summary already returns the full projects list, avoiding a
+        // duplicate GET /projects round-trip.
+        const summaryPromise = api.getDashboardSummary();
+        const detailsPromise = preferredProjectId
+          ? api.getProjectDetails(preferredProjectId).catch((detailError) => {
+              if (detailError.status === 404) return null;
+              throw detailError;
+            })
+          : Promise.resolve(null);
+
+        const [nextSummary, prefetchedDetails] = await Promise.all([
+          summaryPromise,
+          detailsPromise
         ]);
+        const nextProjects = nextSummary?.projects || [];
         const nextSelectedId = nextProjects.some(
           (projectItem) => projectItem.id === preferredProjectId
         )
           ? preferredProjectId
           : nextProjects[0]?.id || null;
-        const nextDetails = nextSelectedId
-          ? await api.getProjectDetails(nextSelectedId)
-          : null;
+
+        let nextDetails = null;
+        if (nextSelectedId) {
+          if (
+            prefetchedDetails &&
+            prefetchedDetails.project?.id === nextSelectedId
+          ) {
+            nextDetails = prefetchedDetails;
+          } else if (preferredProjectId !== nextSelectedId) {
+            nextDetails = await api.getProjectDetails(nextSelectedId);
+          } else {
+            nextDetails = prefetchedDetails;
+          }
+        }
         if (cycle !== refreshCycle.current) return false;
+        if (nextDetails) cacheProjectDetails(nextDetails);
+        lastRefreshAtRef.current = Date.now();
         setProjects(nextProjects);
         setDashboardSummary(nextSummary);
         setSelectedProjectId(nextSelectedId);
@@ -206,7 +241,7 @@ export const AppProvider = ({ children }) => {
         if (cycle === refreshCycle.current) setWorkspaceLoading(false);
       }
     },
-    [selectedProjectId]
+    [cacheProjectDetails]
   );
   const refreshWorkspaceRef = useRef(refreshWorkspace);
 
@@ -230,13 +265,15 @@ export const AppProvider = ({ children }) => {
     let active = true;
     const hydrate = async () => {
       try {
-        const user = await api.getCurrentUser();
+        const [user] = await Promise.all([
+          api.getCurrentUser(),
+          refreshWorkspaceRef.current(null)
+        ]);
         if (!active) return;
         const normalizedRole = normalizeRole(user.role);
         setAuthenticatedUser(user);
         setRole(normalizedRole);
         setShowLoginPage(false);
-        await refreshWorkspace(null);
       } catch (error) {
         if (error.status === 401 && active) {
           try {
@@ -290,10 +327,13 @@ export const AppProvider = ({ children }) => {
       if (document.visibilityState === 'visible') refreshIfVisible();
     };
 
-    const intervalId = window.setInterval(refreshIfVisible, 9000);
+    const intervalId = window.setInterval(refreshIfVisible, 20000);
     window.addEventListener('focus', refreshIfVisible);
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    refreshIfVisible();
+    // Avoid firing a duplicate refresh immediately after hydrate/login already synced.
+    if (Date.now() - lastRefreshAtRef.current > 5000) {
+      refreshIfVisible();
+    }
 
     return () => {
       window.clearInterval(intervalId);
@@ -500,10 +540,26 @@ export const AppProvider = ({ children }) => {
 
   const selectProject = async (projectId) => {
     setSelectedProjectId(projectId);
-    try {
-      await refreshWorkspace(projectId);
-    } catch {
+    if (!projectId) {
+      projectDetailCycle.current += 1;
+      setProjectDetails(null);
       return;
+    }
+    // Render cached project details immediately while refreshing in the background.
+    const cached = projectDetailsCacheRef.current.get(projectId);
+    if (cached) {
+      setProjectDetails(cached);
+    }
+    const cycle = ++projectDetailCycle.current;
+    try {
+      const nextDetails = await api.getProjectDetails(projectId);
+      if (cycle !== projectDetailCycle.current) return;
+      cacheProjectDetails(nextDetails);
+      setProjectDetails(nextDetails);
+      setLiveSyncConnected(true);
+    } catch (error) {
+      if (cycle !== projectDetailCycle.current) return;
+      setWorkspaceError(error.message);
     }
   };
 
@@ -512,13 +568,16 @@ export const AppProvider = ({ children }) => {
     setWorkspaceError('');
     try {
       const created = await api.bootstrapProject(payload);
+      const nextDetails = { project: created, checkins: [], documents: [] };
+      cacheProjectDetails(nextDetails);
       setSelectedProjectId(created.id);
-      setProjectDetails({ project: created, checkins: [], documents: [] });
+      setProjectDetails(nextDetails);
       setProjects((current) => [
         { ...created, progress: 0 },
         ...current.filter((item) => item.id !== created.id)
       ]);
-      await refreshWorkspace(created.id, { silent: true });
+      lastRefreshAtRef.current = Date.now();
+      refreshWorkspaceRef.current(created.id, { silent: true });
       return created;
     } catch (error) {
       setWorkspaceError(error.message);
@@ -529,15 +588,60 @@ export const AppProvider = ({ children }) => {
   };
 
   const updateProjectMilestone = async (weekNumber, payload) => {
-    if (!selectedProjectId) throw new Error('Create or select a project first.');
+    const projectId = selectedProjectIdRef.current;
+    if (!projectId) throw new Error('Create or select a project first.');
     setWorkspaceError('');
+
+    const previousDetails = projectDetails;
+    const previousProjects = projects;
+    // Optimistically reflect status/deliverable edits immediately (0ms perceived latency).
+    const applyOptimistic = (projectDoc) => {
+      if (!projectDoc || !projectDoc.timeline?.weeks) return projectDoc;
+      const nextWeeks = projectDoc.timeline.weeks.map((week) =>
+        week.week_number === weekNumber
+          ? {
+              ...week,
+              ...(payload.status ? { status: payload.status } : {}),
+              ...(payload.deliverables ? { deliverables: payload.deliverables } : {})
+            }
+          : week
+      );
+      const completed = nextWeeks.filter((w) => w.status === 'completed').length;
+      return {
+        ...projectDoc,
+        timeline: { ...projectDoc.timeline, weeks: nextWeeks },
+        progress: nextWeeks.length ? Math.round((completed / nextWeeks.length) * 100) : 0
+      };
+    };
+
+    if (payload.status !== 'adjusted') {
+      setProjectDetails((current) => {
+        if (!current?.project || current.project.id !== projectId) return current;
+        const nextDetails = {
+          ...current,
+          project: applyOptimistic(current.project)
+        };
+        cacheProjectDetails(nextDetails);
+        return nextDetails;
+      });
+      setProjects((current) =>
+        current.map((item) =>
+          item.id === projectId ? applyOptimistic(item) : item
+        )
+      );
+    }
+
     try {
       const updatedProject = await api.updateMilestone(
-        selectedProjectId,
+        projectId,
         weekNumber,
         payload
       );
-      setProjectDetails((current) => ({ ...current, project: updatedProject }));
+      setProjectDetails((current) => {
+        const nextDetails = { ...current, project: updatedProject };
+        cacheProjectDetails(nextDetails);
+        return nextDetails;
+      });
       setProjects((current) =>
         current.map((item) =>
           item.id === updatedProject.id
@@ -545,24 +649,35 @@ export const AppProvider = ({ children }) => {
             : item
         )
       );
-      await refreshWorkspace(updatedProject.id, { silent: true });
+      lastRefreshAtRef.current = Date.now();
+      refreshWorkspaceRef.current(updatedProject.id, { silent: true });
       return updatedProject;
     } catch (error) {
+      if (payload.status !== 'adjusted') {
+        setProjectDetails(previousDetails);
+        setProjects(previousProjects);
+        if (previousDetails) cacheProjectDetails(previousDetails);
+      }
       setWorkspaceError(error.message);
       throw error;
     }
   };
 
   const submitProjectCheckin = async (payload) => {
-    if (!selectedProjectId) throw new Error('Create or select a project first.');
+    const projectId = selectedProjectIdRef.current;
+    if (!projectId) throw new Error('Create or select a project first.');
     setWorkspaceError('');
     try {
-      const response = await api.submitCheckin(selectedProjectId, payload);
-      setProjectDetails((current) => ({
-        ...current,
-        project: response.project,
-        checkins: [response.checkin, ...(current?.checkins || [])]
-      }));
+      const response = await api.submitCheckin(projectId, payload);
+      setProjectDetails((current) => {
+        const nextDetails = {
+          ...current,
+          project: response.project,
+          checkins: [response.checkin, ...(current?.checkins || [])]
+        };
+        cacheProjectDetails(nextDetails);
+        return nextDetails;
+      });
       setProjects((current) =>
         current.map((item) =>
           item.id === response.project.id
@@ -570,7 +685,8 @@ export const AppProvider = ({ children }) => {
             : item
         )
       );
-      await refreshWorkspace(response.project.id, { silent: true });
+      lastRefreshAtRef.current = Date.now();
+      refreshWorkspaceRef.current(response.project.id, { silent: true });
       return response;
     } catch (error) {
       setWorkspaceError(error.message);
@@ -579,26 +695,32 @@ export const AppProvider = ({ children }) => {
   };
 
   const generateProjectDocument = async (docType) => {
-    if (!selectedProjectId) throw new Error('Create or select a project first.');
+    const projectId = selectedProjectIdRef.current;
+    if (!projectId) throw new Error('Create or select a project first.');
     setWorkspaceError('');
     try {
-      const response = await api.generateDocument(selectedProjectId, docType);
+      const response = await api.generateDocument(projectId, docType);
       const document = response.document;
-      setProjectDetails((current) => ({
-        ...current,
-        project: current?.project
-          ? { ...current.project, token_usage: response.token_usage }
-          : current?.project,
-        documents: [document, ...(current?.documents || [])]
-      }));
+      setProjectDetails((current) => {
+        const nextDetails = {
+          ...current,
+          project: current?.project
+            ? { ...current.project, token_usage: response.token_usage }
+            : current?.project,
+          documents: [document, ...(current?.documents || [])]
+        };
+        cacheProjectDetails(nextDetails);
+        return nextDetails;
+      });
       setProjects((current) =>
         current.map((item) =>
-          item.id === selectedProjectId
+          item.id === projectId
             ? { ...item, token_usage: response.token_usage }
             : item
         )
       );
-      await refreshWorkspace(selectedProjectId, { silent: true });
+      lastRefreshAtRef.current = Date.now();
+      refreshWorkspaceRef.current(projectId, { silent: true });
       return document;
     } catch (error) {
       setWorkspaceError(error.message);
@@ -670,15 +792,18 @@ export const AppProvider = ({ children }) => {
     }
     storage.setItem('aetheris_access_token', token);
     storage.setItem('aetheris_role', normalizedRole);
-    try {
-      user = await api.getCurrentUser();
-    } catch (error) {
-      for (const existingStorage of [sessionStorage, localStorage]) {
-        existingStorage.removeItem('aetheris_access_token');
-        existingStorage.removeItem('aetheris_user');
-        existingStorage.removeItem('aetheris_role');
+    // Avoid an extra GET /auth/me round-trip when login/register already returned user.
+    if (!backendUser.id) {
+      try {
+        user = await api.getCurrentUser();
+      } catch (error) {
+        for (const existingStorage of [sessionStorage, localStorage]) {
+          existingStorage.removeItem('aetheris_access_token');
+          existingStorage.removeItem('aetheris_user');
+          existingStorage.removeItem('aetheris_role');
+        }
+        throw error;
       }
-      throw error;
     }
     if (normalizeRole(user.role) !== normalizedRole) {
       throw new Error('The authenticated account role did not match the selected portal.');
@@ -687,7 +812,7 @@ export const AppProvider = ({ children }) => {
     setAuthenticatedUser(user);
     setRole(normalizedRole);
     setShowLoginPage(false);
-    await refreshWorkspace(null);
+    await refreshWorkspaceRef.current(null);
     return { ...response, user, role: normalizedRole, authenticated: true };
   };
 
@@ -719,7 +844,7 @@ export const AppProvider = ({ children }) => {
 
   const provisionFaculty = async (payload) => {
     const result = await api.provisionFaculty(payload);
-    await refreshWorkspace(selectedProjectId, { silent: true });
+    refreshWorkspaceRef.current(selectedProjectIdRef.current, { silent: true });
     return result;
   };
 
@@ -727,16 +852,30 @@ export const AppProvider = ({ children }) => {
     setWorkspaceError('');
     try {
       const response = await api.deleteProject(projectId);
+      projectDetailsCacheRef.current.delete(projectId);
       const preferredProjectId =
-        selectedProjectId === projectId ? null : selectedProjectId;
+        selectedProjectIdRef.current === projectId
+          ? null
+          : selectedProjectIdRef.current;
       setProjects((current) =>
         current.filter((projectItem) => projectItem.id !== projectId)
       );
-      if (selectedProjectId === projectId) {
+      setDashboardSummary((current) =>
+        current
+          ? {
+              ...current,
+              projects: (current.projects || []).filter(
+                (item) => item.id !== projectId
+              )
+            }
+          : current
+      );
+      if (selectedProjectIdRef.current === projectId) {
         setSelectedProjectId(null);
         setProjectDetails(null);
       }
-      await refreshWorkspace(preferredProjectId, { silent: true });
+      lastRefreshAtRef.current = Date.now();
+      refreshWorkspaceRef.current(preferredProjectId, { silent: true });
       return response;
     } catch (error) {
       setWorkspaceError(error.message);
@@ -766,6 +905,8 @@ export const AppProvider = ({ children }) => {
     setSelectedProjectId(null);
     setProjectDetails(null);
     setDashboardSummary(null);
+    projectDetailsCacheRef.current.clear();
+    lastRefreshAtRef.current = 0;
     setLiveSyncConnected(false);
     setProfileEditOpen(false);
     closeStudentDetail();

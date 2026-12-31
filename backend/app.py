@@ -4,6 +4,8 @@ import os
 import re
 import secrets
 import smtplib
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from functools import wraps
@@ -175,6 +177,58 @@ def _send_otp_email(recipient: str, code: str) -> None:
         smtp.send_message(message)
 
 
+AUTH_CACHE_TTL_SECONDS = 15.0
+
+
+class _AuthCache:
+    """Thread-safe short-TTL cache for active user lookups and token checks."""
+
+    def __init__(self, ttl_seconds: float = AUTH_CACHE_TTL_SECONDS):
+        self.ttl = ttl_seconds
+        self._lock = threading.Lock()
+        self._users: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._valid_jtis: dict[str, float] = {}
+        self._revoked_jtis: set[str] = set()
+
+    def get_user(self, user_key: str) -> dict[str, Any] | None:
+        now = time.monotonic()
+        with self._lock:
+            entry = self._users.get(user_key)
+            if entry and entry[0] > now:
+                return entry[1]
+            self._users.pop(user_key, None)
+            return None
+
+    def set_user(self, user_key: str, user: dict[str, Any]) -> None:
+        with self._lock:
+            self._users[user_key] = (time.monotonic() + self.ttl, user)
+
+    def invalidate_user(self, user_key: str) -> None:
+        with self._lock:
+            self._users.pop(user_key, None)
+
+    def is_jti_revoked(self, jti: str) -> bool | None:
+        now = time.monotonic()
+        with self._lock:
+            if jti in self._revoked_jtis:
+                return True
+            exp = self._valid_jtis.get(jti)
+            if exp and exp > now:
+                return False
+            self._valid_jtis.pop(jti, None)
+            return None
+
+    def mark_jti_valid(self, jti: str) -> None:
+        with self._lock:
+            if jti not in self._revoked_jtis:
+                self._valid_jtis[jti] = time.monotonic() + self.ttl
+
+    def mark_jti_revoked(self, jti: str) -> None:
+        with self._lock:
+            self._valid_jtis.pop(jti, None)
+            self._revoked_jtis.add(jti)
+
+
 def auth_required(handler):
     @wraps(handler)
     def wrapped(*args, **kwargs):
@@ -190,16 +244,31 @@ def auth_required(handler):
                 algorithms=["HS256"],
             )
             user_id = ObjectId(payload["sub"])
+            jti = payload["jti"]
         except (jwt.InvalidTokenError, KeyError, TypeError):
             return jsonify(message="The access token is invalid or expired."), 401
 
         db = current_app.extensions["aetheris_db"]
-        if db.revoked_tokens.find_one({"jti": payload["jti"]}):
+        cache: _AuthCache | None = current_app.extensions.get("auth_cache")
+        revoked_status = cache.is_jti_revoked(jti) if cache else None
+        if revoked_status is True:
             return jsonify(message="The access token has been revoked."), 401
+        if revoked_status is None:
+            if db.revoked_tokens.find_one({"jti": jti}, {"_id": 1}):
+                if cache:
+                    cache.mark_jti_revoked(jti)
+                return jsonify(message="The access token has been revoked."), 401
+            if cache:
+                cache.mark_jti_valid(jti)
 
-        user = db.users.find_one({"_id": user_id, "status": "active"})
-        if not user:
-            return jsonify(message="The account is unavailable."), 401
+        user_key = str(user_id)
+        user = cache.get_user(user_key) if cache else None
+        if user is None:
+            user = db.users.find_one({"_id": user_id, "status": "active"})
+            if not user:
+                return jsonify(message="The account is unavailable."), 401
+            if cache:
+                cache.set_user(user_key, user)
 
         g.auth_user = user
         g.auth_payload = payload
@@ -244,6 +313,34 @@ def _create_indexes(db) -> None:
     db.token_usage_logs.create_index(
         [("project_id", ASCENDING)],
         name="token_usage_project",
+    )
+    db.projects.create_index(
+        [("owner_id", ASCENDING), ("updated_at", DESCENDING)],
+        name="projects_owner_updated",
+    )
+    db.projects.create_index(
+        [("updated_at", DESCENDING)],
+        name="projects_updated",
+    )
+    db.project_checkins.create_index(
+        [("project_id", ASCENDING), ("created_at", DESCENDING)],
+        name="checkins_project_created",
+    )
+    db.project_documents.create_index(
+        [("project_id", ASCENDING), ("generated_at", DESCENDING)],
+        name="documents_project_generated",
+    )
+    db.audit_events.create_index(
+        [("actor_id", ASCENDING), ("created_at", DESCENDING)],
+        name="audit_actor_created",
+    )
+    db.audit_events.create_index(
+        [("created_at", DESCENDING)],
+        name="audit_created",
+    )
+    db.users.create_index(
+        [("role", ASCENDING), ("status", ASCENDING)],
+        name="users_role_status",
     )
 
 
@@ -293,6 +390,7 @@ def init_app(
     _create_indexes(database)
     flask_app.extensions["aetheris_mongo_client"] = client
     flask_app.extensions["aetheris_db"] = database
+    flask_app.extensions["auth_cache"] = _AuthCache()
     flask_app.extensions["auth_required"] = auth_required
 
     origins = [
@@ -300,7 +398,7 @@ def init_app(
         for origin in flask_app.config["CORS_ORIGINS"].split(",")
         if origin.strip()
     ]
-    CORS(flask_app, resources={r"/api/v1/*": {"origins": origins}})
+    CORS(flask_app, resources={r"/api/v1/*": {"origins": origins}}, max_age=86400)
 
     from routes.skill_assessment import skill_assessment_bp
     from routes.project_agents import project_agents_bp
@@ -724,6 +822,9 @@ def init_app(
         )
         if updated_user is None:
             return jsonify(message="User account not found."), 404
+        cache = current_app.extensions.get("auth_cache")
+        if cache:
+            cache.set_user(str(updated_user["_id"]), updated_user)
         return jsonify(user=_public_user(updated_user), message="Profile updated.")
 
     @flask_app.post("/api/v1/auth/logout")
@@ -735,6 +836,9 @@ def init_app(
                 "expires_at": datetime.fromtimestamp(g.auth_payload["exp"], timezone.utc),
             }
         )
+        cache = current_app.extensions.get("auth_cache")
+        if cache:
+            cache.mark_jti_revoked(g.auth_payload["jti"])
         return jsonify(message="Signed out."), 200
 
     @flask_app.post("/api/v1/admin/faculty")

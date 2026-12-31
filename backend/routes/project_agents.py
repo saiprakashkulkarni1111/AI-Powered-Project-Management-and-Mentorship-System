@@ -150,6 +150,41 @@ def _load_owner_map(db, projects):
     return {owner["_id"]: owner for owner in owners}
 
 
+def _load_latest_checkins(db, project_ids):
+    """Fetch the latest check-in per project in a single batched query."""
+    if not project_ids:
+        return {}
+    latest_by_project = {}
+    cursor = db.project_checkins.find(
+        {"project_id": {"$in": project_ids}}
+    ).sort("created_at", -1)
+    for checkin in cursor:
+        pid = checkin.get("project_id")
+        if pid not in latest_by_project:
+            latest_by_project[pid] = checkin
+    return latest_by_project
+
+
+def _load_checkins_snapshot(db, project_ids, recent_limit=20):
+    """Fetch latest check-in per project and global recent check-ins in 1 query."""
+    if not project_ids:
+        return {}, []
+    latest_by_project = {}
+    recent_checkins = []
+    cursor = db.project_checkins.find(
+        {"project_id": {"$in": project_ids}}
+    ).sort("created_at", -1)
+    for checkin in cursor:
+        pid = checkin.get("project_id")
+        if pid not in latest_by_project:
+            latest_by_project[pid] = checkin
+        if len(recent_checkins) < recent_limit:
+            recent_checkins.append(checkin)
+        elif len(latest_by_project) == len(project_ids):
+            break
+    return latest_by_project, recent_checkins
+
+
 def _is_oversight_role():
     return g.auth_user["role"] in {"faculty", "administrator"}
 
@@ -328,12 +363,12 @@ def list_projects():
     oversight = _is_oversight_role()
     query = {} if oversight else {"owner_id": g.auth_user["_id"]}
     projects = list(db.projects.find(query).sort("updated_at", -1))
+    project_ids = [project["_id"] for project in projects]
     owner_map = _load_owner_map(db, projects) if oversight else {}
+    latest_checkins = _load_latest_checkins(db, project_ids)
     summaries = []
     for project in projects:
-        latest = db.project_checkins.find_one(
-            {"project_id": project["_id"]}, sort=[("created_at", -1)]
-        )
+        latest = latest_checkins.get(project["_id"])
         owner_profile = (
             _student_public_profile(owner_map.get(project.get("owner_id")))
             if oversight
@@ -703,6 +738,9 @@ def faculty_student_details(student_id):
     student_projects = list(
         db.projects.find({"owner_id": student["_id"]}).sort("updated_at", -1)
     )
+    latest_checkins = _load_latest_checkins(
+        db, [project["_id"] for project in student_projects]
+    )
     owner_profile = _student_public_profile(student)
     project_summaries = []
     total_prompt = 0
@@ -712,9 +750,7 @@ def faculty_student_details(student_id):
     feasibility_scores = []
 
     for project in student_projects:
-        latest = db.project_checkins.find_one(
-            {"project_id": project["_id"]}, sort=[("created_at", -1)]
-        )
+        latest = latest_checkins.get(project["_id"])
         summary = _project_summary(project, latest, owner_profile)
         usage = summary["token_usage"]
         total_prompt += usage.get("prompt_tokens", 0) or 0
@@ -747,15 +783,16 @@ def dashboard_summary():
     oversight = _is_oversight_role()
     query = {} if oversight else {"owner_id": g.auth_user["_id"]}
     projects = list(db.projects.find(query).sort("updated_at", -1))
+    project_ids = [project["_id"] for project in projects]
     owner_map = _load_owner_map(db, projects) if oversight else {}
+    latest_checkins, recent_checkins = _load_checkins_snapshot(
+        db, project_ids, recent_limit=20
+    )
     summaries = []
     all_risks = []
-    recent_checkins = []
     projects_by_owner = {}
     for project in projects:
-        latest = db.project_checkins.find_one(
-            {"project_id": project["_id"]}, sort=[("created_at", -1)]
-        )
+        latest = latest_checkins.get(project["_id"])
         owner_profile = (
             _student_public_profile(owner_map.get(project.get("owner_id")))
             if oversight
@@ -768,13 +805,6 @@ def dashboard_summary():
             projects_by_owner.setdefault(owner_key, []).append(summary)
         for risk in project.get("risk_assessment", {}).get("risks", []):
             all_risks.append({**risk, "project_id": str(project["_id"]), "project_title": project.get("title", "")})
-        recent_checkins.extend(
-            list(
-                db.project_checkins.find({"project_id": project["_id"]})
-                .sort("created_at", -1)
-                .limit(5)
-            )
-        )
 
     feasibility_scores = [
         project.get("feasibility", {}).get("feasibility_score", 0)
@@ -814,18 +844,21 @@ def dashboard_summary():
     activity_query = {} if oversight else {"actor_id": g.auth_user["_id"]}
     recent_activity = list(db.audit_events.find(activity_query).sort("created_at", -1).limit(50))
 
+    documents = (
+        list(
+            db.project_documents.find(
+                {"project_id": {"$in": project_ids}}
+            ).sort("generated_at", -1)
+        )
+        if project_ids
+        else []
+    )
     payload = {
         "metrics": metrics,
         "projects": summaries,
         "recent_checkins": _json_value(recent_checkins[:20]),
         "high_risks": high_risks,
-        "documents": _json_value(
-            list(
-                db.project_documents.find(
-                    {"project_id": {"$in": [project["_id"] for project in projects]}}
-                ).sort("generated_at", -1)
-            )
-        ),
+        "documents": _json_value(documents),
         "recent_activity": _json_value(recent_activity),
         "domains": [
             {

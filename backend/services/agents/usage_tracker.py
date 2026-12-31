@@ -102,7 +102,57 @@ def record_token_usage(db, project_id, usage_entry):
 
 
 def record_token_usage_entries(db, project_id, entries):
+    entries = list(entries or [])
+    if not entries:
+        updated_project = db.projects.find_one({"_id": project_id})
+        return (updated_project or {}).get("token_usage", empty_token_usage())
+
+    now = datetime.now(timezone.utc)
+    total_prompt = 0
+    total_output = 0
+    total_all = 0
+    last_model = None
+    logs = []
     for entry in entries:
-        record_token_usage(db, project_id, entry)
-    updated_project = db.projects.find_one({"_id": project_id})
-    return (updated_project or {}).get("token_usage", empty_token_usage())
+        prompt_tokens = _token_count(entry.get("prompt_tokens"))
+        output_tokens = _token_count(entry.get("output_tokens"))
+        total_tokens = _token_count(entry.get("total_tokens"))
+        total_prompt += prompt_tokens
+        total_output += output_tokens
+        total_all += total_tokens
+        if entry.get("last_model"):
+            last_model = entry["last_model"]
+        logs.append(
+            {
+                "project_id": project_id,
+                "agent_name": entry.get("agent_name", "project_agent"),
+                "prompt_tokens": prompt_tokens,
+                "output_tokens": output_tokens,
+                "total_tokens": total_tokens,
+                "created_at": now,
+            }
+        )
+
+    from pymongo import ReturnDocument
+
+    updated_project = db.projects.find_one_and_update(
+        {"_id": project_id},
+        {
+            "$inc": {
+                "token_usage.prompt_tokens": total_prompt,
+                "token_usage.output_tokens": total_output,
+                "token_usage.total_tokens": total_all,
+                "token_usage.calls_count": len(entries),
+            },
+            "$set": {
+                "token_usage.last_model": last_model,
+                "token_usage.last_updated_at": now,
+            },
+        },
+        return_document=ReturnDocument.AFTER,
+    )
+    if updated_project is None:
+        raise RuntimeError("Could not record token usage for the project.")
+
+    db.token_usage_logs.insert_many(logs)
+    return updated_project.get("token_usage", empty_token_usage())
