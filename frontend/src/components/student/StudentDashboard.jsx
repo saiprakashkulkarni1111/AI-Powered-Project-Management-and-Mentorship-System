@@ -218,11 +218,21 @@ export const StudentDashboard = () => {
             <span>AI Copilot: {tasks.length} planned deliverables</span>
           </button>
         </div>
-        {workspaceLoading && <p className="text-xs text-[#94A3B8]">Loading your saved projects…</p>}
-        {workspaceError && <p role="alert" className="text-xs text-[#F43F5E]">{workspaceError}</p>}
+        {workspaceLoading && (
+          <p className="lg:col-span-12 text-xs text-[#94A3B8]">
+            Loading your saved projects…
+          </p>
+        )}
+        {workspaceError && (
+          <p role="alert" className="lg:col-span-12 text-xs text-[#F43F5E]">
+            {workspaceError}
+          </p>
+        )}
         {!activeProject && !workspaceLoading && (
-          <div className="glass-panel rounded-xl p-4 text-xs text-[#CBD5E1]">
-            You do not have a saved project yet. Select <strong>+ New Plan</strong> to create your first AI blueprint.
+          <div className="lg:col-span-12 glass-panel rounded-xl px-4 py-3 text-xs text-[#CBD5E1] flex flex-wrap items-center justify-between gap-3">
+            <span>
+              You do not have a saved project yet. Select <strong>+ New Plan</strong> to create your first AI blueprint.
+            </span>
           </div>
         )}
 
