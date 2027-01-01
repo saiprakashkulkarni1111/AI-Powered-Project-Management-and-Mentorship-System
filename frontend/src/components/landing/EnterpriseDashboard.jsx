@@ -1099,7 +1099,7 @@ export const EnterpriseDashboard = ({ onGetStarted, onSelectPortal }) => {
                 key={id}
                 type="button"
                 onClick={() => scrollTo(id)}
-                className="hover:text-[#00F2FE] transition-colors"
+                className="hover:text-[#00F2FE] transition-colors rounded-md px-1 py-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00F2FE]/50"
               >
                 {label}
               </button>
