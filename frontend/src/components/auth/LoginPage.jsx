@@ -143,10 +143,10 @@ const inputClass = 'w-full text-sm px-3.5 py-2.5 rounded-xl glass-input';
 
 const roleForApi = (portal) => (portal === 'mentor' ? 'faculty' : portal === 'admin' ? 'administrator' : 'student');
 
-export const LoginPage = () => {
+export const LoginPage = ({ initialPortal = null, initialMode = 'login', onBack = null }) => {
   const { login, register, requestLoginOtp } = useApp();
-  const [selectedPortal, setSelectedPortal] = useState(null);
-  const [mode, setMode] = useState('login');
+  const [selectedPortal, setSelectedPortal] = useState(initialPortal);
+  const [mode, setMode] = useState(initialMode);
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [otp, setOtp] = useState('');
@@ -399,6 +399,18 @@ export const LoginPage = () => {
         transition={{ duration: 0.35, ease: 'easeOut' }}
         className="w-full max-w-6xl"
       >
+        {onBack && (
+          <div className="mb-6 flex justify-start">
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.07] px-3.5 py-2 text-xs text-[#CBD5E1] hover:text-white transition-colors"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back to Overview
+            </button>
+          </div>
+        )}
         <div className="flex items-center justify-center gap-3 mb-12">
           <div className="relative w-11 h-11 rounded-2xl bg-white/[0.06] border border-white/[0.16] backdrop-blur-xl flex items-center justify-center shadow-[0_0_30px_rgba(0,242,254,0.15),inset_0_1px_0_rgba(255,255,255,0.2)]">
             <span aria-hidden="true" className="absolute inset-0 rounded-2xl bg-[#00F2FE]/[0.06] blur-md" />

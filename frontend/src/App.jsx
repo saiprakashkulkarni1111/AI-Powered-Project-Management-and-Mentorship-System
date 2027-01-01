@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { AmbientBackground } from './components/common/AmbientBackground';
 import { TopNavigation } from './components/common/TopNavigation';
@@ -8,6 +8,7 @@ import { DocumentAnnotationModal } from './components/mentor/DocumentAnnotationM
 import { CreateTaskModal } from './components/student/CreateTaskModal';
 import { EditProfileModal } from './components/common/EditProfileModal';
 import { LoginPage } from './components/auth/LoginPage';
+import { EnterpriseDashboard } from './components/landing/EnterpriseDashboard';
 
 import { StudentDashboard } from './components/student/StudentDashboard';
 import { MentorDashboard } from './components/mentor/MentorDashboard';
@@ -15,6 +16,12 @@ import { AdminDashboard } from './components/admin/AdminDashboard';
 
 const AppContent = () => {
   const { role, showLoginPage, profileEditOpen, setProfileEditOpen } = useApp();
+  const [authEntry, setAuthEntry] = useState(null);
+
+  const openPortalSelector = (portal = null, mode = 'login') => {
+    setAuthEntry({ portal, mode });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   return (
     <div className="relative min-h-screen flex flex-col font-sans selection:bg-[#38BDF8]/30 selection:text-white">
@@ -22,7 +29,19 @@ const AppContent = () => {
       <AmbientBackground />
 
       {showLoginPage ? (
-        <LoginPage />
+        authEntry ? (
+          <LoginPage
+            key={`${authEntry.portal || 'all'}-${authEntry.mode}`}
+            initialPortal={authEntry.portal}
+            initialMode={authEntry.mode}
+            onBack={() => setAuthEntry(null)}
+          />
+        ) : (
+          <EnterpriseDashboard
+            onGetStarted={() => openPortalSelector(null, 'login')}
+            onSelectPortal={(portal, mode) => openPortalSelector(portal, mode)}
+          />
+        )
       ) : (
         <>
           {/* Top Bar with Role Switcher & Micro-interactions */}
